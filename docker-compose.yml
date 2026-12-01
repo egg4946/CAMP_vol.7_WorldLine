@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: worldline
+      POSTGRES_PASSWORD: worldline_password
+      POSTGRES_DB: worldline
+    ports:
+      # 127.0.0.1だけで待ち受ける。5432は他のPostgreSQLと衝突しやすいので5433
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - worldline-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U worldline -d worldline"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  worldline-pg:

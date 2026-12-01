@@ -1,0 +1,117 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// 匿名プレイヤー（MVPでは認証なし。CookieのIDで識別）
+model Player {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now()) @map("created_at")
+
+  personas Persona[]
+  worlds   World[]
+
+  @@map("players")
+}
+
+/// 現実のユーザー（Persona Engine）。ゲーム内の主人公の変化はここに書き戻さない
+model Persona {
+  id         String   @id @default(uuid())
+  playerId   String   @map("player_id")
+  occupation String
+  interests  String[]
+  values     String[]
+  dailyLife  String   @default("") @map("daily_life")
+  /// StoryPreference（realism / surprise / conflict）
+  storyPreference Json @map("story_preference")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  player Player        @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  facts  PersonaFact[]
+  worlds World[]
+
+  @@index([playerId])
+  @@map("personas")
+}
+
+enum PersonaFactSource {
+  USER
+  AI_INFERENCE
+
+  @@map("persona_fact_source")
+}
+
+enum PersonaFactStatus {
+  CONFIRMED
+  UNCONFIRMED
+  REJECTED
+
+  @@map("persona_fact_status")
+}
+
+/// 人物像の1項目。本人入力とAI推測を区別し、否定されたものも再推測防止のため残す
+model PersonaFact {
+  id        String            @id @default(uuid())
+  personaId String            @map("persona_id")
+  category  String
+  content   String
+  source    PersonaFactSource
+  status    PersonaFactStatus
+  createdAt DateTime          @default(now()) @map("created_at")
+  updatedAt DateTime          @updatedAt @map("updated_at")
+
+  persona Persona @relation(fields: [personaId], references: [id], onDelete: Cascade)
+
+  @@index([personaId])
+  @@map("persona_facts")
+}
+
+/// 1つの世界線（共通の世界改変 + ルール）。ターンはWorldNodeの木構造で持つ
+model World {
+  id        String   @id @default(uuid())
+  playerId  String   @map("player_id")
+  personaId String   @map("persona_id")
+  title     String
+  /// ユーザーが起こした非現実的な出来事（例：明日100億円を手に入れる）
+  premise   String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  player  Player      @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  persona Persona     @relation(fields: [personaId], references: [id], onDelete: Restrict)
+  nodes   WorldNode[]
+
+  @@index([playerId])
+  @@map("worlds")
+}
+
+/// 世界線の1ターン。stateはその時点のWorldStateのスナップショット。
+/// parentIdで分岐・巻き戻しを表現する
+model WorldNode {
+  id        String   @id @default(uuid())
+  worldId   String   @map("world_id")
+  parentId  String?  @map("parent_id")
+  turn      Int
+  /// WorldState（src/lib/engine/schema.ts）
+  state     Json
+  /// 確定したイベントの描写
+  narrative String   @default("")
+  /// 次の選択肢（Choice[]）
+  choices   Json     @default("[]")
+  /// このノードに至るためにプレイヤーが選んだ行動
+  choiceTaken Json?  @map("choice_taken")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  world    World       @relation(fields: [worldId], references: [id], onDelete: Cascade)
+  parent   WorldNode?  @relation("WorldNodeTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children WorldNode[] @relation("WorldNodeTree")
+
+  @@index([worldId])
+  @@index([parentId])
+  @@map("world_nodes")
+}
