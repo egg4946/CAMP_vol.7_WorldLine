@@ -5,6 +5,7 @@
  *   - LmStudioWorldLineAi（本物のLLM）… src/server/ai/lmstudio.ts
  *   - MockWorldLineAi（固定データ）   … src/server/ai/mock.ts  ← LM Studioなしで開発・テストするとき
  * どちらを使うかは環境変数 AI_PROVIDER（lmstudio | mock）で切り替える（src/server/ai/provider.ts）。
+ * signal にはクライアントの切断（request.signal）を渡す。切断されたらAIの処理も止まる。
  */
 import type { ChoicesOutput, InitialWorldOutput, PersonaInferenceOutput, WorldSetupOutput } from "@/contracts/ai";
 import type { ChoiceTaken } from "@/contracts/schemas";
@@ -14,11 +15,11 @@ import type { z } from "zod";
 export type ChoiceTakenValue = z.infer<typeof ChoiceTaken>;
 
 export interface WorldLineAi {
-  /** 基本プロフィールから、未確認の人物像の項目を推測する */
-  inferPersonaFacts(input: { persona: UserPersona }): Promise<PersonaInferenceOutput>;
+  /** 基本プロフィールから、未確認の人物像の項目を推測する。既にある項目・本人が否定した項目は推測しない（無ければ空） */
+  inferPersonaFacts(input: { persona: UserPersona; signal?: AbortSignal }): Promise<PersonaInferenceOutput>;
 
   /** 起こす出来事（premise）から、世界のルール案と第2段階の質問を作る */
-  proposeWorldSetup(input: { persona: UserPersona; premise: string }): Promise<WorldSetupOutput>;
+  proposeWorldSetup(input: { persona: UserPersona; premise: string; signal?: AbortSignal }): Promise<WorldSetupOutput>;
 
   /** 確定したルールから、世界の初期状態・導入文・最初の選択肢を作る */
   createInitialWorld(input: {
@@ -28,10 +29,11 @@ export interface WorldLineAi {
     rules: WorldRule[];
     /** ゲーム開始日時（ISO 8601） */
     startDate: string;
+    signal?: AbortSignal;
   }): Promise<InitialWorldOutput>;
 
   /** 呼び出し①：次に起こり得る出来事の候補を複数提案する（選択はプログラム側） */
-  proposeEvents(input: { persona: UserPersona; state: WorldState }): Promise<SimulationOutput>;
+  proposeEvents(input: { persona: UserPersona; state: WorldState; signal?: AbortSignal }): Promise<SimulationOutput>;
 
   /** 呼び出し②：確定した出来事を物語として描写する（文章を少しずつ返す） */
   narrateTurn(input: {
@@ -46,5 +48,5 @@ export interface WorldLineAi {
   }): AsyncIterable<string>;
 
   /** 描写のあとに、次の行動の選択肢を作る（自分らしい選択と意外な選択を混ぜる） */
-  proposeChoices(input: { persona: UserPersona; state: WorldState; narrative: string }): Promise<ChoicesOutput>;
+  proposeChoices(input: { persona: UserPersona; state: WorldState; narrative: string; signal?: AbortSignal }): Promise<ChoicesOutput>;
 }

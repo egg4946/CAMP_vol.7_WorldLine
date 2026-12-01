@@ -21,18 +21,22 @@ Next.js 16（App Router）/ TypeScript / Tailwind CSS 4 + shadcn/ui / PostgreSQL
 
 ### 2. APIの実装（`src/app/api/**/route.ts`）
 
-- 必ず `route(endpoints.xxx, handler)`（JSON）か `streamRoute(endpoints.xxx, handler)`（ストリーミング）で作る。`export async function GET` のように直接書かない（テストが落ちる）
-- ファイルの場所は契約のパスと一致させる（`{worldId}` → `[worldId]`）
+- 必ず `export const POST = route(endpoints.xxx, handler)`（JSON）か `export const POST = streamRoute(endpoints.xxx, handler)`（ストリーミング）の形で書く。
+  `export async function GET`・再エクスポート・`export *` は使わない（テストが落ちる）
+- 実装したら、**同じ変更で契約の `availability` を `"planned"` から `"available"` に変える**（テストが一致を検査する）
+- ファイルの場所は契約のパスと一致させる（`{worldId}` → `[worldId]`）。ファイル名は `route.ts` だけ
 - エラーは `throw new ApiError("NOT_FOUND", "日本語のメッセージ")`。投げてよいコードは契約の `errors` に書いたものだけ
 - 入力の検証は `route()` がやる。ハンドラーの中で同じ検証を繰り返さない
-- 他のプレイヤーのリソースは `NOT_FOUND` にする（存在を教えない）
+- 他のプレイヤーのリソースは `NOT_FOUND` にする（存在を教えない）。契約の `player` に従ってCookieを扱う
+- ストリーミングのハンドラーは、必ず終端イベント（`done` か `error`）で終える。AIを呼ぶときは `request.signal` を渡す（切断したらAIも止まる）
 - Route Handler にはHTTPの変換だけを書き、処理の中身は `src/server/` に置く
 
 ### 3. 画面からAPIを呼ぶ
 
 - 必ず `callApi(endpoints.xxx, …)` / `streamApi(endpoints.xxx, …)`（`src/lib/api/client.ts`）を使う。**`fetch("/api/…")` を直接書かない**、URLを文字列で書かない
 - 型は契約から取る（`z.infer<typeof Persona>` など）。同じ形の型を画面側で再定義しない
-- エラーは `ApiClientError` の `code` で分岐する
+- エラーは `ApiClientError` の `code` で分岐する。`STREAM_INTERRUPTED`（途中で切れた）と `INVALID_RESPONSE`（契約違反）も扱う
+- `planned` のAPIはまだ呼べない。画面を先に作るときは、`AI_PROVIDER=mock` やテスト用の固定データで進める
 
 ### 4. AI（LLM）
 
@@ -42,6 +46,7 @@ Next.js 16（App Router）/ TypeScript / Tailwind CSS 4 + shadcn/ui / PostgreSQL
 - **何が起きたかを決めるのはプログラム**（`src/lib/engine` の validate / select / apply）。AIに状態を直接書き換えさせない
 - `AI_PROVIDER=mock` で動く状態を保つ。`WorldLineAi` にメソッドを足したら `mock.ts` にも実装し、`mock.test.ts` で契約を満たすことを確認する
 - LM Studioの接続先は `127.0.0.1` だけ（`config.ts` が強制している）。外すような変更をしない
+- AIの制限時間・中断・作り直しの扱いは `gateway.ts` が持つ。呼び出し側で独自にリトライやタイムアウトを足さない
 
 ### 5. ドメイン（`src/lib/engine`）
 
@@ -53,6 +58,7 @@ Next.js 16（App Router）/ TypeScript / Tailwind CSS 4 + shadcn/ui / PostgreSQL
 
 - `.env`、秘密鍵、VPSのIPアドレスをコミットしない。ログやテストにも書かない
 - 外部のサービスにユーザーの入力を送らない（LLMはローカルのLM Studioだけ）
+- VPSやSSHトンネルの設定（`scripts/ssh-tunnel.mts`、`docs/vps-setup.md`）を、人間の指示なしに変えない。`TUNNEL_VPS_VERIFIED` を勝手に `yes` にしない
 
 ## 作業の手順
 

@@ -46,6 +46,42 @@ describe("validateCandidate", () => {
   });
 });
 
+describe("validateCandidate：IDの重複（同じ候補の中も含む）", () => {
+  const codes = (c: Parameters<typeof candidate>[0]) =>
+    validateCandidate(sampleState(), samplePersona(), candidate(c)).map((i) => i.code);
+
+  it("履歴にあるイベントIDを再利用できない", () => {
+    expect(codes({ id: "ev-1" })).toEqual(["DUPLICATE_EVENT_ID"]);
+  });
+
+  it("同じ候補の中で同じ事実を2回追加できない", () => {
+    const add = { type: "add_fact" as const, fact: { id: "f-new", content: "x" }, knownByProtagonist: true, characterIds: [] };
+    expect(codes({ effects: [add, add] })).toEqual(["DUPLICATE_FACT"]);
+  });
+
+  it("既存または同じ候補内の伏線IDで伏線を開けない", () => {
+    expect(codes({ effects: [{ type: "open_thread", thread: { id: "th-1", description: "x" } }] })).toEqual(["DUPLICATE_THREAD"]);
+    const open = { type: "open_thread" as const, thread: { id: "th-new", description: "x" } };
+    expect(codes({ effects: [open, open] })).toEqual(["DUPLICATE_THREAD"]);
+  });
+
+  it("同じ伏線を2回解決できない", () => {
+    const resolve = { type: "resolve_thread" as const, threadId: "th-1" };
+    expect(codes({ effects: [resolve, resolve] })).toEqual(["THREAD_ALREADY_RESOLVED"]);
+  });
+
+  it("同じ候補の中で追加した事実は、後の効果から参照できる（適用順と一致）", () => {
+    expect(
+      codes({
+        effects: [
+          { type: "add_fact", fact: { id: "f-new", content: "x" }, knownByProtagonist: true, characterIds: [] },
+          { type: "reveal_fact", factId: "f-new", characterIds: ["npc-a"] },
+        ],
+      }),
+    ).toEqual([]);
+  });
+});
+
 describe("applyEvent", () => {
   it("効果を適用し、履歴とターンを進める。元の状態は変えない", () => {
     const state = sampleState();

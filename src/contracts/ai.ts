@@ -7,9 +7,9 @@
  * 実際にLLMへ渡すときは buildSimulationOutputSchema() でID欄を実在IDに絞ったものを使う。
  */
 import { z } from "zod";
-import { Character, Choice, PersonaFactCategory, Protagonist, WorldFact } from "@/lib/engine/schema";
+import { Character, ChoiceList, PersonaFactCategory, Protagonist, WorldFact } from "@/lib/engine/schema";
 
-/** 人物像の推測（「AIが理解したあなた」） */
+/** 人物像の推測（「AIが理解したあなた」）。新しく推測できることが無ければ空でよい */
 export const PersonaInferenceOutput = z.object({
   facts: z
     .array(
@@ -18,7 +18,6 @@ export const PersonaInferenceOutput = z.object({
         content: z.string().min(1).max(200),
       }),
     )
-    .min(1)
     .max(6),
 });
 export type PersonaInferenceOutput = z.infer<typeof PersonaInferenceOutput>;
@@ -46,12 +45,12 @@ export const InitialWorldOutput = z.object({
   characters: z.array(Character).min(1).max(5),
   facts: z.array(WorldFact).max(10),
   openingNarrative: z.string().min(1).max(2000),
-  choices: z.array(Choice).min(2).max(4),
+  choices: ChoiceList,
 });
 export type InitialWorldOutput = z.infer<typeof InitialWorldOutput>;
 
 /** 物語の描写のあとに出す、次の行動の選択肢 */
 export const ChoicesOutput = z.object({
-  choices: z.array(Choice).min(2).max(4),
+  choices: ChoiceList,
 });
 export type ChoicesOutput = z.infer<typeof ChoicesOutput>;

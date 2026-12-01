@@ -20,6 +20,7 @@ import {
   type EndpointQuery,
   type EndpointResponse,
 } from "@/contracts/endpoint";
+import type { ErrorCode } from "@/contracts/errors";
 import { ApiError, toApiError } from "./api-error";
 
 type JsonEndpoint = EndpointDefinition & { response: { kind: "json" } };
@@ -117,6 +118,9 @@ export function route<E extends JsonEndpoint>(
  * handler は検証・存在確認を済ませてから、イベントを順に返す AsyncIterable を返す。
  * - AsyncIterable を返す前に投げたエラー → JSONのエラーレスポンス
  * - ストリーム開始後のエラー → `error` イベントを送って終了
+ * - 終端イベント（契約の terminalEventTypes）を送ったら、そこで終了する
+ * - 終端イベントを送らずに終わったら、契約違反として `error` イベントで終了する
+ * クライアントの切断は request.signal で分かる。ハンドラーはAI呼び出しなどにこれを渡すこと。
  */
 export function streamRoute<E extends SseEndpoint>(
   endpoint: E,
@@ -134,24 +138,37 @@ export function streamRoute<E extends SseEndpoint>(
     }
 
     const encoder = new TextEncoder();
+    const terminal = new Set<string>(endpoint.response.terminalEventTypes);
     const iterator = events[Symbol.asyncIterator]();
+    const send = (controller: ReadableStreamDefaultController<Uint8Array>, event: unknown) =>
+      controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+
     const stream = new ReadableStream<Uint8Array>({
       async pull(controller) {
         try {
           const { value, done } = await iterator.next();
           if (done) {
-            controller.close();
-            return;
+            // 契約上、ストリームは必ず終端イベントで終わる。ハンドラーが終端を送らずに終わったら error で閉じる
+            console.error(`契約違反: ${endpoint.id} のストリームが終端イベント（${[...terminal].join("/")}）なしで終わりました`);
+            throw new ApiError("INTERNAL_ERROR", "サーバーの処理が途中で終わりました。");
           }
           const parsed = endpoint.response.schema.safeParse(value);
           if (!parsed.success) {
             console.error(`契約違反: ${endpoint.id} のイベントがスキーマに合いません`, z.treeifyError(parsed.error));
             throw new ApiError("INTERNAL_ERROR", "サーバーの応答が契約に違反しました。");
           }
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(parsed.data)}\n\n`));
+          const event = parsed.data as { type: string; error?: { code: ErrorCode } };
+          if (event.type === "error" && event.error && !errorCodesOf(endpoint).includes(event.error.code)) {
+            throw new ApiError(event.error.code, "契約に無いエラーコード");
+          }
+          send(controller, event);
+          if (terminal.has(event.type)) {
+            controller.close();
+            await iterator.return?.();
+          }
         } catch (error) {
           const apiError = enforceDeclaredError(endpoint, error);
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "error", error: apiError.toBody() })}\n\n`));
+          send(controller, { type: "error", error: apiError.toBody() });
           controller.close();
           await iterator.return?.();
         }

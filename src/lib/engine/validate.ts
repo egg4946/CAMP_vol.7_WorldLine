@@ -9,6 +9,8 @@ export type ValidationIssue = {
     | "KNOWLEDGE_NOT_ESTABLISHED"
     | "UNKNOWN_FACT"
     | "DUPLICATE_FACT"
+    | "DUPLICATE_EVENT_ID"
+    | "DUPLICATE_THREAD"
     | "UNKNOWN_THREAD"
     | "THREAD_ALREADY_RESOLVED"
     | "MONEY_NOT_TRACKED"
@@ -20,6 +22,9 @@ export type ValidationIssue = {
  * イベント候補が現在の世界状態と矛盾しないかをプログラムで検査する。
  * 「研究機関が能力を知る経緯がない」のような、知識の伝わり方の矛盾もここで弾く。
  * 世界法則との意味的な矛盾（時間停止が10秒を超える等）はLLMの評価に任せる。
+ *
+ * effects は applyEvent と同じく先頭から順に適用される前提で検査する
+ * （同じ候補の中で追加した事実・伏線は、それ以降の効果から参照できる。IDの重複は許さない）。
  */
 export function validateCandidate(
   state: WorldState,
@@ -30,8 +35,12 @@ export function validateCandidate(
   const eventIds = new Set(state.eventHistory.map((e) => e.id));
   const characters = new Map(state.characters.map((c) => [c.id, c]));
   const factIds = new Set(state.facts.map((f) => f.id));
-  const threads = new Map(state.threads.map((t) => [t.id, t]));
+  const threads = new Map(state.threads.map((t) => [t.id, { resolved: t.resolved }]));
   const personaFacts = new Map(persona.facts.map((f) => [f.id, f]));
+
+  if (eventIds.has(candidate.id)) {
+    issues.push({ code: "DUPLICATE_EVENT_ID", message: `イベントID ${candidate.id} はすでに履歴にある` });
+  }
 
   for (const id of candidate.causeEventIds) {
     if (!eventIds.has(id)) {
@@ -83,6 +92,7 @@ export function validateCandidate(
         if (factIds.has(effect.fact.id)) {
           issues.push({ code: "DUPLICATE_FACT", message: `事実 ${effect.fact.id} はすでに存在する` });
         }
+        factIds.add(effect.fact.id);
         for (const id of effect.characterIds) {
           if (!characters.has(id)) {
             issues.push({ code: "UNKNOWN_CHARACTER", message: `登場人物 ${id} は存在しない` });
@@ -111,12 +121,20 @@ export function validateCandidate(
           issues.push({ code: "UNKNOWN_THREAD", message: `伏線 ${effect.threadId} は存在しない` });
         } else if (thread.resolved) {
           issues.push({ code: "THREAD_ALREADY_RESOLVED", message: `伏線 ${effect.threadId} は解決済み` });
+        } else {
+          thread.resolved = true;
         }
         break;
       }
+      case "open_thread":
+        if (threads.has(effect.thread.id)) {
+          issues.push({ code: "DUPLICATE_THREAD", message: `伏線 ${effect.thread.id} はすでに存在する` });
+        } else {
+          threads.set(effect.thread.id, { resolved: false });
+        }
+        break;
       case "add_goal":
       case "remove_goal":
-      case "open_thread":
         break;
     }
   }

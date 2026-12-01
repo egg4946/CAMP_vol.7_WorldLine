@@ -33,10 +33,11 @@ export class LmStudioWorldLineAi implements WorldLineAi {
     throw new NotImplementedError("createInitialWorld");
   }
 
-  async proposeEvents({ persona, state }: Parameters<WorldLineAi["proposeEvents"]>[0]): Promise<SimulationOutput> {
+  async proposeEvents({ persona, state, signal }: Parameters<WorldLineAi["proposeEvents"]>[0]): Promise<SimulationOutput> {
     const output = await this.gateway.generateStructured(
       buildSimulationPrompt(state, persona),
       buildSimulationOutputSchema(state, persona),
+      { signal },
     );
     return SimulationOutput.parse(output);
   }

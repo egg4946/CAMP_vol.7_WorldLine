@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { defineEndpoint } from "@/contracts/endpoint";
+import { ApiErrorBody } from "@/contracts/errors";
 import { AiError } from "@/server/ai/errors";
 import { ApiError } from "./api-error";
 import { route, streamRoute } from "./route";
@@ -11,6 +12,8 @@ vi.mock("next/navigation", () => ({ unstable_rethrow: () => {} }));
 
 const thing = defineEndpoint({
   id: "testThing",
+  availability: "available",
+  player: "none",
   method: "post",
   path: "/api/things/{thingId}",
   tag: "Test",
@@ -21,34 +24,43 @@ const thing = defineEndpoint({
   errors: ["NOT_FOUND", "AI_UNAVAILABLE"],
 });
 
+const StreamEvent = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("tick"), n: z.number() }),
+  z.object({ type: z.literal("done") }),
+  z.object({ type: z.literal("error"), error: ApiErrorBody }),
+]);
+type StreamEvent = z.infer<typeof StreamEvent>;
+
 const stream = defineEndpoint({
   id: "testStream",
+  availability: "available",
+  player: "none",
   method: "post",
   path: "/api/streams",
   tag: "Test",
   summary: "test",
-  response: {
-    kind: "sse",
-    status: 200,
-    schema: z.discriminatedUnion("type", [
-      z.object({ type: z.literal("tick"), n: z.number() }),
-      z.object({ type: z.literal("error"), error: z.object({ code: z.string(), message: z.string() }) }),
-    ]),
-    description: "ok",
-  },
+  response: { kind: "sse", status: 200, schema: StreamEvent, terminalEventTypes: ["done", "error"], description: "ok" },
   errors: ["NOT_FOUND", "AI_TIMEOUT"],
 });
 
 const post = (body: unknown) =>
   new Request("http://localhost/api/things/t1", { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) });
 const ctx = (params: Record<string, string>) => ({ params: Promise.resolve(params) });
+const quietErrors = () => vi.spyOn(console, "error").mockImplementation(() => {});
 
-async function readSse(res: Response): Promise<unknown[]> {
+async function readSse(res: Response): Promise<Array<{ type: string; n?: number; error?: { code: string; message: string } }>> {
   const text = await res.text();
   return text
     .split("\n\n")
     .filter(Boolean)
     .map((block) => JSON.parse(block.replace(/^data: /, "")));
+}
+
+function events(list: StreamEvent[], after?: () => never): AsyncIterable<StreamEvent> {
+  return (async function* () {
+    for (const e of list) yield e;
+    after?.();
+  })();
 }
 
 describe("route()", () => {
@@ -73,7 +85,7 @@ describe("route()", () => {
   });
 
   it("応答が契約に合わなければ 500（契約違反の応答を外に出さない）", async () => {
-    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const spy = quietErrors();
     // @ts-expect-error 契約に無い形を返す
     const res = await route(thing, async () => ({ id: 1 }))(post({ name: "a" }), ctx({ thingId: "t1" }));
     expect(res.status).toBe(500);
@@ -97,7 +109,7 @@ describe("route()", () => {
   });
 
   it("契約に書いていないエラーコードは 500 に置き換える", async () => {
-    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const spy = quietErrors();
     const res = await route(thing, async () => {
       throw new ApiError("CONFLICT", "契約に無い");
     })(post({ name: "a" }), ctx({ thingId: "t1" }));
@@ -110,19 +122,37 @@ describe("route()", () => {
 describe("streamRoute()", () => {
   const req = () => new Request("http://localhost/api/streams", { method: "POST" });
 
-  it("イベントを data: 行で順に送る", async () => {
-    const res = await streamRoute(stream, async () =>
-      (async function* () {
-        yield { type: "tick" as const, n: 1 };
-        yield { type: "tick" as const, n: 2 };
-      })(),
-    )(req());
+  it("イベントを data: 行で順に送り、終端イベントで終わる", async () => {
+    const res = await streamRoute(stream, async () => events([{ type: "tick", n: 1 }, { type: "tick", n: 2 }, { type: "done" }]))(req());
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Type")).toContain("text/event-stream");
-    expect(await readSse(res)).toEqual([
-      { type: "tick", n: 1 },
-      { type: "tick", n: 2 },
-    ]);
+    expect(await readSse(res)).toEqual([{ type: "tick", n: 1 }, { type: "tick", n: 2 }, { type: "done" }]);
+  });
+
+  it("終端イベントの後に続くイベントは送らない（生成側も止める）", async () => {
+    const after = vi.fn();
+    const res = await streamRoute(stream, async () =>
+      (async function* (): AsyncGenerator<StreamEvent> {
+        try {
+          yield { type: "done" };
+          yield { type: "tick", n: 99 };
+        } finally {
+          after();
+        }
+      })(),
+    )(req());
+    expect(await readSse(res)).toEqual([{ type: "done" }]);
+    expect(after).toHaveBeenCalled();
+  });
+
+  it("終端イベントを送らずに終わったら、契約違反として error で閉じる", async () => {
+    const spy = quietErrors();
+    const res = await streamRoute(stream, async () => events([{ type: "tick", n: 1 }]))(req());
+    const got = await readSse(res);
+    expect(got[0]).toEqual({ type: "tick", n: 1 });
+    expect(got[1].type).toBe("error");
+    expect(got[1].error?.code).toBe("INTERNAL_ERROR");
+    spy.mockRestore();
   });
 
   it("ストリーム開始前のエラーはJSONで返す", async () => {
@@ -135,10 +165,9 @@ describe("streamRoute()", () => {
 
   it("ストリーム途中のエラーは error イベントを送って終わる", async () => {
     const res = await streamRoute(stream, async () =>
-      (async function* () {
-        yield { type: "tick" as const, n: 1 };
+      events([{ type: "tick", n: 1 }], () => {
         throw new AiError("AI_TIMEOUT", "時間切れ");
-      })(),
+      }),
     )(req());
     expect(await readSse(res)).toEqual([
       { type: "tick", n: 1 },
@@ -147,16 +176,23 @@ describe("streamRoute()", () => {
   });
 
   it("契約に合わないイベントは送らず error にする", async () => {
-    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-    // 型チェックを外して、契約に無いイベントを流す
+    const spy = quietErrors();
     const bad = (async function* () {
       yield { type: "unknown" };
-    })() as unknown as AsyncIterable<{ type: "tick"; n: number }>;
-    const res = await streamRoute(stream, async () => bad)(req());
-    const events = (await readSse(res)) as Array<{ type: string; error?: { code: string } }>;
-    expect(events).toHaveLength(1);
-    expect(events[0].type).toBe("error");
-    expect(events[0].error?.code).toBe("INTERNAL_ERROR");
+    })() as unknown as AsyncIterable<StreamEvent>;
+    const got = await readSse(await streamRoute(stream, async () => bad)(req()));
+    expect(got).toHaveLength(1);
+    expect(got[0].error?.code).toBe("INTERNAL_ERROR");
+    spy.mockRestore();
+  });
+
+  it("ハンドラーが送る error イベントも、契約に無いコードなら INTERNAL_ERROR にする", async () => {
+    const spy = quietErrors();
+    const got = await readSse(
+      await streamRoute(stream, async () => events([{ type: "error", error: { code: "CONFLICT", message: "x" } }]))(req()),
+    );
+    expect(got).toHaveLength(1);
+    expect(got[0].error?.code).toBe("INTERNAL_ERROR");
     spy.mockRestore();
   });
 });

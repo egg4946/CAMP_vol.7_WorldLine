@@ -4,6 +4,9 @@
  */
 import { z } from "zod";
 
+/** すべてのIDの形（APIの入力でもそのまま使えるように、ここで1か所だけ決める） */
+export const EntityId = z.string().min(1).max(100);
+
 // ───────── Persona Engine（現実のユーザー） ─────────
 
 export const PersonaFactCategory = z.enum([
@@ -16,7 +19,7 @@ export const PersonaFactCategory = z.enum([
 ]);
 
 export const PersonaFact = z.object({
-  id: z.string(),
+  id: EntityId,
   category: PersonaFactCategory,
   content: z.string(),
   source: z.enum(["user", "ai_inference"]),
@@ -33,7 +36,7 @@ export const StoryPreference = z.object({
 export type StoryPreference = z.infer<typeof StoryPreference>;
 
 export const UserPersona = z.object({
-  id: z.string(),
+  id: EntityId,
   occupation: z.string(),
   interests: z.array(z.string()),
   values: z.array(z.string()),
@@ -47,14 +50,14 @@ export type UserPersona = z.infer<typeof UserPersona>;
 
 /** 世界の法則。ゲーム開始時に確定し、AIは途中で変更できない */
 export const WorldRule = z.object({
-  id: z.string(),
+  id: EntityId,
   description: z.string(),
 });
 export type WorldRule = z.infer<typeof WorldRule>;
 
 /** 世界の中の事実（秘密を含む）。誰が知っているかを管理する */
 export const WorldFact = z.object({
-  id: z.string(),
+  id: EntityId,
   content: z.string(),
   /** 主人公が知っているか */
   knownByProtagonist: z.boolean(),
@@ -62,12 +65,12 @@ export const WorldFact = z.object({
 export type WorldFact = z.infer<typeof WorldFact>;
 
 export const Character = z.object({
-  id: z.string(),
+  id: EntityId,
   name: z.string(),
   role: z.string(),
   goals: z.array(z.string()),
   /** このNPCが知っているWorldFactのID */
-  knownFactIds: z.array(z.string()),
+  knownFactIds: z.array(EntityId),
   memories: z.array(z.string()),
   relationship: z.object({
     description: z.string(),
@@ -98,21 +101,21 @@ export const EventCategory = z.enum([
 export type EventCategory = z.infer<typeof EventCategory>;
 
 export const EventRecord = z.object({
-  id: z.string(),
+  id: EntityId,
   turn: z.number().int(),
   at: z.string(),
   title: z.string(),
   summary: z.string(),
   category: EventCategory,
-  causeEventIds: z.array(z.string()),
+  causeEventIds: z.array(EntityId),
 });
 export type EventRecord = z.infer<typeof EventRecord>;
 
 /** 未解決の出来事（伏線）。後のイベントの原因になる */
 export const Thread = z.object({
-  id: z.string(),
+  id: EntityId,
   description: z.string(),
-  originEventId: z.string(),
+  originEventId: EntityId,
   resolved: z.boolean(),
 });
 export type Thread = z.infer<typeof Thread>;
@@ -135,27 +138,27 @@ export type WorldState = z.infer<typeof WorldState>;
 
 /** アプリ側が許可した状態変更だけを表す。AIに任意の変更はさせない */
 export const WorldEffect = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("reveal_fact"), factId: z.string(), characterIds: z.array(z.string()) }),
+  z.object({ type: z.literal("reveal_fact"), factId: EntityId, characterIds: z.array(EntityId) }),
   z.object({
     type: z.literal("add_fact"),
-    fact: z.object({ id: z.string(), content: z.string() }),
+    fact: z.object({ id: EntityId, content: z.string() }),
     knownByProtagonist: z.boolean(),
-    characterIds: z.array(z.string()),
+    characterIds: z.array(EntityId),
   }),
   z.object({ type: z.literal("change_money"), delta: z.number() }),
   z.object({ type: z.literal("add_goal"), goal: z.string() }),
   z.object({ type: z.literal("remove_goal"), goal: z.string() }),
-  z.object({ type: z.literal("add_memory"), characterId: z.string(), memory: z.string() }),
-  z.object({ type: z.literal("relationship_change"), characterId: z.string(), change: z.string() }),
-  z.object({ type: z.literal("open_thread"), thread: z.object({ id: z.string(), description: z.string() }) }),
-  z.object({ type: z.literal("resolve_thread"), threadId: z.string() }),
+  z.object({ type: z.literal("add_memory"), characterId: EntityId, memory: z.string() }),
+  z.object({ type: z.literal("relationship_change"), characterId: EntityId, change: z.string() }),
+  z.object({ type: z.literal("open_thread"), thread: z.object({ id: EntityId, description: z.string() }) }),
+  z.object({ type: z.literal("resolve_thread"), threadId: EntityId }),
 ]);
 export type WorldEffect = z.infer<typeof WorldEffect>;
 
 /** 「このNPCがこの事実を知っていること」が前提条件 */
 export const KnowledgeRequirement = z.object({
-  characterId: z.string(),
-  factId: z.string(),
+  characterId: EntityId,
+  factId: EntityId,
 });
 
 /** LLMによる自己評価（0〜100）。最終的な選択はプログラム側で行う */
@@ -168,13 +171,13 @@ export const CandidateScores = z.object({
 export type CandidateScores = z.infer<typeof CandidateScores>;
 
 export const EventCandidate = z.object({
-  id: z.string(),
+  id: EntityId,
   title: z.string(),
   description: z.string(),
   category: EventCategory,
-  causeEventIds: z.array(z.string()),
-  relatedPersonaFactIds: z.array(z.string()),
-  involvedCharacterIds: z.array(z.string()),
+  causeEventIds: z.array(EntityId),
+  relatedPersonaFactIds: z.array(EntityId),
+  involvedCharacterIds: z.array(EntityId),
   requiredKnowledge: z.array(KnowledgeRequirement),
   effects: z.array(WorldEffect),
   requiresPlayerDecision: z.boolean(),
@@ -191,9 +194,22 @@ export type SimulationOutput = z.infer<typeof SimulationOutput>;
 // ───────── 選択肢（LLM呼び出し②の出力の一部） ─────────
 
 export const Choice = z.object({
-  id: z.string(),
-  label: z.string(),
+  /** 次のターンへ進めるとき AdvanceRequest.action.choiceId にそのまま渡す */
+  id: EntityId,
+  label: z.string().min(1).max(100),
   /** 自分らしい / 意外 。自由入力はUI側で別に用意する */
   kind: z.enum(["persona_aligned", "unexpected"]),
 });
 export type Choice = z.infer<typeof Choice>;
+
+/** IDが重複していないこと（選択肢などを1つに特定できるように） */
+export function hasUniqueIds(items: ReadonlyArray<{ id: string }>): boolean {
+  return new Set(items.map((i) => i.id)).size === items.length;
+}
+
+/** 1ターン分の選択肢（2〜4件、IDは重複しない） */
+export const ChoiceList = z
+  .array(Choice)
+  .min(2)
+  .max(4)
+  .refine(hasUniqueIds, { message: "選択肢のIDが重複しています" });

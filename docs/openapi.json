@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "WorldLine API",
-    "version": "0.1.0",
-    "description": "WorldLineのAPI契約。src/contracts/endpoints.ts から自動生成している（手で編集しない）。\nプレイヤーはCookie（wl_player）で識別し、他のプレイヤーのリソースは NOT_FOUND になる。"
+    "version": "0.2.0",
+    "description": "WorldLineのAPI契約。src/contracts/endpoints.ts から自動生成している（手で編集しない）。\n\n- summary が【未実装】の操作は、契約だけ決まっていてまだ呼び出せない（x-availability: planned）\n- プレイヤーはCookie（wl_player）で識別する。最初の POST /api/personas で発行される。他のプレイヤーのリソースは NOT_FOUND\n- 文字列の入力は、前後の空白を取り除いてから長さを検証する\n- エラー応答の code は、ステータスごとに記載したものだけが返る"
   },
   "tags": [
     {
@@ -30,8 +30,15 @@
         "tags": [
           "Persona"
         ],
-        "summary": "人物像を作る（第1段階：基本プロフィール）",
-        "description": "プレイヤーを識別するCookieが無ければ発行する。項目（facts）は空で作られる。",
+        "summary": "【未実装】人物像を作る（第1段階：基本プロフィール）",
+        "description": "**【未実装】契約だけ決まっている。まだ呼び出せない（404になる）。**\n\nプレイヤーを識別するCookieが無ければ発行する。項目（facts）は空で作られる。",
+        "security": [
+          {},
+          {
+            "playerCookie": []
+          }
+        ],
+        "x-availability": "planned",
         "requestBody": {
           "required": true,
           "content": {
@@ -45,6 +52,14 @@
         "responses": {
           "201": {
             "description": "作成した人物像",
+            "headers": {
+              "Set-Cookie": {
+                "description": "プレイヤー識別Cookie（wl_player、HttpOnly）。まだ持っていない場合だけ発行する",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -58,7 +73,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -68,7 +109,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -82,7 +149,14 @@
         "tags": [
           "Persona"
         ],
-        "summary": "基本プロフィールを変更する",
+        "summary": "【未実装】基本プロフィールを変更する",
+        "description": "**【未実装】契約だけ決まっている。まだ呼び出せない（404になる）。**",
+        "security": [
+          {
+            "playerCookie": []
+          }
+        ],
+        "x-availability": "planned",
         "parameters": [
           {
             "in": "path",
@@ -121,7 +195,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -131,7 +231,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "NOT_FOUND"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -141,7 +267,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -155,7 +307,14 @@
         "tags": [
           "Persona"
         ],
-        "summary": "本人が人物像の項目を追加する",
+        "summary": "【未実装】本人が人物像の項目を追加する",
+        "description": "**【未実装】契約だけ決まっている。まだ呼び出せない（404になる）。**",
+        "security": [
+          {
+            "playerCookie": []
+          }
+        ],
+        "x-availability": "planned",
         "parameters": [
           {
             "in": "path",
@@ -194,7 +353,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -204,7 +389,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "NOT_FOUND"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -214,7 +425,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -228,7 +465,14 @@
         "tags": [
           "Persona"
         ],
-        "summary": "人物像の項目を確認・否定・修正する",
+        "summary": "【未実装】人物像の項目を確認・否定・修正する",
+        "description": "**【未実装】契約だけ決まっている。まだ呼び出せない（404になる）。**",
+        "security": [
+          {
+            "playerCookie": []
+          }
+        ],
+        "x-availability": "planned",
         "parameters": [
           {
             "in": "path",
@@ -277,7 +521,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -287,7 +557,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "NOT_FOUND"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -297,7 +593,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -311,8 +633,14 @@
         "tags": [
           "Persona"
         ],
-        "summary": "AIが人物像を推測する（「AIが理解したあなた」）",
-        "description": "基本プロフィールと確認済みの項目から、AIが未確認の項目（source=ai_inference, status=unconfirmed）を追加する。本人が否定した内容は再び推測しない。",
+        "summary": "【未実装】AIが人物像を推測する（「AIが理解したあなた」）",
+        "description": "**【未実装】契約だけ決まっている。まだ呼び出せない（404になる）。**\n\n基本プロフィールと確認済みの項目から、AIが未確認の項目（source=ai_inference, status=unconfirmed）を追加する。本人が否定した内容は再び推測しない。",
+        "security": [
+          {
+            "playerCookie": []
+          }
+        ],
+        "x-availability": "planned",
         "parameters": [
           {
             "in": "path",
@@ -341,7 +669,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -351,7 +705,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "NOT_FOUND"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -361,7 +741,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AI_BUSY"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -371,7 +777,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -381,7 +813,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AI_INVALID_OUTPUT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -391,7 +849,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AI_UNAVAILABLE"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -401,7 +885,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AI_TIMEOUT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -415,7 +925,14 @@
         "tags": [
           "Persona"
         ],
-        "summary": "自分の最新の人物像を取得する",
+        "summary": "【未実装】自分の最新の人物像を取得する",
+        "description": "**【未実装】契約だけ決まっている。まだ呼び出せない（404になる）。**",
+        "security": [
+          {
+            "playerCookie": []
+          }
+        ],
+        "x-availability": "planned",
         "responses": {
           "200": {
             "description": "最新の人物像",
@@ -432,7 +949,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "NOT_FOUND"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -442,7 +985,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -458,6 +1027,8 @@
         ],
         "summary": "AIの接続状態を確認する",
         "description": "デモ前の確認用。LM Studioに接続できなくても200で状態を返す。",
+        "security": [],
+        "x-availability": "available",
         "responses": {
           "200": {
             "description": "接続状態",
@@ -474,7 +1045,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -488,8 +1085,14 @@
         "tags": [
           "World"
         ],
-        "summary": "世界線の初期設定をAIに提案させる（ルールと第2段階の質問）",
-        "description": "保存はしない。返したルールと質問をユーザーが編集・回答し、POST /api/worlds に送る。",
+        "summary": "【未実装】世界線の初期設定をAIに提案させる（ルールと第2段階の質問）",
+        "description": "**【未実装】契約だけ決まっている。まだ呼び出せない（404になる）。**\n\n保存はしない。返したルールと質問をユーザーが編集・回答し、POST /api/worlds に送る。",
+        "security": [
+          {
+            "playerCookie": []
+          }
+        ],
+        "x-availability": "planned",
         "requestBody": {
           "required": true,
           "content": {
@@ -516,7 +1119,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -526,7 +1155,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "NOT_FOUND"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -536,7 +1191,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AI_BUSY"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -546,7 +1227,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -556,7 +1263,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AI_INVALID_OUTPUT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -566,7 +1299,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AI_UNAVAILABLE"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -576,7 +1335,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AI_TIMEOUT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -590,7 +1375,14 @@
         "tags": [
           "World"
         ],
-        "summary": "自分の世界線の一覧（更新が新しい順）",
+        "summary": "【未実装】自分の世界線の一覧（更新が新しい順）",
+        "description": "**【未実装】契約だけ決まっている。まだ呼び出せない（404になる）。**",
+        "security": [
+          {
+            "playerCookie": []
+          }
+        ],
+        "x-availability": "planned",
         "responses": {
           "200": {
             "description": "一覧",
@@ -607,7 +1399,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -619,8 +1437,14 @@
         "tags": [
           "World"
         ],
-        "summary": "世界線を作り、最初のターンを生成する",
-        "description": "回答（answers）を人物像の項目として保存し、AIが初期状態（主人公・登場人物・導入文・最初の選択肢）を作る。最初のターンは WorldDetail.rootNodeId。",
+        "summary": "【未実装】世界線を作り、最初のターンを生成する",
+        "description": "**【未実装】契約だけ決まっている。まだ呼び出せない（404になる）。**\n\n回答（answers）を人物像の項目として保存し、AIが初期状態（主人公・登場人物・導入文・最初の選択肢）を作る。最初のターンは WorldDetail.rootNodeId。",
+        "security": [
+          {
+            "playerCookie": []
+          }
+        ],
+        "x-availability": "planned",
         "requestBody": {
           "required": true,
           "content": {
@@ -647,7 +1471,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -657,7 +1507,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "NOT_FOUND"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -667,7 +1543,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AI_BUSY"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -677,7 +1579,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -687,7 +1615,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AI_INVALID_OUTPUT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -697,7 +1651,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AI_UNAVAILABLE"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -707,7 +1687,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AI_TIMEOUT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -721,7 +1727,14 @@
         "tags": [
           "World"
         ],
-        "summary": "世界線の詳細と、すべてのターンの要約（分岐の木）",
+        "summary": "【未実装】世界線の詳細と、すべてのターンの要約（分岐の木）",
+        "description": "**【未実装】契約だけ決まっている。まだ呼び出せない（404になる）。**",
+        "security": [
+          {
+            "playerCookie": []
+          }
+        ],
+        "x-availability": "planned",
         "parameters": [
           {
             "in": "path",
@@ -750,7 +1763,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -760,7 +1799,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "NOT_FOUND"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -770,7 +1835,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -784,7 +1875,14 @@
         "tags": [
           "Turn"
         ],
-        "summary": "1ターンの詳細（世界の状態・物語・選択肢）",
+        "summary": "【未実装】1ターンの詳細（世界の状態・物語・選択肢）",
+        "description": "**【未実装】契約だけ決まっている。まだ呼び出せない（404になる）。**",
+        "security": [
+          {
+            "playerCookie": []
+          }
+        ],
+        "x-availability": "planned",
         "parameters": [
           {
             "in": "path",
@@ -813,7 +1911,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/WorldNode"
+                  "$ref": "#/components/schemas/WorldNodeOutput"
                 }
               }
             }
@@ -823,7 +1921,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -833,7 +1957,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "NOT_FOUND"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -843,7 +1993,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -857,8 +2033,14 @@
         "tags": [
           "Turn"
         ],
-        "summary": "行動を選んで次のターンへ進める（ストリーミング）",
-        "description": "指定したターンの子として新しいターンを作る。最新でないターンから進めると、世界線が分岐する。\nリクエストの検証や存在確認に失敗した場合は、ストリームを始めずにJSONのエラーを返す。\nストリーム開始後のAIのエラーは、TurnStreamEvent の error として届く。",
+        "summary": "【未実装】行動を選んで次のターンへ進める（ストリーミング）",
+        "description": "**【未実装】契約だけ決まっている。まだ呼び出せない（404になる）。**\n\n指定したターンの子として新しいターンを作る。最新でないターンから進めると、世界線が分岐する。\nリクエストの検証や存在確認に失敗した場合は、ストリームを始めずにJSONのエラーを返す。\nストリーム開始後のAIのエラーは、TurnStreamEvent の error として届く。",
+        "security": [
+          {
+            "playerCookie": []
+          }
+        ],
+        "x-availability": "planned",
         "parameters": [
           {
             "in": "path",
@@ -893,11 +2075,19 @@
         },
         "responses": {
           "200": {
-            "description": "text/event-stream。各dataはTurnStreamEvent",
+            "description": "text/event-stream。各 data: 行が TurnStreamEvent のJSON。必ず done か error で終わる",
             "content": {
               "text/event-stream": {
                 "schema": {
-                  "$ref": "#/components/schemas/TurnStreamEvent"
+                  "type": "string",
+                  "description": "Server-Sent Events。本文は `data: <JSON>` と空行の繰り返し（本文全体は1つのJSONではない）。\n各 data: 行のJSONは TurnStreamEvent の形。終端イベント: done / error",
+                  "x-sse-data-schema": {
+                    "$ref": "#/components/schemas/TurnStreamEvent"
+                  },
+                  "x-sse-terminal-event-types": [
+                    "done",
+                    "error"
+                  ]
                 }
               }
             }
@@ -907,7 +2097,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -917,7 +2133,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "NOT_FOUND"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -927,7 +2169,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CONFLICT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -937,7 +2205,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AI_BUSY"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -947,7 +2241,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -957,7 +2277,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AI_INVALID_OUTPUT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -967,7 +2313,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AI_UNAVAILABLE"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -977,7 +2349,33 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AI_TIMEOUT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -1117,7 +2515,9 @@
           "storyPreference": {
             "$ref": "#/components/schemas/StoryPreference"
           }
-        }
+        },
+        "description": "変更する項目だけを送る（1つ以上）",
+        "minProperties": 1
       },
       "CreatePersonaFactRequest": {
         "type": "object",
@@ -1146,22 +2546,55 @@
         "description": "本人が追加する項目（source=user, status=confirmed で保存される）"
       },
       "UpdatePersonaFactRequest": {
-        "type": "object",
-        "properties": {
-          "status": {
-            "type": "string",
-            "enum": [
-              "confirmed",
-              "rejected"
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "confirm",
+                "description": "「合っている」→ status=confirmed"
+              }
+            },
+            "required": [
+              "action"
             ]
           },
-          "content": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "reject",
+                "description": "「違う」→ status=rejected（以後、物語にも推測にも使わない）"
+              }
+            },
+            "required": [
+              "action"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "edit",
+                "description": "「修正する」→ content を書き換え、source=user, status=confirmed にする"
+              },
+              "content": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "action",
+              "content"
+            ]
           }
-        },
-        "description": "「合っている」=status:confirmed、「違う」=status:rejected、「修正する」=content（修正した項目はsource=user, status=confirmedになる）"
+        ],
+        "description": "人物像の項目に対する操作。1回に1つだけ",
+        "type": "object"
       },
       "CreateWorldSetupRequest": {
         "type": "object",
@@ -1279,7 +2712,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 100,
-                    "description": "進める元のターンのchoicesに含まれるID"
+                    "description": "進める元のターンの choices に含まれるID"
                   }
                 },
                 "required": [
@@ -1327,6 +2760,438 @@
           "year"
         ],
         "description": "次のターンまでに進める時間の目安。重要な決断が必要になったら途中で止まる"
+      },
+      "WorldState": {
+        "type": "object",
+        "properties": {
+          "turn": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "currentDate": {
+            "type": "string"
+          },
+          "premise": {
+            "type": "string"
+          },
+          "protagonist": {
+            "type": "object",
+            "properties": {
+              "occupation": {
+                "type": "string"
+              },
+              "money": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "abilities": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "currentGoals": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "occupation",
+              "money",
+              "abilities",
+              "currentGoals"
+            ]
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "description": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "description"
+              ]
+            }
+          },
+          "facts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "content": {
+                  "type": "string"
+                },
+                "knownByProtagonist": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "content",
+                "knownByProtagonist"
+              ]
+            }
+          },
+          "characters": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "name": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string"
+                },
+                "goals": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "knownFactIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  }
+                },
+                "memories": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "relationship": {
+                  "type": "object",
+                  "properties": {
+                    "description": {
+                      "type": "string"
+                    },
+                    "recentChanges": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "description",
+                    "recentChanges"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "role",
+                "goals",
+                "knownFactIds",
+                "memories",
+                "relationship"
+              ]
+            }
+          },
+          "eventHistory": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "turn": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "at": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "summary": {
+                  "type": "string"
+                },
+                "category": {
+                  "type": "string",
+                  "enum": [
+                    "protagonist",
+                    "world_change",
+                    "relationship",
+                    "society",
+                    "daily",
+                    "accident",
+                    "past_effect"
+                  ]
+                },
+                "causeEventIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "turn",
+                "at",
+                "title",
+                "summary",
+                "category",
+                "causeEventIds"
+              ]
+            }
+          },
+          "threads": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "description": {
+                  "type": "string"
+                },
+                "originEventId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "resolved": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "description",
+                "originEventId",
+                "resolved"
+              ]
+            }
+          }
+        },
+        "required": [
+          "turn",
+          "currentDate",
+          "premise",
+          "protagonist",
+          "rules",
+          "facts",
+          "characters",
+          "eventHistory",
+          "threads"
+        ],
+        "description": "その時点の世界の状態のスナップショット（ゲーム内の主人公・登場人物・事実・出来事の履歴・伏線）"
+      },
+      "ChoiceTaken": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "choice"
+              },
+              "choiceId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "label": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "choiceId",
+              "label"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "free_text"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "text"
+            ]
+          }
+        ],
+        "description": "このターンに至るためにプレイヤーが取った行動",
+        "type": "object"
+      },
+      "WorldNode": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "worldId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "parentId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最初のターンはnull"
+          },
+          "turn": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "state": {
+            "$ref": "#/components/schemas/WorldState"
+          },
+          "narrative": {
+            "type": "string",
+            "description": "このターンの物語（最初のターンは導入文）"
+          },
+          "choices": {
+            "minItems": 2,
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "persona_aligned",
+                    "unexpected"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "label",
+                "kind"
+              ]
+            },
+            "description": "次の行動の選択肢（2〜4件、IDは重複しない）"
+          },
+          "choiceTaken": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChoiceTaken"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+            "description": "ISO 8601形式の日時",
+            "example": "2026-12-01T12:00:00.000Z"
+          }
+        },
+        "required": [
+          "id",
+          "worldId",
+          "parentId",
+          "turn",
+          "state",
+          "narrative",
+          "choices",
+          "choiceTaken",
+          "createdAt"
+        ],
+        "description": "世界線の1ターン。parentIdをたどると分岐の木になる。古いターンから進めると別の世界線に分岐する"
+      },
+      "ApiErrorBody": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ErrorCode"
+          },
+          "message": {
+            "type": "string"
+          },
+          "details": {}
+        },
+        "required": [
+          "code",
+          "message"
+        ]
+      },
+      "ErrorCode": {
+        "type": "string",
+        "enum": [
+          "VALIDATION_ERROR",
+          "NOT_FOUND",
+          "CONFLICT",
+          "AI_BUSY",
+          "INTERNAL_ERROR",
+          "AI_INVALID_OUTPUT",
+          "AI_UNAVAILABLE",
+          "AI_TIMEOUT"
+        ],
+        "description": "VALIDATION_ERROR(400): リクエストが契約に合わない\nNOT_FOUND(404): リソースが存在しない、または他のプレイヤーのもの\nCONFLICT(409): 現在の状態では実行できない（例：存在しない選択肢を選んだ）\nAI_BUSY(429): AIの待ち行列が満杯\nINTERNAL_ERROR(500): サーバー内部のエラー\nAI_INVALID_OUTPUT(502): AIの出力を検証できなかった\nAI_UNAVAILABLE(503): LM Studioに接続できない、またはモデル未ロード\nAI_TIMEOUT(504): AI処理が制限時間を超えた"
       },
       "Persona": {
         "type": "object",
@@ -1440,49 +3305,6 @@
         "additionalProperties": false,
         "description": "人物像の1項目。source=user（本人入力）/ai_inference（AIの推測）。status=rejected の項目は本人が否定したもので、物語には使わない"
       },
-      "ErrorResponse": {
-        "type": "object",
-        "properties": {
-          "error": {
-            "$ref": "#/components/schemas/ApiErrorBody"
-          }
-        },
-        "required": [
-          "error"
-        ],
-        "additionalProperties": false
-      },
-      "ApiErrorBody": {
-        "type": "object",
-        "properties": {
-          "code": {
-            "$ref": "#/components/schemas/ErrorCode"
-          },
-          "message": {
-            "type": "string"
-          },
-          "details": {}
-        },
-        "required": [
-          "code",
-          "message"
-        ],
-        "additionalProperties": false
-      },
-      "ErrorCode": {
-        "type": "string",
-        "enum": [
-          "VALIDATION_ERROR",
-          "NOT_FOUND",
-          "CONFLICT",
-          "AI_BUSY",
-          "INTERNAL_ERROR",
-          "AI_INVALID_OUTPUT",
-          "AI_UNAVAILABLE",
-          "AI_TIMEOUT"
-        ],
-        "description": "VALIDATION_ERROR(400): リクエストが契約に合わない\nNOT_FOUND(404): リソースが存在しない、または他のプレイヤーのもの\nCONFLICT(409): 現在の状態では実行できない（例：存在しない選択肢を選んだ）\nAI_BUSY(429): AIの待ち行列が満杯\nINTERNAL_ERROR(500): サーバー内部のエラー\nAI_INVALID_OUTPUT(502): AIの出力を検証できなかった\nAI_UNAVAILABLE(503): LM Studioに接続できない、またはモデル未ロード\nAI_TIMEOUT(504): AI処理が制限時間を超えた"
-      },
       "HealthResponse": {
         "type": "object",
         "properties": {
@@ -1497,14 +3319,15 @@
           "lmStudio": {
             "type": "string",
             "enum": [
-              "CONNECTED",
+              "MODEL_LOADED",
+              "MODEL_NOT_LOADED",
               "MODEL_NOT_FOUND",
               "UNREACHABLE",
               "INVALID_RESPONSE",
               "INVALID_CONFIGURATION",
               "NOT_USED"
             ],
-            "description": "LM Studioの接続状態。aiProviderがmockのときはNOT_USED"
+            "description": "LM Studioの状態（接続とモデルのロード状態だけを見る。実際に生成できることは保証しない）\nMODEL_LOADED: 設定したモデルがロード済み / MODEL_NOT_LOADED: モデルはあるが未ロード / MODEL_NOT_FOUND: モデルが無い\nUNREACHABLE: 接続できない / INVALID_RESPONSE: 応答の形が想定外 / INVALID_CONFIGURATION: 接続先の設定が不正\nNOT_USED: aiProviderがmock"
           },
           "configuredModel": {
             "type": [
@@ -1512,18 +3335,19 @@
               "null"
             ]
           },
-          "availableModels": {
+          "loadedModels": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "ロード済みのモデルID"
           }
         },
         "required": [
           "aiProvider",
           "lmStudio",
           "configuredModel",
-          "availableModels"
+          "loadedModels"
         ],
         "additionalProperties": false
       },
@@ -1532,6 +3356,8 @@
         "properties": {
           "title": {
             "type": "string",
+            "minLength": 1,
+            "maxLength": 50,
             "example": "10秒の猶予"
           },
           "premise": {
@@ -1563,7 +3389,7 @@
           "questions"
         ],
         "additionalProperties": false,
-        "description": "AIが提案する世界線の初期設定。保存はされない。ユーザーが編集したうえで POST /api/worlds に送る"
+        "description": "AIが提案する世界線の初期設定。保存はされない。ユーザーが編集したうえで POST /api/worlds に送る（title・rules はそのまま送れる）"
       },
       "SetupQuestion": {
         "type": "object",
@@ -1575,6 +3401,8 @@
           },
           "text": {
             "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
             "example": "働かなくても生活できるとしたら、今の生活を続けたい？"
           },
           "options": {
@@ -1582,7 +3410,9 @@
             "maxItems": 5,
             "type": "array",
             "items": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
             }
           },
           "allowFreeText": {
@@ -1761,7 +3591,7 @@
           "choiceTaken": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ChoiceTaken"
+                "$ref": "#/components/schemas/ChoiceTakenOutput"
               },
               {
                 "type": "null"
@@ -1788,7 +3618,51 @@
         "additionalProperties": false,
         "description": "世界線マップ（分岐の木）表示用の要約"
       },
-      "ChoiceTaken": {
+      "StoryPreferenceOutput": {
+        "type": "object",
+        "properties": {
+          "realism": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "surprise": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "conflict": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "realism",
+          "surprise",
+          "conflict"
+        ],
+        "additionalProperties": false,
+        "description": "物語の雰囲気（各0〜100）。realism=リアリティ、surprise=意外性、conflict=困難や葛藤の多さ"
+      },
+      "WorldRuleDraftOutput": {
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "description"
+        ],
+        "additionalProperties": false,
+        "example": {
+          "description": "時間停止は最大10秒、1日3回まで"
+        }
+      },
+      "ChoiceTakenOutput": {
         "oneOf": [
           {
             "type": "object",
@@ -1834,7 +3708,7 @@
         "description": "このターンに至るためにプレイヤーが取った行動",
         "type": "object"
       },
-      "WorldNode": {
+      "WorldNodeOutput": {
         "type": "object",
         "properties": {
           "id": {
@@ -1866,22 +3740,50 @@
             "maximum": 9007199254740991
           },
           "state": {
-            "$ref": "#/components/schemas/WorldState"
+            "$ref": "#/components/schemas/WorldStateOutput"
           },
           "narrative": {
             "type": "string",
             "description": "このターンの物語（最初のターンは導入文）"
           },
           "choices": {
+            "minItems": 2,
+            "maxItems": 4,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Choice"
-            }
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "persona_aligned",
+                    "unexpected"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "label",
+                "kind"
+              ],
+              "additionalProperties": false
+            },
+            "description": "次の行動の選択肢（2〜4件、IDは重複しない）"
           },
           "choiceTaken": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ChoiceTaken"
+                "$ref": "#/components/schemas/ChoiceTakenOutput"
               },
               {
                 "type": "null"
@@ -1910,7 +3812,7 @@
         "additionalProperties": false,
         "description": "世界線の1ターン。parentIdをたどると分岐の木になる。古いターンから進めると別の世界線に分岐する"
       },
-      "WorldState": {
+      "WorldStateOutput": {
         "type": "object",
         "properties": {
           "turn": {
@@ -1963,7 +3865,9 @@
               "type": "object",
               "properties": {
                 "id": {
-                  "type": "string"
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
                 },
                 "description": {
                   "type": "string"
@@ -1982,7 +3886,9 @@
               "type": "object",
               "properties": {
                 "id": {
-                  "type": "string"
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
                 },
                 "content": {
                   "type": "string"
@@ -2005,7 +3911,9 @@
               "type": "object",
               "properties": {
                 "id": {
-                  "type": "string"
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
                 },
                 "name": {
                   "type": "string"
@@ -2022,7 +3930,9 @@
                 "knownFactIds": {
                   "type": "array",
                   "items": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
                   }
                 },
                 "memories": {
@@ -2069,7 +3979,9 @@
               "type": "object",
               "properties": {
                 "id": {
-                  "type": "string"
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
                 },
                 "turn": {
                   "type": "integer",
@@ -2100,7 +4012,9 @@
                 "causeEventIds": {
                   "type": "array",
                   "items": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
                   }
                 }
               },
@@ -2122,13 +4036,17 @@
               "type": "object",
               "properties": {
                 "id": {
-                  "type": "string"
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
                 },
                 "description": {
                   "type": "string"
                 },
                 "originEventId": {
-                  "type": "string"
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
                 },
                 "resolved": {
                   "type": "boolean"
@@ -2158,30 +4076,22 @@
         "additionalProperties": false,
         "description": "その時点の世界の状態のスナップショット（ゲーム内の主人公・登場人物・事実・出来事の履歴・伏線）"
       },
-      "Choice": {
+      "ApiErrorBodyOutput": {
         "type": "object",
         "properties": {
-          "id": {
+          "code": {
+            "$ref": "#/components/schemas/ErrorCode"
+          },
+          "message": {
             "type": "string"
           },
-          "label": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "persona_aligned",
-              "unexpected"
-            ]
-          }
+          "details": {}
         },
         "required": [
-          "id",
-          "label",
-          "kind"
+          "code",
+          "message"
         ],
-        "additionalProperties": false,
-        "description": "次の行動の選択肢。kind=persona_aligned（自分らしい）/unexpected（意外）。自由入力は選択肢とは別に送れる"
+        "additionalProperties": false
       },
       "TurnStreamEvent": {
         "oneOf": [
@@ -2290,7 +4200,7 @@
               },
               "node": {
                 "description": "新しく作られたターン",
-                "$ref": "#/components/schemas/WorldNode"
+                "$ref": "#/components/schemas/WorldNodeOutput"
               }
             },
             "required": [
@@ -2307,7 +4217,7 @@
                 "const": "error"
               },
               "error": {
-                "$ref": "#/components/schemas/ApiErrorBody"
+                "$ref": "#/components/schemas/ApiErrorBodyOutput"
               }
             },
             "required": [
@@ -2317,52 +4227,16 @@
             "additionalProperties": false
           }
         ],
-        "description": "Server-Sent Eventsの各 `data:` 行のJSON。届く順序：\nqueued（待ちがある場合のみ）→ simulating → event_selected → narrative_delta（複数回）→ done\n途中で失敗した場合は error が届いてストリームが終わる（doneは届かない）。",
+        "description": "Server-Sent Eventsの各 `data:` 行のJSON（本文全体ではなく、1イベント分）。届く順序：\nqueued（待ちがある場合のみ）→ simulating → event_selected → narrative_delta（複数回）→ done\nストリームは必ず done か error で終わる。どちらも届かずに切れた場合は通信が途切れたものとして扱う。",
         "type": "object"
-      },
-      "StoryPreferenceOutput": {
-        "type": "object",
-        "properties": {
-          "realism": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 100
-          },
-          "surprise": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 100
-          },
-          "conflict": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 100
-          }
-        },
-        "required": [
-          "realism",
-          "surprise",
-          "conflict"
-        ],
-        "additionalProperties": false,
-        "description": "物語の雰囲気（各0〜100）。realism=リアリティ、surprise=意外性、conflict=困難や葛藤の多さ"
-      },
-      "WorldRuleDraftOutput": {
-        "type": "object",
-        "properties": {
-          "description": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
-        },
-        "required": [
-          "description"
-        ],
-        "additionalProperties": false,
-        "example": {
-          "description": "時間停止は最大10秒、1日3回まで"
-        }
+      }
+    },
+    "securitySchemes": {
+      "playerCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "wl_player",
+        "description": "POST /api/personas で発行される匿名のプレイヤー識別Cookie（HttpOnly）"
       }
     }
   }

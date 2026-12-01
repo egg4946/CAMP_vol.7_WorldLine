@@ -2,10 +2,15 @@
  * APIでやり取りするデータの形（リクエスト・レスポンス）。
  * ドメインの型（src/lib/engine/schema.ts）と同じ項目は、そこから取り込んで二重定義しない。
  * `.meta({ id })` を付けたものは OpenAPI の components/schemas に名前付きで出力される。
+ *
+ * 文字列の入力は、前後の空白を取り除いてから長さを検証する（.trim()）。この正規化はOpenAPIでは表現できないので、
+ * OpenAPI の説明（info.description）にも書いている。
  */
 import { z } from "zod";
 import {
   Choice as DomainChoice,
+  ChoiceList as DomainChoiceList,
+  EntityId,
   EventCategory,
   PersonaFact as DomainPersonaFact,
   PersonaFactCategory,
@@ -17,7 +22,8 @@ import { ApiErrorBody } from "./errors";
 
 // ───── 共通 ─────
 
-export const Id = z.string().min(1).max(100);
+/** すべてのID（ドメインと同じ制約。AIが作ったIDもそのまま入力に使える） */
+export const Id = EntityId;
 export const DateTime = z.iso.datetime({ offset: true }).meta({ description: "ISO 8601形式の日時", example: "2026-12-01T12:00:00.000Z" });
 
 // ───── システム ─────
@@ -26,10 +32,25 @@ export const HealthResponse = z
   .object({
     aiProvider: z.enum(["lmstudio", "mock"]).meta({ description: "AI_PROVIDERの設定値" }),
     lmStudio: z
-      .enum(["CONNECTED", "MODEL_NOT_FOUND", "UNREACHABLE", "INVALID_RESPONSE", "INVALID_CONFIGURATION", "NOT_USED"])
-      .meta({ description: "LM Studioの接続状態。aiProviderがmockのときはNOT_USED" }),
+      .enum([
+        "MODEL_LOADED",
+        "MODEL_NOT_LOADED",
+        "MODEL_NOT_FOUND",
+        "UNREACHABLE",
+        "INVALID_RESPONSE",
+        "INVALID_CONFIGURATION",
+        "NOT_USED",
+      ])
+      .meta({
+        description: [
+          "LM Studioの状態（接続とモデルのロード状態だけを見る。実際に生成できることは保証しない）",
+          "MODEL_LOADED: 設定したモデルがロード済み / MODEL_NOT_LOADED: モデルはあるが未ロード / MODEL_NOT_FOUND: モデルが無い",
+          "UNREACHABLE: 接続できない / INVALID_RESPONSE: 応答の形が想定外 / INVALID_CONFIGURATION: 接続先の設定が不正",
+          "NOT_USED: aiProviderがmock",
+        ].join("\n"),
+      }),
     configuredModel: z.string().nullable(),
-    availableModels: z.array(z.string()),
+    loadedModels: z.array(z.string()).meta({ description: "ロード済みのモデルID" }),
   })
   .meta({ id: "HealthResponse" });
 
@@ -77,7 +98,7 @@ export const UpdatePersonaRequest = z
   .object(PersonaProfileFields)
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: "変更する項目を1つ以上指定してください" })
-  .meta({ id: "UpdatePersonaRequest" });
+  .meta({ id: "UpdatePersonaRequest", description: "変更する項目だけを送る（1つ以上）", override: { minProperties: 1 } });
 
 export const CreatePersonaFactRequest = z
   .object({
@@ -87,15 +108,15 @@ export const CreatePersonaFactRequest = z
   .meta({ id: "CreatePersonaFactRequest", description: "本人が追加する項目（source=user, status=confirmed で保存される）" });
 
 export const UpdatePersonaFactRequest = z
-  .object({
-    status: z.enum(["confirmed", "rejected"]).optional(),
-    content: z.string().trim().min(1).max(200).optional(),
-  })
-  .refine((v) => v.status !== undefined || v.content !== undefined, { message: "statusかcontentを指定してください" })
-  .meta({
-    id: "UpdatePersonaFactRequest",
-    description: "「合っている」=status:confirmed、「違う」=status:rejected、「修正する」=content（修正した項目はsource=user, status=confirmedになる）",
-  });
+  .discriminatedUnion("action", [
+    z.object({ action: z.literal("confirm").meta({ description: "「合っている」→ status=confirmed" }) }),
+    z.object({ action: z.literal("reject").meta({ description: "「違う」→ status=rejected（以後、物語にも推測にも使わない）" }) }),
+    z.object({
+      action: z.literal("edit").meta({ description: "「修正する」→ content を書き換え、source=user, status=confirmed にする" }),
+      content: z.string().trim().min(1).max(200),
+    }),
+  ])
+  .meta({ id: "UpdatePersonaFactRequest", description: "人物像の項目に対する操作。1回に1つだけ" });
 
 // ───── 世界線の作成 ─────
 
@@ -108,8 +129,8 @@ export const WorldRuleDraft = z
 export const SetupQuestion = z
   .object({
     id: Id,
-    text: z.string().meta({ example: "働かなくても生活できるとしたら、今の生活を続けたい？" }),
-    options: z.array(z.string()).min(2).max(5),
+    text: z.string().min(1).max(200).meta({ example: "働かなくても生活できるとしたら、今の生活を続けたい？" }),
+    options: z.array(z.string().min(1).max(100)).min(2).max(5),
     allowFreeText: z.boolean(),
   })
   .meta({ id: "SetupQuestion", description: "選んだ世界線に合わせてAIが作る質問（第2段階）" });
@@ -120,14 +141,14 @@ export const CreateWorldSetupRequest = z
 
 export const WorldSetupProposal = z
   .object({
-    title: z.string().meta({ example: "10秒の猶予" }),
+    title: z.string().min(1).max(50).meta({ example: "10秒の猶予" }),
     premise: Premise,
     rules: z.array(WorldRuleDraft).min(1).max(10),
     questions: z.array(SetupQuestion).max(3),
   })
   .meta({
     id: "WorldSetupProposal",
-    description: "AIが提案する世界線の初期設定。保存はされない。ユーザーが編集したうえで POST /api/worlds に送る",
+    description: "AIが提案する世界線の初期設定。保存はされない。ユーザーが編集したうえで POST /api/worlds に送る（title・rules はそのまま送れる）",
   });
 
 export const SetupAnswer = z
@@ -156,8 +177,12 @@ export const WorldState = DomainWorldState.meta({
 
 export const Choice = DomainChoice.meta({
   id: "Choice",
-  description: "次の行動の選択肢。kind=persona_aligned（自分らしい）/unexpected（意外）。自由入力は選択肢とは別に送れる",
+  description:
+    "次の行動の選択肢。id は AdvanceRequest.action.choiceId にそのまま渡せる。kind=persona_aligned（自分らしい）/unexpected（意外）",
 });
+
+/** 1ターンの選択肢（2〜4件、IDは重複しない） */
+export const ChoiceList = DomainChoiceList;
 
 export const ChoiceTaken = z
   .discriminatedUnion("type", [
@@ -178,7 +203,7 @@ export const WorldNode = z
     turn: z.number().int().min(0),
     state: WorldState,
     narrative: z.string().meta({ description: "このターンの物語（最初のターンは導入文）" }),
-    choices: z.array(Choice),
+    choices: ChoiceList.meta({ description: "次の行動の選択肢（2〜4件、IDは重複しない）" }),
     choiceTaken: ChoiceTaken.nullable(),
     createdAt: DateTime,
   })
@@ -226,7 +251,7 @@ export const WorldDetail = z
 export const AdvanceRequest = z
   .object({
     action: z.discriminatedUnion("type", [
-      z.object({ type: z.literal("choice"), choiceId: Id.meta({ description: "進める元のターンのchoicesに含まれるID" }) }),
+      z.object({ type: z.literal("choice"), choiceId: Id.meta({ description: "進める元のターンの choices に含まれるID" }) }),
       z.object({ type: z.literal("free_text"), text: z.string().trim().min(1).max(200) }),
     ]),
     timeSkip: TimeSkip.default("day"),
@@ -248,8 +273,8 @@ export const TurnStreamEvent = z
   .meta({
     id: "TurnStreamEvent",
     description: [
-      "Server-Sent Eventsの各 `data:` 行のJSON。届く順序：",
+      "Server-Sent Eventsの各 `data:` 行のJSON（本文全体ではなく、1イベント分）。届く順序：",
       "queued（待ちがある場合のみ）→ simulating → event_selected → narrative_delta（複数回）→ done",
-      "途中で失敗した場合は error が届いてストリームが終わる（doneは届かない）。",
+      "ストリームは必ず done か error で終わる。どちらも届かずに切れた場合は通信が途切れたものとして扱う。",
     ].join("\n"),
   });

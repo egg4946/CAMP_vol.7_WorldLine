@@ -1,7 +1,7 @@
 /**
  * API契約の「型」を定義する。各エンドポイントはこの形で endpoints.ts に1つずつ登録する。
  * - サーバー（src/server/http/route.ts）は、入力と出力をこの定義で必ず検証する
- * - クライアント（src/lib/api/client.ts）は、URLの組み立てとレスポンスの検証にこの定義を使う
+ * - クライアント（src/lib/api/client.ts）は、URL・ステータス・エラーコード・応答をこの定義で検証する
  * - OpenAPI（docs/openapi.json）はこの定義から自動生成する（手で書かない）
  */
 import type { z } from "zod";
@@ -20,7 +20,13 @@ type JsonResponse = {
 type SseResponse = {
   kind: "sse";
   status: 200;
+  /** 1件のイベントの形（type で判別できる discriminated union） */
   schema: z.ZodType;
+  /**
+   * ストリームを終える イベントの type。ストリームは必ずこのどれかで終わる。
+   * サーバーは終端イベント無しで終わらせず、クライアントは終端イベント無しの切断を失敗として扱う。
+   */
+  terminalEventTypes: readonly [string, ...string[]];
   description: string;
 };
 
@@ -33,6 +39,18 @@ export type EndpointDefinition = {
   tag: string;
   summary: string;
   description?: string;
+  /**
+   * planned：契約だけ決まっていて、まだ実装されていない（route.ts があってはいけない）
+   * available：実装済み（route.ts が無ければテストが落ちる）
+   * 実装したPRで planned → available に変える。
+   */
+  availability: "planned" | "available";
+  /**
+   * プレイヤー識別Cookie（wl_player）の扱い
+   * none：使わない / issue：無ければ発行する（Set-Cookie）/
+   * required：必要。無い・不正なら「リソースを1つも持たないプレイヤー」として扱う（個別の取得・操作は NOT_FOUND、一覧は空）
+   */
+  player: "none" | "issue" | "required";
   params?: z.ZodObject;
   query?: z.ZodObject;
   body?: z.ZodType;

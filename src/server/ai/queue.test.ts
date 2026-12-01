@@ -27,6 +27,27 @@ describe("ConcurrencyQueue", () => {
     await Promise.all([first, second]);
   });
 
+  it("待っている間に中断されたら、待ち行列から外れて失敗する（後ろの待ちは進む）", async () => {
+    const queue = new ConcurrencyQueue(1, 5);
+    const first = queue.run(() => sleep(30));
+    const controller = new AbortController();
+    const cancelled = queue.run(async () => "should not run", controller.signal);
+    const third = queue.run(async () => "third");
+    expect(queue.waiting).toBe(2);
+    controller.abort(new Error("timeout"));
+    await expect(cancelled).rejects.toThrow("timeout");
+    expect(queue.waiting).toBe(1);
+    await first;
+    expect(await third).toBe("third");
+    expect(queue.running).toBe(0);
+  });
+
+  it("すでに中断された signal では実行しない", async () => {
+    const queue = new ConcurrencyQueue(1, 1);
+    await expect(queue.run(async () => 1, AbortSignal.abort(new Error("gone")))).rejects.toThrow("gone");
+    expect(queue.running).toBe(0);
+  });
+
   it("ストリームを読み終えたら枠を返す", async () => {
     const queue = new ConcurrencyQueue(1, 1);
     async function* gen() {
@@ -39,16 +60,24 @@ describe("ConcurrencyQueue", () => {
     expect(queue.running).toBe(0);
   });
 
-  it("ストリームの途中で抜けても枠を返す", async () => {
+  it("ストリームの途中で抜けても、失敗しても枠を返す", async () => {
     const queue = new ConcurrencyQueue(1, 1);
     async function* gen() {
       yield 1;
       yield 2;
-      yield 3;
     }
-    for await (const n of queue.runStream(gen)) {
-      if (n === 1) break;
+    for await (const n of queue.runStream(gen)) if (n === 1) break;
+    expect(queue.running).toBe(0);
+
+    async function* failing() {
+      yield 1;
+      throw new Error("boom");
     }
+    await expect(
+      (async () => {
+        for await (const _ of queue.runStream(failing)) void _;
+      })(),
+    ).rejects.toThrow("boom");
     expect(queue.running).toBe(0);
   });
 });

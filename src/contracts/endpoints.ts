@@ -5,8 +5,8 @@
  * 変更の手順：
  *   1. このファイル（と schemas.ts）を変更する
  *   2. npm run openapi で docs/openapi.json を再生成する（CIが差分を検出する）
- *   3. src/app/<path>/route.ts を route(endpoints.xxx, ...) で実装する
- *      （npm test が、契約とroute.tsの対応を検査する）
+ *   3. src/app/<path>/route.ts を route(endpoints.xxx, ...) で実装し、同じPRで availability を "available" にする
+ *      （npm test が、契約とroute.tsの対応と、availability と実装の有無の一致を検査する）
  */
 import { z } from "zod";
 import { defineEndpoint } from "./endpoint";
@@ -40,6 +40,8 @@ export const endpoints = {
   // ───── システム ─────
   getHealth: defineEndpoint({
     id: "getHealth",
+    availability: "available",
+    player: "none",
     method: "get",
     path: "/api/system/health",
     tag: "System",
@@ -52,6 +54,8 @@ export const endpoints = {
   // ───── 人物像 ─────
   createPersona: defineEndpoint({
     id: "createPersona",
+    availability: "planned",
+    player: "issue",
     method: "post",
     path: "/api/personas",
     tag: "Persona",
@@ -63,6 +67,8 @@ export const endpoints = {
   }),
   getCurrentPersona: defineEndpoint({
     id: "getCurrentPersona",
+    availability: "planned",
+    player: "required",
     method: "get",
     path: "/api/personas/current",
     tag: "Persona",
@@ -72,6 +78,8 @@ export const endpoints = {
   }),
   updatePersona: defineEndpoint({
     id: "updatePersona",
+    availability: "planned",
+    player: "required",
     method: "patch",
     path: "/api/personas/{personaId}",
     tag: "Persona",
@@ -83,6 +91,8 @@ export const endpoints = {
   }),
   inferPersonaFacts: defineEndpoint({
     id: "inferPersonaFacts",
+    availability: "planned",
+    player: "required",
     method: "post",
     path: "/api/personas/{personaId}/inferences",
     tag: "Persona",
@@ -95,6 +105,8 @@ export const endpoints = {
   }),
   createPersonaFact: defineEndpoint({
     id: "createPersonaFact",
+    availability: "planned",
+    player: "required",
     method: "post",
     path: "/api/personas/{personaId}/facts",
     tag: "Persona",
@@ -106,6 +118,8 @@ export const endpoints = {
   }),
   updatePersonaFact: defineEndpoint({
     id: "updatePersonaFact",
+    availability: "planned",
+    player: "required",
     method: "patch",
     path: "/api/personas/{personaId}/facts/{factId}",
     tag: "Persona",
@@ -119,6 +133,8 @@ export const endpoints = {
   // ───── 世界線の作成 ─────
   createWorldSetup: defineEndpoint({
     id: "createWorldSetup",
+    availability: "planned",
+    player: "required",
     method: "post",
     path: "/api/world-setups",
     tag: "World",
@@ -130,6 +146,8 @@ export const endpoints = {
   }),
   createWorld: defineEndpoint({
     id: "createWorld",
+    availability: "planned",
+    player: "required",
     method: "post",
     path: "/api/worlds",
     tag: "World",
@@ -142,6 +160,8 @@ export const endpoints = {
   }),
   listWorlds: defineEndpoint({
     id: "listWorlds",
+    availability: "planned",
+    player: "required",
     method: "get",
     path: "/api/worlds",
     tag: "World",
@@ -151,6 +171,8 @@ export const endpoints = {
   }),
   getWorld: defineEndpoint({
     id: "getWorld",
+    availability: "planned",
+    player: "required",
     method: "get",
     path: "/api/worlds/{worldId}",
     tag: "World",
@@ -163,6 +185,8 @@ export const endpoints = {
   // ───── ターン ─────
   getWorldNode: defineEndpoint({
     id: "getWorldNode",
+    availability: "planned",
+    player: "required",
     method: "get",
     path: "/api/worlds/{worldId}/nodes/{nodeId}",
     tag: "Turn",
@@ -173,6 +197,8 @@ export const endpoints = {
   }),
   advanceWorldNode: defineEndpoint({
     id: "advanceWorldNode",
+    availability: "planned",
+    player: "required",
     method: "post",
     path: "/api/worlds/{worldId}/nodes/{nodeId}/advance",
     tag: "Turn",
@@ -184,7 +210,13 @@ export const endpoints = {
     ].join("\n"),
     params: WorldNodePath,
     body: AdvanceRequest,
-    response: { kind: "sse", status: 200, schema: TurnStreamEvent, description: "text/event-stream。各dataはTurnStreamEvent" },
+    response: {
+      kind: "sse",
+      status: 200,
+      schema: TurnStreamEvent,
+      terminalEventTypes: ["done", "error"],
+      description: "text/event-stream。各 data: 行が TurnStreamEvent のJSON。必ず done か error で終わる",
+    },
     errors: ["NOT_FOUND", "CONFLICT", ...AI_ERRORS],
   }),
 } as const;

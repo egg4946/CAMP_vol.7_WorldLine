@@ -17,21 +17,24 @@ export class MockWorldLineAi implements WorldLineAi {
     await sleep(this.delayMs);
     const interest = persona.interests[0] ?? "趣味";
     const value = persona.values[0] ?? "自分の時間";
-    return {
-      facts: [
-        { category: "value", content: `${value}を大切にしている` },
-        { category: "daily", content: `空いた時間は${interest}に使うことが多い` },
-        { category: "tendency", content: "大きな決断は慎重に行う傾向がある" },
-      ],
-    };
+    const candidates: PersonaInferenceOutput["facts"] = [
+      { category: "value", content: `${value}を大切にしている` },
+      { category: "daily", content: `空いた時間は${interest}に使うことが多い` },
+      { category: "tendency", content: "大きな決断は慎重に行う傾向がある" },
+      { category: "relation", content: "親しい友人とは気軽に相談し合える" },
+    ];
+    // 既にある項目（否定されたものを含む）は、もう一度は推測しない
+    const known = new Set(persona.facts.map((f) => f.content));
+    return { facts: candidates.filter((f) => !known.has(f.content)).slice(0, 3) };
   }
 
   async proposeWorldSetup({ premise }: Parameters<WorldLineAi["proposeWorldSetup"]>[0]): Promise<WorldSetupOutput> {
     await sleep(this.delayMs);
     return {
       title: premise.length > 20 ? `${premise.slice(0, 20)}…` : premise,
+      // ルールに premise を埋め込まない（premise は最大200文字、ルールも最大200文字のため）
       rules: [
-        { description: `「${premise}」は主人公にだけ起きている` },
+        { description: "この出来事は主人公にだけ起きている" },
         { description: "能力や出来事の存在は、最初は誰にも知られていない" },
       ],
       questions: [

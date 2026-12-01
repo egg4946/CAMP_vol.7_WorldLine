@@ -1,43 +1,14 @@
-import type { z } from "zod";
 import { endpoints } from "@/contracts/endpoints";
-import type { HealthResponse } from "@/contracts/schemas";
-import { normalizeLocalBaseUrl } from "@/server/ai/config";
+import { checkLmStudio } from "@/server/ai/health";
 import { aiProvider } from "@/server/ai/provider";
 import { route } from "@/server/http/route";
 
-type Health = z.infer<typeof HealthResponse>;
-
-/** LM Studioの接続状態とロード済みモデルを返す（デモ前の確認用） */
-export const GET = route(endpoints.getHealth, async (): Promise<Health> => {
+/** AIの接続状態（接続とモデルのロード状態だけ。実際に生成できるかは確かめない） */
+export const GET = route(endpoints.getHealth, async () => {
   const provider = aiProvider();
-  const configuredModel = process.env.LM_STUDIO_MODEL_ID ?? null;
-  const result = (lmStudio: Health["lmStudio"], availableModels: string[] = []): Health => ({
-    aiProvider: provider,
-    lmStudio,
-    configuredModel,
-    availableModels,
-  });
-
-  if (provider === "mock") return result("NOT_USED");
-
-  let baseUrl: string;
-  try {
-    baseUrl = normalizeLocalBaseUrl(process.env.LM_STUDIO_BASE_URL);
-  } catch {
-    return result("INVALID_CONFIGURATION");
+  if (provider === "mock") {
+    return { aiProvider: provider, lmStudio: "NOT_USED" as const, configuredModel: process.env.LM_STUDIO_MODEL_ID ?? null, loadedModels: [] };
   }
-
-  try {
-    const res = await fetch(`${baseUrl}/v1/models`, {
-      signal: AbortSignal.timeout(3000),
-      cache: "no-store",
-      redirect: "error",
-    });
-    if (!res.ok) return result("INVALID_RESPONSE");
-    const body = (await res.json()) as { data?: Array<{ id?: unknown }> };
-    const models = (body.data ?? []).map((m) => m.id).filter((id): id is string => typeof id === "string");
-    return result(configuredModel && models.includes(configuredModel) ? "CONNECTED" : "MODEL_NOT_FOUND", models);
-  } catch {
-    return result("UNREACHABLE");
-  }
+  const status = await checkLmStudio({ baseUrl: process.env.LM_STUDIO_BASE_URL, modelId: process.env.LM_STUDIO_MODEL_ID });
+  return { aiProvider: provider, ...status };
 });

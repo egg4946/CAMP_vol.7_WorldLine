@@ -9,6 +9,9 @@
  * 接続先は .env に書く（VPSのアドレスや鍵の場所はGitに入れない）：
  *   TUNNEL_SSH_KEY   … SSHの秘密鍵のパス
  *   TUNNEL_SSH_HOST  … ホストは root@<VPS>、相方は worldline-dev@<VPS>
+ *
+ * ホスト用（tunnel / llm:share）は、VPSがトンネルを127.0.0.1だけで待ち受けることを確認するまで起動しない。
+ * docs/vps-setup.md の確認をすべて終えたら、.env に TUNNEL_VPS_VERIFIED=yes を書く。
  */
 import "dotenv/config";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -45,6 +48,16 @@ if (!(mode in forwards)) {
   console.error("使い方: tsx scripts/ssh-tunnel.mts <web | llm-share | llm-connect>");
   process.exit(1);
 }
+if ((mode === "web" || mode === "llm-share") && env("TUNNEL_VPS_VERIFIED") !== "yes") {
+  console.error(
+    [
+      "VPSの安全確認が済んでいないので、トンネルを起動しません。",
+      "VPSの設定（GatewayPorts no など）によっては、トンネルがインターネットに直接公開されてしまいます。",
+      "docs/vps-setup.md の手順をすべて終えて確認できたら、.env に TUNNEL_VPS_VERIFIED=yes を書いてください。",
+    ].join("\n"),
+  );
+  process.exit(1);
+}
 if (!key || !host) {
   console.error(".env に TUNNEL_SSH_KEY と TUNNEL_SSH_HOST を設定してください（.env.example 参照）。");
   process.exit(1);
@@ -66,8 +79,28 @@ function stop() {
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
 
+/** 接続してすぐ（この秒数以内に）終わった回数。続く場合は設定の問題なので、再接続をやめて原因を表示する */
+const FAST_FAILURE_MS = 15_000;
+const MAX_FAST_FAILURES = 3;
+let fastFailures = 0;
+
+function diagnose(code: number | null) {
+  console.error(
+    [
+      `\nSSHの接続が続けて失敗したので終了します（終了コード ${code}）。上に表示されたSSHのメッセージを確認してください：`,
+      "- Permission denied (publickey) … 鍵が違う / VPSに公開鍵が登録されていない（TUNNEL_SSH_KEY は .pub でない方）",
+      "- Host key verification failed … VPSのホスト鍵を未確認。docs/setup.md の「初回接続」の手順で指紋を照合する",
+      "- remote port forwarding failed / Address already in use … VPS側でそのポートが使用中（古いトンネルが残っている）",
+      "- administratively prohibited / open failed … VPSの PermitOpen と LLM_SHARE_REMOTE_PORT が一致していない",
+      "- bind: Address already in use（llm:connect） … 自分のPCの1234番を他のもの（LM Studioなど）が使っている",
+    ].join("\n"),
+  );
+  process.exit(1);
+}
+
 function connect() {
   console.log(`[${time()}] ${forwards[mode].description}`);
+  const startedAt = Date.now();
   child = spawn(
     "ssh",
     [
@@ -85,8 +118,20 @@ function connect() {
     ],
     { stdio: "inherit" },
   );
+  child.on("error", (error: NodeJS.ErrnoException) => {
+    // ssh コマンドそのものを起動できなかった（再接続しても直らない）
+    stopping = true;
+    console.error(
+      error.code === "ENOENT"
+        ? "ssh コマンドが見つかりません。OpenSSHクライアントをインストールしてください（Windows：設定 → システム → オプション機能 → OpenSSH クライアント）。"
+        : `ssh を起動できませんでした: ${error.message}`,
+    );
+    process.exit(1);
+  });
   child.on("exit", (code) => {
     if (stopping) return;
+    fastFailures = Date.now() - startedAt < FAST_FAILURE_MS ? fastFailures + 1 : 0;
+    if (fastFailures >= MAX_FAST_FAILURES) diagnose(code);
     console.log(`[${time()}] 切断されました（終了コード ${code}）。10秒後に再接続します。`);
     setTimeout(connect, 10_000);
   });

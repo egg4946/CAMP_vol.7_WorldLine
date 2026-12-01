@@ -48,7 +48,8 @@ prisma/                 DBスキーマとマイグレーション
 docs/openapi.json       生成物（手で編集しない）
 ```
 
-依存の向き：`app/api` → `server/*` → `lib/engine`, `contracts`。`lib/engine` と `contracts` は何にも依存しない（画面からも使える）。
+依存の向き：`app/api` → `server/*` → `contracts` → `lib/engine`。`lib/engine` は何にも依存しない。`contracts` は `lib/engine` のドメイン型（と zod）だけに依存する。どちらもサーバー専用のコードを含まないので、画面からも使える。
+ただし `contracts/openapi.ts`（zod-openapi）と `contracts/route-scan.ts`（Node.js・TypeScript）は生成・検査用のツールで、画面やAPIの実行時には使わない。
 
 ## 1ターンの流れ（advanceWorldNode）
 
