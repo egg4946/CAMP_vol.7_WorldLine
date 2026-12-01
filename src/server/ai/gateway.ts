@@ -2,20 +2,10 @@ import "server-only";
 import { Chat, LMStudioClient } from "@lmstudio/sdk";
 import { z } from "zod";
 import { loadAiConfig, type AiConfig } from "./config";
+import { AiError } from "./errors";
 import { ConcurrencyQueue } from "./queue";
 
-export type AiErrorCode = "AI_UNAVAILABLE" | "AI_TIMEOUT" | "AI_INVALID_OUTPUT" | "AI_BUSY";
-
-export class AiError extends Error {
-  constructor(
-    readonly code: AiErrorCode,
-    message: string,
-    options?: { cause?: unknown },
-  ) {
-    super(message, options);
-    this.name = "AiError";
-  }
-}
+export { AiError, type AiErrorCode } from "./errors";
 
 export type Prompt = { system: string; user: string };
 

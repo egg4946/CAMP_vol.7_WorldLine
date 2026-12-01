@@ -1,0 +1,162 @@
+import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { defineEndpoint } from "@/contracts/endpoint";
+import { AiError } from "@/server/ai/errors";
+import { ApiError } from "./api-error";
+import { route, streamRoute } from "./route";
+
+// テストはNext.jsのリクエストの外で動くので、Next.jsの関数は何もしないものに置き換える
+vi.mock("next/server", () => ({ connection: async () => {} }));
+vi.mock("next/navigation", () => ({ unstable_rethrow: () => {} }));
+
+const thing = defineEndpoint({
+  id: "testThing",
+  method: "post",
+  path: "/api/things/{thingId}",
+  tag: "Test",
+  summary: "test",
+  params: z.object({ thingId: z.string().min(1) }),
+  body: z.object({ name: z.string().min(1), count: z.number().default(1) }),
+  response: { kind: "json", status: 201, schema: z.object({ id: z.string(), name: z.string(), count: z.number() }), description: "ok" },
+  errors: ["NOT_FOUND", "AI_UNAVAILABLE"],
+});
+
+const stream = defineEndpoint({
+  id: "testStream",
+  method: "post",
+  path: "/api/streams",
+  tag: "Test",
+  summary: "test",
+  response: {
+    kind: "sse",
+    status: 200,
+    schema: z.discriminatedUnion("type", [
+      z.object({ type: z.literal("tick"), n: z.number() }),
+      z.object({ type: z.literal("error"), error: z.object({ code: z.string(), message: z.string() }) }),
+    ]),
+    description: "ok",
+  },
+  errors: ["NOT_FOUND", "AI_TIMEOUT"],
+});
+
+const post = (body: unknown) =>
+  new Request("http://localhost/api/things/t1", { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) });
+const ctx = (params: Record<string, string>) => ({ params: Promise.resolve(params) });
+
+async function readSse(res: Response): Promise<unknown[]> {
+  const text = await res.text();
+  return text
+    .split("\n\n")
+    .filter(Boolean)
+    .map((block) => JSON.parse(block.replace(/^data: /, "")));
+}
+
+describe("route()", () => {
+  it("入力を検証し、デフォルト値を埋めてハンドラーに渡す。成功ステータスは契約どおり", async () => {
+    const handler = vi.fn(async ({ params, body }) => ({ id: params.thingId, name: body.name, count: body.count }));
+    const res = await route(thing, handler)(post({ name: "a" }), ctx({ thingId: "t1" }));
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual({ id: "t1", name: "a", count: 1 });
+  });
+
+  it("ボディが契約に合わなければ 400 VALIDATION_ERROR（ハンドラーは呼ばれない）", async () => {
+    const handler = vi.fn();
+    const res = await route(thing, handler)(post({ name: "" }), ctx({ thingId: "t1" }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.code).toBe("VALIDATION_ERROR");
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("JSONでないボディは 400", async () => {
+    const res = await route(thing, vi.fn())(post("{oops"), ctx({ thingId: "t1" }));
+    expect(res.status).toBe(400);
+  });
+
+  it("応答が契約に合わなければ 500（契約違反の応答を外に出さない）", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    // @ts-expect-error 契約に無い形を返す
+    const res = await route(thing, async () => ({ id: 1 }))(post({ name: "a" }), ctx({ thingId: "t1" }));
+    expect(res.status).toBe(500);
+    expect((await res.json()).error.code).toBe("INTERNAL_ERROR");
+    spy.mockRestore();
+  });
+
+  it("契約に書いたエラーはそのステータスで返す", async () => {
+    const res = await route(thing, async () => {
+      throw new ApiError("NOT_FOUND", "ありません");
+    })(post({ name: "a" }), ctx({ thingId: "t1" }));
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: { code: "NOT_FOUND", message: "ありません" } });
+  });
+
+  it("AIのエラーは同じコードに変換する", async () => {
+    const res = await route(thing, async () => {
+      throw new AiError("AI_UNAVAILABLE", "LM Studioに接続できません");
+    })(post({ name: "a" }), ctx({ thingId: "t1" }));
+    expect(res.status).toBe(503);
+  });
+
+  it("契約に書いていないエラーコードは 500 に置き換える", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await route(thing, async () => {
+      throw new ApiError("CONFLICT", "契約に無い");
+    })(post({ name: "a" }), ctx({ thingId: "t1" }));
+    expect(res.status).toBe(500);
+    expect((await res.json()).error.details).toEqual({ undeclaredCode: "CONFLICT" });
+    spy.mockRestore();
+  });
+});
+
+describe("streamRoute()", () => {
+  const req = () => new Request("http://localhost/api/streams", { method: "POST" });
+
+  it("イベントを data: 行で順に送る", async () => {
+    const res = await streamRoute(stream, async () =>
+      (async function* () {
+        yield { type: "tick" as const, n: 1 };
+        yield { type: "tick" as const, n: 2 };
+      })(),
+    )(req());
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toContain("text/event-stream");
+    expect(await readSse(res)).toEqual([
+      { type: "tick", n: 1 },
+      { type: "tick", n: 2 },
+    ]);
+  });
+
+  it("ストリーム開始前のエラーはJSONで返す", async () => {
+    const res = await streamRoute(stream, async () => {
+      throw new ApiError("NOT_FOUND", "ありません");
+    })(req());
+    expect(res.status).toBe(404);
+    expect(res.headers.get("Content-Type")).toContain("application/json");
+  });
+
+  it("ストリーム途中のエラーは error イベントを送って終わる", async () => {
+    const res = await streamRoute(stream, async () =>
+      (async function* () {
+        yield { type: "tick" as const, n: 1 };
+        throw new AiError("AI_TIMEOUT", "時間切れ");
+      })(),
+    )(req());
+    expect(await readSse(res)).toEqual([
+      { type: "tick", n: 1 },
+      { type: "error", error: { code: "AI_TIMEOUT", message: "時間切れ" } },
+    ]);
+  });
+
+  it("契約に合わないイベントは送らず error にする", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    // 型チェックを外して、契約に無いイベントを流す
+    const bad = (async function* () {
+      yield { type: "unknown" };
+    })() as unknown as AsyncIterable<{ type: "tick"; n: number }>;
+    const res = await streamRoute(stream, async () => bad)(req());
+    const events = (await readSse(res)) as Array<{ type: string; error?: { code: string } }>;
+    expect(events).toHaveLength(1);
+    expect(events[0].type).toBe("error");
+    expect(events[0].error?.code).toBe("INTERNAL_ERROR");
+    spy.mockRestore();
+  });
+});

@@ -1,15 +1,30 @@
-import { connection } from "next/server";
+import type { z } from "zod";
+import { endpoints } from "@/contracts/endpoints";
+import type { HealthResponse } from "@/contracts/schemas";
 import { normalizeLocalBaseUrl } from "@/server/ai/config";
+import { aiProvider } from "@/server/ai/provider";
+import { route } from "@/server/http/route";
+
+type Health = z.infer<typeof HealthResponse>;
 
 /** LM Studioの接続状態とロード済みモデルを返す（デモ前の確認用） */
-export async function GET(): Promise<Response> {
-  await connection();
-  const modelId = process.env.LM_STUDIO_MODEL_ID ?? null;
+export const GET = route(endpoints.getHealth, async (): Promise<Health> => {
+  const provider = aiProvider();
+  const configuredModel = process.env.LM_STUDIO_MODEL_ID ?? null;
+  const result = (lmStudio: Health["lmStudio"], availableModels: string[] = []): Health => ({
+    aiProvider: provider,
+    lmStudio,
+    configuredModel,
+    availableModels,
+  });
+
+  if (provider === "mock") return result("NOT_USED");
+
   let baseUrl: string;
   try {
     baseUrl = normalizeLocalBaseUrl(process.env.LM_STUDIO_BASE_URL);
-  } catch (error) {
-    return Response.json({ lmStudio: "INVALID_CONFIGURATION", message: String(error) }, { status: 500 });
+  } catch {
+    return result("INVALID_CONFIGURATION");
   }
 
   try {
@@ -18,15 +33,11 @@ export async function GET(): Promise<Response> {
       cache: "no-store",
       redirect: "error",
     });
-    if (!res.ok) return Response.json({ lmStudio: "INVALID_RESPONSE", status: res.status }, { status: 502 });
-    const body = (await res.json()) as { data?: Array<{ id: string }> };
-    const models = body.data?.map((m) => m.id) ?? [];
-    return Response.json({
-      lmStudio: modelId && models.includes(modelId) ? "CONNECTED" : "MODEL_NOT_FOUND",
-      configuredModel: modelId,
-      availableModels: models,
-    });
+    if (!res.ok) return result("INVALID_RESPONSE");
+    const body = (await res.json()) as { data?: Array<{ id?: unknown }> };
+    const models = (body.data ?? []).map((m) => m.id).filter((id): id is string => typeof id === "string");
+    return result(configuredModel && models.includes(configuredModel) ? "CONNECTED" : "MODEL_NOT_FOUND", models);
   } catch {
-    return Response.json({ lmStudio: "UNREACHABLE", configuredModel: modelId }, { status: 503 });
+    return result("UNREACHABLE");
   }
-}
+});

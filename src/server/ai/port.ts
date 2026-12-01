@@ -1,0 +1,50 @@
+/**
+ * ★ AI処理の入口（バックエンドとAIの境界） ★
+ * APIの実装（src/app/api, src/server/*）は、LLMをここ経由でしか使わない。
+ * 実装は2つ：
+ *   - LmStudioWorldLineAi（本物のLLM）… src/server/ai/lmstudio.ts
+ *   - MockWorldLineAi（固定データ）   … src/server/ai/mock.ts  ← LM Studioなしで開発・テストするとき
+ * どちらを使うかは環境変数 AI_PROVIDER（lmstudio | mock）で切り替える（src/server/ai/provider.ts）。
+ */
+import type { ChoicesOutput, InitialWorldOutput, PersonaInferenceOutput, WorldSetupOutput } from "@/contracts/ai";
+import type { ChoiceTaken } from "@/contracts/schemas";
+import type { EventCandidate, SimulationOutput, UserPersona, WorldRule, WorldState } from "@/lib/engine/schema";
+import type { z } from "zod";
+
+export type ChoiceTakenValue = z.infer<typeof ChoiceTaken>;
+
+export interface WorldLineAi {
+  /** 基本プロフィールから、未確認の人物像の項目を推測する */
+  inferPersonaFacts(input: { persona: UserPersona }): Promise<PersonaInferenceOutput>;
+
+  /** 起こす出来事（premise）から、世界のルール案と第2段階の質問を作る */
+  proposeWorldSetup(input: { persona: UserPersona; premise: string }): Promise<WorldSetupOutput>;
+
+  /** 確定したルールから、世界の初期状態・導入文・最初の選択肢を作る */
+  createInitialWorld(input: {
+    persona: UserPersona;
+    title: string;
+    premise: string;
+    rules: WorldRule[];
+    /** ゲーム開始日時（ISO 8601） */
+    startDate: string;
+  }): Promise<InitialWorldOutput>;
+
+  /** 呼び出し①：次に起こり得る出来事の候補を複数提案する（選択はプログラム側） */
+  proposeEvents(input: { persona: UserPersona; state: WorldState }): Promise<SimulationOutput>;
+
+  /** 呼び出し②：確定した出来事を物語として描写する（文章を少しずつ返す） */
+  narrateTurn(input: {
+    persona: UserPersona;
+    /** 出来事を適用する前の状態 */
+    before: WorldState;
+    /** 出来事を適用した後の状態 */
+    after: WorldState;
+    event: EventCandidate;
+    choiceTaken: ChoiceTakenValue;
+    signal?: AbortSignal;
+  }): AsyncIterable<string>;
+
+  /** 描写のあとに、次の行動の選択肢を作る（自分らしい選択と意外な選択を混ぜる） */
+  proposeChoices(input: { persona: UserPersona; state: WorldState; narrative: string }): Promise<ChoicesOutput>;
+}
