@@ -106,7 +106,12 @@ describe("complete", () => {
     expect((await backend("stop").complete(base())).finishReason).toBe("stop");
     expect((await backend("length").complete(base())).finishReason).toBe("length");
     expect((await backend("content_filter").complete(base())).finishReason).toBe("other");
-    expect((await backend("stop").complete(base())).usage).toEqual({ promptTokens: 10, completionTokens: 5 });
+    expect((await backend("stop").complete(base())).usage).toEqual({ promptTokens: 10, cachedPromptTokens: 0, completionTokens: 5 });
+  });
+
+  it("キャッシュに乗った入力トークン数（prompt_tokens_details.cached_tokens）を読む", async () => {
+    const body = { ...completion("x"), usage: { prompt_tokens: 100, completion_tokens: 5, prompt_tokens_details: { cached_tokens: 60 } } };
+    expect((await createChatBackend(groq, jsonFetch(body)).complete(base())).usage).toEqual({ promptTokens: 100, cachedPromptTokens: 60, completionTokens: 5 });
   });
 
   it("HTTP 429 と retry-after → ChatHttpError(429, 7秒)", async () => {
@@ -157,7 +162,7 @@ describe("stream", () => {
     const fetchMock = sseFetch([text.slice(0, 15), text.slice(15, 40), text.slice(40)]);
     const { text: got, result } = await drain(createChatBackend(groq, fetchMock).stream(base()));
     expect(got).toBe("こんにちは");
-    expect(result).toEqual({ content: "", finishReason: "stop", usage: { promptTokens: 3, completionTokens: 2 } });
+    expect(result).toEqual({ content: "", finishReason: "stop", usage: { promptTokens: 3, cachedPromptTokens: 0, completionTokens: 2 } });
     expect(sentBody(fetchMock).stream).toBe(true);
   });
 

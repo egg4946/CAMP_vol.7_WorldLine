@@ -13,7 +13,7 @@ const KEY = "gsk_test_secret_value";
 const ok = (content: string, finishReason: FinishReason = "stop"): ChatResult => ({
   content,
   finishReason,
-  usage: { promptTokens: 10, completionTokens: 5 },
+  usage: { promptTokens: 10, cachedPromptTokens: 4, completionTokens: 5 },
 });
 
 /** signal が中断されるまで終わらない生成（中断されると fetch と同じく signal.reason で失敗する） */
@@ -203,6 +203,7 @@ describe("AiGateway.generateStructured", () => {
     const logged = spy.info.mock.calls.flat().join(" ");
     expect(logged).toContain("10");
     expect(logged).toContain("5");
+    expect(logged).toContain("キャッシュ 4");
     expect(logged).not.toContain("秘密");
     spy.restore();
   });

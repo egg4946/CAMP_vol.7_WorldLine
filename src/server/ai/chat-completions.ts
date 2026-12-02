@@ -16,7 +16,8 @@ export type ChatRequest = {
   reasoningEffort?: string | null;
 };
 export type FinishReason = "stop" | "length" | "other";
-export type ChatUsage = { promptTokens: number; completionTokens: number };
+/** cachedPromptTokens：入力のうちプロンプトキャッシュに乗った分（Groqはこの分を利用上限に数えない） */
+export type ChatUsage = { promptTokens: number; cachedPromptTokens: number; completionTokens: number };
 export type ChatResult = { content: string; finishReason: FinishReason; usage: ChatUsage | null };
 
 export interface ChatBackend {
@@ -40,7 +41,11 @@ export class ChatHttpError extends Error {
   }
 }
 
-const Usage = z.object({ prompt_tokens: z.number(), completion_tokens: z.number() });
+const Usage = z.object({
+  prompt_tokens: z.number(),
+  completion_tokens: z.number(),
+  prompt_tokens_details: z.object({ cached_tokens: z.number().optional() }).nullable().optional(),
+});
 
 const CompletionResponse = z.object({
   choices: z
@@ -169,7 +174,12 @@ function toFinishReason(reason: string | null | undefined): FinishReason {
 }
 
 function toUsage(usage: z.infer<typeof Usage> | null | undefined): ChatUsage | null {
-  return usage ? { promptTokens: usage.prompt_tokens, completionTokens: usage.completion_tokens } : null;
+  if (!usage) return null;
+  return {
+    promptTokens: usage.prompt_tokens,
+    cachedPromptTokens: usage.prompt_tokens_details?.cached_tokens ?? 0,
+    completionTokens: usage.completion_tokens,
+  };
 }
 
 /** SSE の本文から data: 行の中身を順に返す（行がチャンクをまたいでも組み立てる） */

@@ -142,7 +142,8 @@ function isServerSideInvalidJson(error: unknown): boolean {
 /** 無料枠の調整用に、使ったトークン数だけを出す（プロンプトや出力の本文は出さない） */
 function logUsage(kind: string, result: ChatResult) {
   if (!result.usage) return;
-  console.info(`AI使用量（${kind}）: 入力 ${result.usage.promptTokens} / 出力 ${result.usage.completionTokens} トークン`);
+  const { promptTokens, cachedPromptTokens, completionTokens } = result.usage;
+  console.info(`AI使用量（${kind}）: 入力 ${promptTokens}（キャッシュ ${cachedPromptTokens}） / 出力 ${completionTokens} トークン`);
 }
 
 function toAiError(error: unknown, deadline: AbortSignal, timeoutMs: number): unknown {

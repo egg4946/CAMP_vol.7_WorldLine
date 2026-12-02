@@ -30,6 +30,7 @@ export function buildSimulationPrompt(state: WorldState, persona: UserPersona, c
 - scoresは各候補の自己評価（0〜100）：personaRelevance=主人公らしさとの関連、causalConsistency=因果の自然さ、novelty=直近の展開との違い、pacing=今のテンポとの相性
 - 文章は日本語`;
 
+  // 字下げなし：空白や改行もトークンを使うため
   const user = JSON.stringify(
     {
       premise: state.premise,
@@ -53,8 +54,6 @@ export function buildSimulationPrompt(state: WorldState, persona: UserPersona, c
       olderEventCount: Math.max(0, state.eventHistory.length - RECENT_EVENTS),
       categoryCounts: categoryCounts(state.eventHistory),
     },
-    null,
-    2,
   );
 
   return { system, user: `# 現在の世界\n${user}\n\n次に起こり得る出来事の候補を${candidateCount}件、JSONで出力してください。` };
