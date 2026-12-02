@@ -6,7 +6,7 @@
 ## プロジェクト
 
 WorldLine：現実の自分を主人公に、ありえない出来事が起きたあとの人生をAIがシミュレーションするWebゲーム。
-Next.js 16（App Router）/ TypeScript / Tailwind CSS 4 + shadcn/ui / PostgreSQL 16 + Prisma 7 / LM Studio（ローカルLLM）/ Vitest。
+Next.js 16（App Router）/ TypeScript / Tailwind CSS 4 + shadcn/ui / PostgreSQL 16 + Prisma 7 / Groq（クラウドLLM。展示当日はLM Studioに切り替える可能性あり）/ Vitest。
 企画と原則：`docs/product.md`。構成：`docs/architecture.md`。
 
 ## 絶対に守ること
@@ -40,12 +40,13 @@ Next.js 16（App Router）/ TypeScript / Tailwind CSS 4 + shadcn/ui / PostgreSQL
 
 ### 4. AI（LLM）
 
-- LLMは **`getWorldLineAi()`（`src/server/ai/provider.ts`）経由でしか使わない**。APIの実装から `gateway.ts` や `@lmstudio/sdk` を直接呼ばない
+- LLMは **`getWorldLineAi()`（`src/server/ai/provider.ts`）経由でしか使わない**。APIの実装から `gateway.ts` や `chat-completions.ts` を直接呼ばない
 - LLMの出力は必ずスキーマで強制・検証する（`gateway.generateStructured(prompt, schema)`）。自由文をパースして使わない
 - イベント候補は `buildSimulationOutputSchema()` で ID欄を実在IDに絞ったスキーマを使う
 - **何が起きたかを決めるのはプログラム**（`src/lib/engine` の validate / select / apply）。AIに状態を直接書き換えさせない
 - `AI_PROVIDER=mock` で動く状態を保つ。`WorldLineAi` にメソッドを足したら `mock.ts` にも実装し、`mock.test.ts` で契約を満たすことを確認する
-- LM Studioの接続先は `127.0.0.1` だけ（`config.ts` が強制している）。外すような変更をしない
+- LLMの接続先は `config.ts` が決める：Groqは `GROQ_BASE_URL`（コードに固定）、LM Studioは `127.0.0.1` だけ。環境変数で別の接続先を指定できるような変更をしない
+- `AI_PROVIDER=groq` と `AI_PROVIDER=lmstudio` の両方で動く状態を保つ（展示当日にLM Studioへ切り替えるため）。片方のサービスにしか無い機能に依存しない
 - AIの制限時間・中断・作り直しの扱いは `gateway.ts` が持つ。呼び出し側で独自にリトライやタイムアウトを足さない
 
 ### 5. ドメイン（`src/lib/engine`）
@@ -57,7 +58,8 @@ Next.js 16（App Router）/ TypeScript / Tailwind CSS 4 + shadcn/ui / PostgreSQL
 ### 6. セキュリティ
 
 - `.env`、秘密鍵、VPSのIPアドレスをコミットしない。ログやテストにも書かない
-- 外部のサービスにユーザーの入力を送らない（LLMはローカルのLM Studioだけ）
+- ユーザーの入力を送ってよい外部サービスは **Groqだけ**（接続先は `config.ts` に固定）。ほかのサービスを足す・接続先を変えるときは、先に人間に確認する
+- APIキーは `.env` にだけ書く。ログ・エラーメッセージ・テストに出さない。LLMに送る内容やトークン数以外の使用状況をログに出さない
 - VPSやSSHトンネルの設定（`scripts/ssh-tunnel.mts`、`docs/vps-setup.md`）を、人間の指示なしに変えない。`TUNNEL_VPS_VERIFIED` を勝手に `yes` にしない
 
 ## 作業の手順
@@ -88,7 +90,7 @@ npm test            # 契約とroute.tsの対応・openapi.jsonの鮮度もこ�
 | `npm run openapi` | 契約から `docs/openapi.json` を生成 |
 | `npm run contract:status` | エンドポイントごとの実装状況 |
 | `npm run db:migrate` | `prisma/schema.prisma` の変更からマイグレーションを作る |
-| `npm run try:simulation` | LM Studioの実機でイベント候補の生成を試す |
+| `npm run try:simulation` | 実機のLLM（`AI_PROVIDER` の設定先）でイベント候補の生成を試す |
 
 ## コーディング規約
 

@@ -1,13 +1,14 @@
 # 開発環境の作り方
 
-役割は2つ。
+LLMは **Groq（クラウド）** を使う。ホストも相方も、`.env` にAPIキーを書くだけで実機のLLMを使える。
+展示当日だけ、ホストのPCの **LM Studio（ローカル）** に切り替える可能性がある（[下の手順](#展示当日にlm-studioへ切り替える)）。
 
-- **ホスト**：LM Studioを動かすPC（DBとNext.jsも動かし、公開もここから行う）
-- **相方**：LM Studioを動かさない。開発中は固定データ（mock）か、VPS経由でホストのLM Studioを使う
+- **ホスト**：DBとNext.jsを動かし、公開もここから行うPC
+- **相方**：自分のPCで開発する。LLMはGroqか固定データ（mock）
 
 ## 共通（ホスト・相方とも）
 
-必要なもの：Git、**Node.js 24（LTS）**（26も可。25は非対応）、Docker Desktop、OpenSSHクライアント（Windows 10/11は標準。`ssh -V` で確認）、GitHubアカウント（リポジトリに招待済み）
+必要なもの：Git、**Node.js 24（LTS）**（26も可。25は非対応）、Docker Desktop、GitHubアカウント（リポジトリに招待済み）
 
 ```powershell
 git clone https://github.com/egg4946/CAMP_vol.7_WorldLine.git
@@ -27,7 +28,7 @@ npm run dev                    # http://127.0.0.1:3000
 
 AIツール（Claude Code / Codex / Cursor など）を使う場合、ルールは `AGENTS.md` に書いてある（Claude Codeは `CLAUDE.md` 経由で読む）。
 
-## 相方：LM Studioなしで開発する（まずはこれ）
+## LLMなしで開発する（まずはこれ）
 
 `.env` を次のようにする。
 
@@ -37,75 +38,39 @@ AI_PROVIDER=mock
 
 AIの処理が、契約どおりの固定データを返すようになる（`/api/system/health` は `"aiProvider":"mock"`）。画面・API・DBの開発はこれで進められる。
 
-## 相方：ホストのLM Studioを使う
+## Groqを使う
 
-### 1. SSH鍵を作ってホストに送る（最初の1回）
+### 1. APIキーを用意する（最初の1回）
 
-```powershell
-ssh-keygen -t ed25519 -f $HOME\.ssh\worldline_dev -C worldline-dev
-```
+- APIキーは https://console.groq.com/keys で作る。2人で同じ組織（Organization）を使う場合、無料枠の上限は **2人の合計** で数えられる
+- **組織の Data Controls で Zero Data Retention（ZDR）をオンにする**（入力を一時ログにも残さないため。[product.md](product.md) のプライバシーを参照）
+- 実際の上限は https://console.groq.com/settings/limits で確認する
 
-（Mac/Linuxは `ssh-keygen -t ed25519 -f ~/.ssh/worldline_dev -C worldline-dev`）
-パスフレーズは任意。
-
-- できた **`worldline_dev.pub`（公開鍵）のファイル** をホストに送る。**`.pub` が付いていない方（秘密鍵）は絶対に送らない。**
-- 次のコマンドで表示される `SHA256:…` の指紋を、ホストと **通話など別の手段で読み合わせる**（ホストが受け取ったファイルが本物か確かめるため）：
-
-  ```powershell
-  ssh-keygen -lf $HOME\.ssh\worldline_dev.pub
-  ```
-
-ホストがVPSに登録したら（[vps-setup.md](vps-setup.md)）、次へ。
+APIキーは `.env` にだけ書く。チャット・Issue・コミット・スクリーンショットに貼らない。
 
 ### 2. `.env` を設定する
 
 ```
-AI_PROVIDER=lmstudio
-TUNNEL_SSH_KEY=C:\Users\<あなた>\.ssh\worldline_dev
-TUNNEL_SSH_HOST=worldline-dev@<VPSのIPアドレス（ホストに聞く）>
+AI_PROVIDER=groq
+GROQ_API_KEY=<あなたのAPIキー>
+GROQ_MODEL_ID=openai/gpt-oss-120b
 ```
 
-### 3. つなぐ
+`/api/system/health` が `"llm":"READY"` になればOK。生成まで確かめるときは `npm run try:simulation`（トークンを使う）。
 
-ホストに `npm run llm:share` を動かしてもらった状態で、**別のターミナル**で：
+### 無料枠について
 
-```powershell
-npm run llm:connect
-```
+`openai/gpt-oss-120b`・`qwen/qwen3.8-27b` の無料枠は、組織ごとに **30回/分・1,000回/日・8,000トークン/分・200,000トークン/日**（2026-12時点の公式の表。実際の値は上のLimitsページで確認）。
+いちばん効くのは **8,000トークン/分**。1回の呼び出しで何トークン使うかは、サーバーのログ（`AI使用量（…）: 入力 … / 出力 … トークン`）で分かる。
+上限に当たると、APIは `AI_BUSY`（429）を返す（自動ではリトライしない）。
 
-自分のPCの `127.0.0.1:1234` がホストのLM Studioにつながる。`/api/system/health` が `"lmStudio":"MODEL_LOADED"` になればOK。
-（自分のPCでLM Studioを1234番で動かしていると衝突するので止めておく）
+## ホスト：公開する
 
-**初回接続**では次のように聞かれる：
-
-```
-The authenticity of host '<VPSのIP>' can't be established.
-ED25519 key fingerprint is SHA256:xxxxxxxx...
-Are you sure you want to continue connecting (yes/no/[fingerprint])?
-```
-
-表示された `SHA256:…` が、**ホストから別の手段で教わったVPSのホスト鍵の指紋と完全に一致するときだけ** `yes` と入力する。
-一致しない・教わっていない場合は `no` で止め、ホストに確認する（なりすましたサーバーに接続しないため）。
-
-## ホスト：LM Studioを動かす
-
-```powershell
-lms server start --port 1234                                   # 127.0.0.1だけで待ち受ける
-lms load qwen_qwen3.5-9b --context-length 16384 --gpu max -y
-```
-
-LM Studioの `Serve on Local Network` は **オフのまま**（外部に公開しない）。
-
-> **`llm:share` と `tunnel` は、[vps-setup.md](vps-setup.md) の確認をすべて終えてから使う。**
+> **`tunnel` は、[vps-setup.md](vps-setup.md) の確認をすべて終えてから使う。**
 > 確認が済むまでは、`.env` が `TUNNEL_VPS_VERIFIED=no` のままなので起動しない。
 
-| やること | コマンド（別ターミナルで動かしっぱなし） |
-|---|---|
-| 相方にLLMを使わせる | `npm run llm:share` |
-| 公開する（デモ・ユーザーテスト） | `npm run build && npm run start` してから `npm run tunnel` |
-
+`npm run build && npm run start` してから、別のターミナルで `npm run tunnel`。
 `npm run tunnel` は開発サーバー（`npm run dev`）を公開しないこと。
-ホストと相方の開発サーバーは、同じLM Studioを共有する。アプリ側の待ち行列はサーバーごとなので、同時に使うと順番待ちはLM Studio側で起きる（応答が遅くなる）。
 
 `.env`（ホスト）：
 
@@ -114,16 +79,54 @@ TUNNEL_SSH_KEY=<VPSのrootの鍵>
 TUNNEL_SSH_HOST=root@<VPSのIPアドレス>
 ```
 
+`npm run llm:share` / `npm run llm:connect`（ホストのLM Studioを相方と共有する仕組み）は、Groqに切り替えたので **使わない**。スクリプトとVPSの設定は残してある。
+
+## 展示当日にLM Studioへ切り替える
+
+ネットワークを使わずに、ホストのPCだけでLLMを動かしたいときの手順。**本番の前に必ずリハーサルする**（Groqで調整したプロンプトが、小さいモデルでも動くかを確かめるため）。
+
+### 1. LM Studioを起動する
+
+```powershell
+lms server start --port 1234                                   # 127.0.0.1だけで待ち受ける
+lms load qwen_qwen3.5-9b --context-length 16384 --gpu max -y
+```
+
+- LM Studioの `Serve on Local Network` は **オフのまま**（外部に公開しない）
+- モデルの思考モード（Thinking）は、LM Studioのモデル設定で **オフ** にする（速度とJSONの安定のため。混ざった `<think>…</think>` はアプリ側でも取り除く）
+
+### 2. `.env` を切り替える
+
+```
+AI_PROVIDER=lmstudio
+LM_STUDIO_BASE_URL=http://127.0.0.1:1234
+LM_STUDIO_MODEL_ID=qwen_qwen3.5-9b
+# 小さいモデルでスキーマの強制が遅い・失敗するときだけ
+# AI_STRUCTURED_STRICT=false
+```
+
+LM Studioでは `AI_STRUCTURED_STRICT` の既定が `false`（スキーマの記述を減らさず、LM Studioの文法制約で縛る）。
+
+### 3. 確認する
+
+1. `npm run dev`（本番は `npm run build && npm run start`）のあと、`/api/system/health` が `"aiProvider":"lmstudio"`・`"llm":"READY"`
+2. `npm run try:simulation -- 3` で3回とも「採用」が出る
+3. 画面から1ゲームを通して遊び、物語に思考部分が混ざらないこと
+
+戻すときは `AI_PROVIDER=groq` にしてサーバーを再起動する。
+
 ## 困ったとき
 
 | 症状 | 確認すること |
 |---|---|
-| health が `UNREACHABLE` | ホスト：LM Studioのサーバーが起動しているか。相方：`llm:connect` と、ホストの `llm:share` が動いているか |
-| health が `MODEL_NOT_LOADED` | ホストで `lms ps` を見て、モデルをロードする |
-| health が `MODEL_NOT_FOUND` | `LM_STUDIO_MODEL_ID` が `qwen_qwen3.5-9b` か（`lms ls` の名前と一致させる） |
-| health が `MODEL_LOADED` なのに生成に失敗する | health は接続とロード状態しか見ない。`npm run try:simulation` で実際に生成を試す |
-| `llm:share` / `tunnel` が「VPSの安全確認が済んでいない」で止まる | 正常な動作。[vps-setup.md](vps-setup.md) を終えてから `.env` を `TUNNEL_VPS_VERIFIED=yes` にする |
-| `llm:connect` が `Permission denied (publickey)` | 公開鍵がVPSに登録されているか。`TUNNEL_SSH_KEY` が秘密鍵（.pubでない方）のパスか |
-| `llm:connect` が `Address already in use` | 自分のPCで1234番を使っているもの（LM Studioなど）を止める |
+| health が `INVALID_CONFIGURATION` | groq：`GROQ_API_KEY`・`GROQ_MODEL_ID` が `.env` にあるか。lmstudio：`LM_STUDIO_BASE_URL` が `http://127.0.0.1:<port>` か |
+| health が `UNAUTHORIZED` | APIキーが正しいか、削除されていないか |
+| health が `MODEL_NOT_FOUND` | groq：`GROQ_MODEL_ID` が `availableModels` にあるか。lmstudio：`lms ls` の名前と一致させる |
+| health が `MODEL_NOT_LOADED` | （lmstudio）`lms ps` を見て、モデルをロードする |
+| health が `UNREACHABLE` | groq：ネットにつながっているか。lmstudio：LM Studioのサーバーが起動しているか |
+| health が `READY` なのに生成に失敗する | health は接続とモデルしか見ない。`npm run try:simulation` で実際に生成を試し、サーバーのログを見る |
+| `AI_BUSY` が続く | Groqの無料枠の上限。1分ほど待つ。2人で同じ組織を使っていないか |
+| `AI_UNAVAILABLE` でログに `HTTP 400` | Groqがスキーマを受け付けていない。`AI_STRUCTURED_STRICT=false` で回避し、ログの説明を共有する |
+| `tunnel` が「VPSの安全確認が済んでいない」で止まる | 正常な動作。[vps-setup.md](vps-setup.md) を終えてから `.env` を `TUNNEL_VPS_VERIFIED=yes` にする |
 | `npm run db:up` が失敗 | Docker Desktopが起動しているか |
 | `npm test` で openapi.json のテストが落ちる | `npm run openapi` を実行してコミットする |

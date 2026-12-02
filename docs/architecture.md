@@ -7,7 +7,7 @@
                                                                     ▼
                          ホストのPC: Next.js(127.0.0.1:3000) ─ PostgreSQL(Docker, 127.0.0.1:5433)
                                          │
-                                         └─ LM Studio(127.0.0.1:1234) ← 相方は llm:connect でここに接続
+                                         └─ Groq（LLM、HTTPS） ← 展示当日だけ LM Studio(127.0.0.1:1234) に切り替える可能性あり
 ```
 
 | 役割 | 技術 |
@@ -15,7 +15,7 @@
 | 画面・API | Next.js 16（App Router, Route Handlers）/ TypeScript |
 | UI | Tailwind CSS 4 + shadcn/ui |
 | 契約 | zod → OpenAPI 3.1（zod-openapi）→ Swagger UI（/api-docs） |
-| LLM | LM Studio（@lmstudio/sdk）。Qwen3.5 9B、思考モードはオフ |
+| LLM | Groq（OpenAI互換API、`fetch` で直接呼ぶ）。予備としてLM Studio（同じOpenAI互換API、Qwen3.5 9B）。`AI_PROVIDER` で切り替える |
 | DB | PostgreSQL 16 + Prisma 7 |
 | テスト | Vitest |
 
@@ -39,9 +39,12 @@ src/
   server/               サーバー専用（画面から import しない）
     http/route.ts       契約どおりのRoute Handlerを作るヘルパー
     ai/port.ts          AI処理の入口（WorldLineAi）
-    ai/lmstudio.ts      本物のLLM実装
+    ai/llm.ts           本物のLLM実装（groq / lmstudio 共通）
     ai/mock.ts          固定データの実装（AI_PROVIDER=mock）
-    ai/gateway.ts       LM Studioとの通信（構造化出力・ストリーミング・待ち行列）
+    ai/gateway.ts       LLMとの通信の管理（構造化出力・ストリーミング・待ち行列・制限時間・作り直し）
+    ai/chat-completions.ts  OpenAI互換APIとの通信（1回の要求・SSE）
+    ai/json-schema.ts   zod → 生成用のJSON Schema（Groqのstrict向けの変換）
+    ai/config.ts        AIの設定（プロバイダーごとの接続先）
     simulation/         プロンプト
     db.ts               Prisma Client
 prisma/                 DBスキーマとマイグレーション

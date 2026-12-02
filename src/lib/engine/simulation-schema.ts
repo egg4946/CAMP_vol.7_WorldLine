@@ -3,7 +3,7 @@ import { CandidateScores, EntityId, EventCategory, type UserPersona, type WorldS
 
 /**
  * 現在の世界状態に合わせて、LLMの出力スキーマを毎ターン組み立てる。
- * ID欄を「実在するIDの列挙（enum）」に絞ることで、LM Studioの文法制約により
+ * ID欄を「実在するIDの列挙（enum）」に絞ることで、スキーマを強制する生成（Groqのstrict・LM Studioの文法制約）により
  * 存在しない人物・事実・伏線を参照する出力そのものを生成させない。
  * （型としては SimulationOutput と互換。最終的な整合性は validateCandidate でも再検査する）
  */

@@ -90,10 +90,10 @@ src/contracts（zod） ──生成──▶ docs/openapi.json ──表示─�
 | VALIDATION_ERROR | 400 | リクエストが契約に合わない |
 | NOT_FOUND | 404 | 存在しない／他人のもの |
 | CONFLICT | 409 | 今の状態では実行できない（存在しない選択肢など） |
-| AI_BUSY | 429 | AIが混雑している（少し待って再試行） |
+| AI_BUSY | 429 | AIが混雑している、またはGroqの利用上限（少し待って再試行） |
 | INTERNAL_ERROR | 500 | サーバー内部のエラー |
 | AI_INVALID_OUTPUT | 502 | AIの出力を検証できなかった（再試行） |
-| AI_UNAVAILABLE | 503 | LM Studioにつながらない／生成に失敗した |
+| AI_UNAVAILABLE | 503 | LLMにつながらない／認証に失敗した／生成に失敗した |
 | AI_TIMEOUT | 504 | AIの処理が時間切れ（待ち時間も含む） |
 
 画面側（`ApiClientError`）では、上に加えて次のコードがある：`INVALID_REQUEST`（送る前の検証で失敗）/ `INVALID_RESPONSE`（応答が契約に合わない）/ `NETWORK_ERROR`（接続できない・途中で通信エラー）/ `STREAM_INTERRUPTED`（ストリームが途中で切れた）。

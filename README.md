@@ -20,7 +20,7 @@
 
 ```powershell
 npm install
-copy .env.example .env    # LM Studioが無ければ AI_PROVIDER=mock にする
+copy .env.example .env    # GroqのAPIキーが無ければ AI_PROVIDER=mock にする
 npm run db:up
 npm run db:migrate:deploy
 npm run dev               # http://127.0.0.1:3000
@@ -30,7 +30,7 @@ npm run dev               # http://127.0.0.1:3000
 
 ```
 ブラウザ → https://egghifuazu.me → VPS(Caddy) → SSHリバーストンネル
-        → ホストのNext.js(127.0.0.1:3000) → LM Studio(127.0.0.1:1234) / PostgreSQL
+        → ホストのNext.js(127.0.0.1:3000) → Groq（LLM） / PostgreSQL
 ```
 
 API契約の正本は `src/contracts/`。OpenAPI（`docs/openapi.json`）とSwagger UIはそこから自動生成し、サーバー・画面の両方が実行時に契約で検証する。
@@ -46,6 +46,5 @@ API契約の正本は `src/contracts/`。OpenAPI（`docs/openapi.json`）とSwag
 | `npm run openapi` | 契約から `docs/openapi.json` を生成 |
 | `npm run contract:status` | APIの実装状況 |
 | `npm run db:migrate` | DBスキーマの変更をマイグレーションにする |
-| `npm run try:simulation` | LM Studioの実機でイベント生成を試す |
-| `npm run llm:share` / `npm run llm:connect` | ホストのLM Studioを相方と共有する（[setup.md](docs/setup.md)） |
+| `npm run try:simulation` | 実機のLLMでイベント生成を試す |
 | `npm run tunnel` | 公開（デモ・ユーザーテスト時のみ） |
