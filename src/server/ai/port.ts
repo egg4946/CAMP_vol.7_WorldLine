@@ -2,9 +2,9 @@
  * ★ AI処理の入口（バックエンドとAIの境界） ★
  * APIの実装（src/app/api, src/server/*）は、LLMをここ経由でしか使わない。
  * 実装は2つ：
- *   - LmStudioWorldLineAi（本物のLLM）… src/server/ai/lmstudio.ts
- *   - MockWorldLineAi（固定データ）   … src/server/ai/mock.ts  ← LM Studioなしで開発・テストするとき
- * どちらを使うかは環境変数 AI_PROVIDER（lmstudio | mock）で切り替える（src/server/ai/provider.ts）。
+ *   - LlmWorldLineAi（本物のLLM。Groq か LM Studio）… src/server/ai/llm.ts
+ *   - MockWorldLineAi（固定データ）               … src/server/ai/mock.ts  ← LLMなしで開発・テストするとき
+ * どれを使うかは環境変数 AI_PROVIDER（groq | lmstudio | mock）で切り替える（src/server/ai/provider.ts）。
  * signal にはクライアントの切断（request.signal）を渡す。切断されたらAIの処理も止まる。
  */
 import type { ChoicesOutput, InitialWorldOutput, PersonaInferenceOutput, WorldSetupOutput } from "@/contracts/ai";

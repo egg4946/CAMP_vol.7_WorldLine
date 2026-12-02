@@ -1,5 +1,5 @@
 /**
- * LM Studioなしで開発・テストするためのAI実装（AI_PROVIDER=mock）。
+ * LLMなしで開発・テストするためのAI実装（AI_PROVIDER=mock）。
  * 入力に応じた「それらしい」固定データを返す。出力は必ず AI出力の契約（src/contracts/ai.ts）を満たし、
  * イベント候補は validateCandidate() を通る（mock.test.ts で検査している）。
  */

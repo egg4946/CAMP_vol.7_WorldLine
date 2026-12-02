@@ -167,9 +167,13 @@ function toUsage(usage: z.infer<typeof Usage> | null | undefined): ChatUsage | n
 
 /** SSE の本文から data: 行の中身を順に返す（行がチャンクをまたいでも組み立てる） */
 async function* sseData(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
   let buffer = "";
-  for await (const text of body.pipeThrough(new TextDecoderStream())) {
-    buffer += text;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
     let newline: number;
     while ((newline = buffer.indexOf("\n")) >= 0) {
       const line = buffer.slice(0, newline).trim();

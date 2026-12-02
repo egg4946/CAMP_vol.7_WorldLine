@@ -22,10 +22,10 @@ const simulationSchema = () => buildSimulationOutputSchema(sampleState(), sample
 describe("toGenerationJsonSchema: strict=false", () => {
   it("maxLength と $schema だけが消え、ほかは z.toJSONSchema と同じ", () => {
     const schema = z.object({ name: z.string().min(1).max(10), tags: z.array(z.string()).max(3) });
-    const { $schema: _ignored, ...expected } = z.toJSONSchema(schema) as Node;
-    const props = expected.properties as Record<string, Node>;
-    const { maxLength: _max, ...name } = props.name;
-    expect(toGenerationJsonSchema(schema, { strict: false })).toEqual({ ...expected, properties: { ...props, name } });
+    const expected = structuredClone(z.toJSONSchema(schema)) as Node;
+    delete expected.$schema;
+    delete (expected.properties as Record<string, Node>).name.maxLength;
+    expect(toGenerationJsonSchema(schema, { strict: false })).toEqual(expected);
   });
 });
 

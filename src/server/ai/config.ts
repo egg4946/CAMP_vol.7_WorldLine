@@ -90,10 +90,6 @@ export function loadAiConfig(provider: AiProvider = aiProvider()) {
     strictSchema: strictRaw ? strictRaw !== "false" : provider === "groq",
     /** 推論モデルの考える量（gpt-ossなら low / medium / high）。未設定なら送らない */
     reasoningEffort: process.env.AI_REASONING_EFFORT?.trim() || null,
-    // TODO(Task 4): 古い欄。gateway.ts を載せ替えたら消す
-    baseUrl: endpoint.baseUrl,
-    modelId: endpoint.modelId,
-    enableThinking: process.env.AI_ENABLE_THINKING === "true",
     maxConcurrency: readPositiveInt("AI_MAX_CONCURRENCY", 1),
     maxQueue: readPositiveInt("AI_MAX_QUEUE", 8),
     structured: {

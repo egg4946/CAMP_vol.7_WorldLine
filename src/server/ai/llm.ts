@@ -1,5 +1,5 @@
 /**
- * 本物のLLM（LM Studio）を使うAI実装（AI_PROVIDER=lmstudio）。
+ * 本物のLLMを使うAI実装（AI_PROVIDER=groq / lmstudio。どちらもOpenAI互換APIで、違いは接続先の設定だけ）。
  * 未実装のメソッドは呼ぶと INTERNAL_ERROR になる。実装したら、このコメントの一覧から消すこと。
  *   未実装: inferPersonaFacts / proposeWorldSetup / createInitialWorld / narrateTurn / proposeChoices
  */
@@ -8,18 +8,18 @@ import type { ChoicesOutput, InitialWorldOutput, PersonaInferenceOutput, WorldSe
 import { SimulationOutput } from "@/lib/engine/schema";
 import { buildSimulationOutputSchema } from "@/lib/engine/simulation-schema";
 import { buildSimulationPrompt } from "@/server/simulation/prompts";
-import { getAiGateway, type AiGateway } from "./gateway";
+import type { AiGateway } from "./gateway";
 import type { WorldLineAi } from "./port";
 
 class NotImplementedError extends Error {
   constructor(method: string) {
-    super(`LmStudioWorldLineAi.${method} は未実装です（AI_PROVIDER=mock なら動きます）`);
+    super(`LlmWorldLineAi.${method} は未実装です（AI_PROVIDER=mock なら動きます）`);
     this.name = "NotImplementedError";
   }
 }
 
-export class LmStudioWorldLineAi implements WorldLineAi {
-  constructor(private readonly gateway: AiGateway = getAiGateway()) {}
+export class LlmWorldLineAi implements WorldLineAi {
+  constructor(private readonly gateway: AiGateway) {}
 
   async inferPersonaFacts(): Promise<PersonaInferenceOutput> {
     throw new NotImplementedError("inferPersonaFacts");

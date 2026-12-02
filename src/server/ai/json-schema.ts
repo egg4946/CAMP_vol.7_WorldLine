@@ -20,8 +20,9 @@ const STRICT_DROPPED = new Set(["minLength", "pattern", "format", "minItems", "m
  * どちらでも、生成した出力は必ず zod で検証し、違反していれば作り直す。
  */
 export function toGenerationJsonSchema(schema: z.ZodType, options: { strict: boolean }): Node {
-  const { $schema: _ignored, ...root } = z.toJSONSchema(schema) as Node;
-  return convert(root, options.strict) as Node;
+  const root = convert(z.toJSONSchema(schema), options.strict) as Node;
+  delete root.$schema;
+  return root;
 }
 
 function convert(node: unknown, strict: boolean): unknown {

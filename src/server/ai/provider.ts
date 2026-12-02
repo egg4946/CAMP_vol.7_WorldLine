@@ -1,5 +1,6 @@
 import "server-only";
-import { LmStudioWorldLineAi } from "./lmstudio";
+import { getAiGateway } from "./gateway";
+import { LlmWorldLineAi } from "./llm";
 import { MockWorldLineAi } from "./mock";
 import type { WorldLineAi } from "./port";
 import { aiProvider, type AiProvider } from "./config";
@@ -14,7 +15,7 @@ export function getWorldLineAi(): WorldLineAi {
   if (globalForAi.worldLineAi?.provider !== provider) {
     globalForAi.worldLineAi = {
       provider,
-      ai: provider === "mock" ? new MockWorldLineAi() : new LmStudioWorldLineAi(),
+      ai: provider === "mock" ? new MockWorldLineAi() : new LlmWorldLineAi(getAiGateway(provider)),
     };
   }
   return globalForAi.worldLineAi.ai;

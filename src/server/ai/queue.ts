@@ -8,12 +8,13 @@ export class QueueFullError extends Error {
 type Waiter = { resolve: () => void; reject: (reason: unknown) => void };
 
 /**
- * 同時実行数を制限する待ち行列。GPU1枚のLM Studioへ同時にリクエストが重ならないようにする。
+ * 同時実行数を制限する待ち行列。LLMへ同時にリクエストが重ならないようにする
+ * （LM StudioはGPU1枚、Groqは無料枠のトークン上限があるため）。
  * - 待ちが上限を超えたら QueueFullError で即座に断る（無限に待たせない）
  * - signal が中断されたら、待っている間でも待ち行列から外して中断の理由で失敗する
  *
- * 注意：この制限はNext.jsのプロセス1つの中だけで効く。ホストと相方の開発サーバーが同じLM Studioを使う場合、
- * 合計の負荷はLM Studio側（同時処理数の設定）で決まる。
+ * 注意：この制限はNext.jsのプロセス1つの中だけで効く。ホストと相方の開発サーバーが同じGroqの組織（APIキー）を使う場合、
+ * 利用上限は2人の合計で数えられる。
  */
 export class ConcurrencyQueue {
   #running = 0;
