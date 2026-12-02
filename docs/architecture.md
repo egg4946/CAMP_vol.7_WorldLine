@@ -60,7 +60,7 @@ docs/openapi.json       生成物（手で編集しない）
 1. 入力の検証（契約）・世界線とターンの存在確認・選択肢の確認
 2. AI呼び出し①  proposeEvents      … 次に起こり得る出来事の候補（3〜4件）
 3. プログラム     validateCandidate … 存在しないID・知る経緯のない知識・否定された人物像を弾く
-                  selectEvent       … S = 0.35P + 0.30C + 0.20N + 0.15T、上位から重み付きランダム
+                  selectEvent       … S = 0.35P + 0.30C + 0.20N + 0.15T（P〜Tは computeScores が候補の中身から計算。AIの自己評価は使わない）、上位から重み付きランダム
                   applyEvent        … 許可された変更（WorldEffect）だけを状態に適用
 4. AI呼び出し②  narrateTurn        … 物語をストリーミングで描写
 5. AI呼び出し③  proposeChoices     … 次の選択肢（自分らしい／意外）

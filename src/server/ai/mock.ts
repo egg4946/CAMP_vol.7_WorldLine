@@ -109,7 +109,6 @@ export class MockWorldLineAi implements WorldLineAi {
         requiredKnowledge: [],
         effects: [{ type: "add_goal", goal: "目の前の予定をこなす" }],
         requiresPlayerDecision: true,
-        scores: { personaRelevance: 80, causalConsistency: 90, novelty: 60, pacing: 80 },
       },
       {
         id: `mock-ev-${n}-accident`,
@@ -122,7 +121,6 @@ export class MockWorldLineAi implements WorldLineAi {
         requiredKnowledge: [],
         effects: [{ type: "open_thread", thread: { id: `mock-th-${n}`, description: "誰かに気づかれたかもしれない" } }],
         requiresPlayerDecision: false,
-        scores: { personaRelevance: 60, causalConsistency: 75, novelty: 85, pacing: 70 },
       },
     ];
 
@@ -138,7 +136,6 @@ export class MockWorldLineAi implements WorldLineAi {
         requiredKnowledge: [],
         effects: [{ type: "relationship_change", characterId: friend.id, change: "一緒に過ごす時間が増えた" }],
         requiresPlayerDecision: true,
-        scores: { personaRelevance: 85, causalConsistency: 80, novelty: 70, pacing: 75 },
       });
     }
 
@@ -154,7 +151,6 @@ export class MockWorldLineAi implements WorldLineAi {
         requiredKnowledge: [],
         effects: [{ type: "resolve_thread", threadId: openThread.id }],
         requiresPlayerDecision: true,
-        scores: { personaRelevance: 75, causalConsistency: 95, novelty: 75, pacing: 85 },
       });
     }
 

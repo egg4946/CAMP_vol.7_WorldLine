@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { applyEvent } from "./apply";
 import { candidate, samplePersona, sampleState } from "./fixtures";
-import { SimulationOutput, WorldState } from "./schema";
-import { adjustedNovelty, scoreCandidate, seededRng, selectEvent } from "./scoring";
+import { SimulationOutput, WorldState, type EventCategory } from "./schema";
+import { computeScores, scoreCandidate, seededRng, selectEvent } from "./scoring";
 import { validateCandidate } from "./validate";
 
 describe("validateCandidate", () => {
@@ -111,43 +111,165 @@ describe("applyEvent", () => {
   });
 });
 
-describe("scoring", () => {
-  it("直近に同じカテゴリが続くと新鮮さが下がる", () => {
-    const state = sampleState();
-    expect(adjustedNovelty(candidate({ category: "daily" }), state.eventHistory)).toBe(70);
-    expect(adjustedNovelty(candidate({ category: "relationship" }), state.eventHistory)).toBe(55);
+describe("computeScores（候補の中身から採点する。AIの自己評価は使わない）", () => {
+  const score = (overrides: Parameters<typeof candidate>[0], state: WorldState = sampleState(), persona = samplePersona()) =>
+    computeScores(candidate(overrides), state, persona);
+  const event = (id: string, category: EventCategory): WorldState["eventHistory"][number] => ({
+    id,
+    turn: 3,
+    at: "2026-12-04T12:00:00+09:00",
+    title: id,
+    summary: id,
+    category,
+    causeEventIds: [],
   });
 
-  it("S = 0.35P + 0.30C + 0.20N + 0.15T", () => {
-    const score = scoreCandidate(candidate(), sampleState());
-    expect(score).toBeCloseTo(0.35 * 90 + 0.3 * 85 + 0.2 * 70 + 0.15 * 80);
+  describe("主人公らしさ（P）", () => {
+    it("本人が確認した人物像を参照すると、未確認のものより高く、参照なしが最も低い", () => {
+      const confirmed = score({ relatedPersonaFactIds: ["pf-1"] }).personaRelevance;
+      const unconfirmed = score({ relatedPersonaFactIds: ["pf-2"] }).personaRelevance;
+      const none = score({ relatedPersonaFactIds: [] }).personaRelevance;
+      expect(confirmed).toBeGreaterThan(unconfirmed);
+      expect(unconfirmed).toBeGreaterThan(none);
+    });
+
+    it("主人公の目標に関わる出来事は高い", () => {
+      const withGoal = score({ effects: [{ type: "add_goal", goal: "能力の秘密を守る" }] }).personaRelevance;
+      expect(withGoal).toBeGreaterThan(score({}).personaRelevance);
+    });
+
+    it("ユーザーの好みに合うカテゴリほど高い（現実味が高い人には日常、意外性が高い人には世界の変化）", () => {
+      const realist = samplePersona();
+      realist.storyPreference = { realism: 100, surprise: 0, conflict: 50 };
+      expect(score({ category: "daily" }, sampleState(), realist).personaRelevance).toBeGreaterThan(
+        score({ category: "world_change" }, sampleState(), realist).personaRelevance,
+      );
+      const thrillSeeker = samplePersona();
+      thrillSeeker.storyPreference = { realism: 0, surprise: 100, conflict: 50 };
+      expect(score({ category: "world_change" }, sampleState(), thrillSeeker).personaRelevance).toBeGreaterThan(
+        score({ category: "daily" }, sampleState(), thrillSeeker).personaRelevance,
+      );
+    });
+  });
+
+  describe("因果の自然さ（C）", () => {
+    it("原因の参照なし 40 / 直近の出来事が原因 70 / さらに未解決の伏線を進める 90", () => {
+      expect(score({ causeEventIds: [] }).causalConsistency).toBe(40);
+      expect(score({ causeEventIds: ["ev-1"] }).causalConsistency).toBe(70);
+      // ev-2 は未解決の伏線 th-1 の始まり
+      expect(score({ causeEventIds: ["ev-2"] }).causalConsistency).toBe(90);
+    });
+
+    it("古い出来事が原因なら、直近のものより低い", () => {
+      const state = sampleState();
+      state.eventHistory.push(event("ev-3", "daily"), event("ev-4", "daily"), event("ev-5", "daily"));
+      expect(score({ causeEventIds: ["ev-1"] }, state).causalConsistency).toBe(60);
+    });
+
+    it("伏線を解決する出来事は高い", () => {
+      const resolves = score({ causeEventIds: ["ev-1"], effects: [{ type: "resolve_thread", threadId: "th-1" }] });
+      expect(resolves.causalConsistency).toBe(90);
+    });
+
+    it("新しい事実や伏線を一度にいくつも増やすと下がる", () => {
+      const fact = (id: string) => ({ type: "add_fact" as const, fact: { id, content: id }, knownByProtagonist: true, characterIds: [] });
+      const one = score({ causeEventIds: ["ev-1"], effects: [fact("f-a")] }).causalConsistency;
+      const three = score({ causeEventIds: ["ev-1"], effects: [fact("f-a"), fact("f-b"), fact("f-c")] }).causalConsistency;
+      expect(one).toBe(70);
+      expect(three).toBe(50);
+    });
+  });
+
+  describe("新鮮さ（N）", () => {
+    it("直近5件に同じカテゴリが1件あるごとに15点下がる", () => {
+      expect(score({ category: "daily" }).novelty).toBe(70);
+      expect(score({ category: "relationship" }).novelty).toBe(55);
+    });
+
+    it("新しい事実や伏線を持ち込むと上がる", () => {
+      const opens = score({ category: "daily", effects: [{ type: "open_thread", thread: { id: "th-new", description: "謎の手紙" } }] });
+      expect(opens.novelty).toBe(80);
+    });
+  });
+
+  describe("テンポ（T）", () => {
+    it("穏やかな出来事が続いたあとは、激しい出来事ほど高い", () => {
+      const calm = sampleState();
+      calm.eventHistory.push(event("ev-3", "daily"), event("ev-4", "daily"), event("ev-5", "daily"));
+      expect(score({ category: "accident", requiresPlayerDecision: false }, calm).pacing).toBe(80);
+      expect(score({ category: "daily", requiresPlayerDecision: false }, calm).pacing).toBe(40);
+    });
+
+    it("激しい出来事が続いたあとは、穏やかな出来事ほど高い", () => {
+      const tense = sampleState();
+      tense.eventHistory.push(event("ev-3", "accident"), event("ev-4", "society"), event("ev-5", "world_change"));
+      expect(score({ category: "daily", requiresPlayerDecision: false }, tense).pacing).toBe(80);
+      expect(score({ category: "accident", requiresPlayerDecision: false }, tense).pacing).toBe(40);
+    });
+
+    it("プレイヤーの決断を求める出来事は10点高い", () => {
+      expect(score({ requiresPlayerDecision: true }).pacing - score({ requiresPlayerDecision: false }).pacing).toBe(10);
+    });
+  });
+
+  it("点数は0〜100の整数", () => {
+    const fact = (id: string) => ({ type: "add_fact" as const, fact: { id, content: id }, knownByProtagonist: true, characterIds: [] });
+    const extreme = score({ relatedPersonaFactIds: [], causeEventIds: [], effects: [fact("a"), fact("b"), fact("c"), fact("d"), fact("e"), fact("f")] });
+    for (const value of Object.values(extreme)) {
+      expect(Number.isInteger(value)).toBe(true);
+      expect(value).toBeGreaterThanOrEqual(0);
+      expect(value).toBeLessThanOrEqual(100);
+    }
+  });
+});
+
+describe("scoring", () => {
+  it("S = 0.35P + 0.30C + 0.20N + 0.15T（P〜T は computeScores の値）", () => {
+    const s = computeScores(candidate(), sampleState(), samplePersona());
+    expect(scoreCandidate(candidate(), sampleState(), samplePersona())).toBeCloseTo(
+      0.35 * s.personaRelevance + 0.3 * s.causalConsistency + 0.2 * s.novelty + 0.15 * s.pacing,
+    );
   });
 
   it("上位K件から重み付きで選び、同じシードなら同じ結果になる", () => {
     const state = sampleState();
+    const persona = samplePersona();
     const cands = [
-      candidate({ id: "high", scores: { personaRelevance: 95, causalConsistency: 95, novelty: 90, pacing: 90 } }),
-      candidate({ id: "mid", scores: { personaRelevance: 80, causalConsistency: 80, novelty: 70, pacing: 70 } }),
-      candidate({ id: "low", scores: { personaRelevance: 10, causalConsistency: 10, novelty: 10, pacing: 10 } }),
+      candidate({ id: "high", category: "protagonist", relatedPersonaFactIds: ["pf-1"], causeEventIds: ["ev-2"], requiresPlayerDecision: true }),
+      candidate({ id: "mid", category: "daily", relatedPersonaFactIds: ["pf-2"], causeEventIds: ["ev-1"], requiresPlayerDecision: false }),
+      candidate({ id: "low", category: "relationship", relatedPersonaFactIds: [], causeEventIds: [], requiresPlayerDecision: false }),
     ];
+    const [high, mid, low] = cands.map((c) => scoreCandidate(c, state, persona));
+    expect(high).toBeGreaterThan(mid);
+    expect(mid).toBeGreaterThan(low);
+
     const picks = new Set<string>();
     const rng = seededRng(42);
     for (let i = 0; i < 200; i++) {
-      picks.add(selectEvent(cands, state, { topK: 2, rng })!.candidate.id);
+      picks.add(selectEvent(cands, state, persona, { topK: 2, rng })!.candidate.id);
     }
     expect(picks).toEqual(new Set(["high", "mid"]));
 
-    const a = selectEvent(cands, state, { rng: seededRng(7) });
-    const b = selectEvent(cands, state, { rng: seededRng(7) });
+    const a = selectEvent(cands, state, persona, { rng: seededRng(7) });
+    const b = selectEvent(cands, state, persona, { rng: seededRng(7) });
     expect(a?.candidate.id).toBe(b?.candidate.id);
   });
 
   it("候補がなければnull", () => {
-    expect(selectEvent([], sampleState())).toBeNull();
+    expect(selectEvent([], sampleState(), samplePersona())).toBeNull();
   });
 });
 
 describe("buildSimulationOutputSchema", () => {
+  it("AIに自己採点（scores）を出力させない（採点はプログラムが computeScores で行う）", async () => {
+    const { buildSimulationOutputSchema } = await import("./simulation-schema");
+    const { z } = await import("zod");
+    const json = JSON.stringify(z.toJSONSchema(buildSimulationOutputSchema(sampleState(), samplePersona())));
+    expect(json).not.toContain("scores");
+    expect(json).not.toContain("personaRelevance");
+    expect(SimulationOutput.safeParse({ candidates: [candidate()] }).success).toBe(true);
+  });
+
   it("ID欄は実在するIDしか受け付けない", async () => {
     const { buildSimulationOutputSchema } = await import("./simulation-schema");
     const schema = buildSimulationOutputSchema(sampleState(), samplePersona());

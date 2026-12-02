@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CandidateScores, EntityId, EventCategory, type UserPersona, type WorldState } from "./schema";
+import { EntityId, EventCategory, type UserPersona, type WorldState } from "./schema";
 
 /**
  * 現在の世界状態に合わせて、LLMの出力スキーマを毎ターン組み立てる。
@@ -59,7 +59,6 @@ export function buildSimulationOutputSchema(state: WorldState, persona: UserPers
     requiredKnowledge,
     effects: z.array(z.discriminatedUnion("type", effects as [z.ZodObject, ...z.ZodObject[]])),
     requiresPlayerDecision: z.boolean(),
-    scores: CandidateScores,
   });
 
   return z.object({ candidates: z.array(candidate).min(1).max(maxCandidates) });

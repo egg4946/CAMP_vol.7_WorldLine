@@ -65,7 +65,6 @@ export function candidate(overrides: Partial<EventCandidate> = {}): EventCandida
     requiredKnowledge: [],
     effects: [],
     requiresPlayerDecision: true,
-    scores: { personaRelevance: 90, causalConsistency: 85, novelty: 70, pacing: 80 },
     ...overrides,
   };
 }

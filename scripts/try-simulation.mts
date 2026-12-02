@@ -28,11 +28,11 @@ for (let i = 1; i <= runs; i++) {
     const valid = [];
     for (const c of output.candidates) {
       const issues = validateCandidate(state, persona, c);
-      const score = scoreCandidate(c, state).toFixed(1);
+      const score = scoreCandidate(c, state, persona).toFixed(1);
       console.log(`- [${c.category}] ${c.title}（S=${score}）${issues.length ? " ✗ " + issues.map((x) => x.message).join(" / ") : " ✓"}`);
       if (issues.length === 0) valid.push(c);
     }
-    const picked = selectEvent(valid, state);
+    const picked = selectEvent(valid, state, persona);
     if (!picked) {
       console.error("→ 失敗: 採用できる候補がありません");
       continue;

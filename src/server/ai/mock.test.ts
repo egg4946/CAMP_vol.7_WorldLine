@@ -75,7 +75,7 @@ describe("MockWorldLineAi は AI出力の契約を満たす", () => {
       const { candidates } = await ai.proposeEvents({ persona, state: s });
       buildSimulationOutputSchema(s, persona).parse({ candidates });
       for (const c of candidates) expect(validateCandidate(s, persona, c), `turn ${s.turn} ${c.id}`).toEqual([]);
-      const picked = selectEvent(candidates, s, { rng })!;
+      const picked = selectEvent(candidates, s, persona, { rng })!;
       s = applyEvent(s, picked.candidate, s.currentDate);
     }
     expect(s.turn).toBe(state.turn + 10);

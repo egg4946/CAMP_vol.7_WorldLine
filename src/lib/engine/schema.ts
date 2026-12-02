@@ -162,6 +162,7 @@ export const KnowledgeRequirement = z.object({
 });
 
 /** LLMによる自己評価（0〜100）。最終的な選択はプログラム側で行う */
+/** 候補の採点（プログラムが computeScores で計算する。AIには出力させない） */
 export const CandidateScores = z.object({
   personaRelevance: z.number().min(0).max(100),
   causalConsistency: z.number().min(0).max(100),
@@ -181,7 +182,6 @@ export const EventCandidate = z.object({
   requiredKnowledge: z.array(KnowledgeRequirement),
   effects: z.array(WorldEffect),
   requiresPlayerDecision: z.boolean(),
-  scores: CandidateScores,
 });
 export type EventCandidate = z.infer<typeof EventCandidate>;
 
