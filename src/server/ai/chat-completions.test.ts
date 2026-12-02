@@ -1,0 +1,173 @@
+/**
+ * OpenAI互換APIのクライアントを、偽の fetch で検査する（GroqにもLM Studioにも接続しない）。
+ */
+import { describe, expect, it, vi } from "vitest";
+import { ChatHttpError, createChatBackend, type ChatRequest } from "./chat-completions";
+import type { LlmEndpoint } from "./config";
+
+const KEY = "gsk_test_secret_value";
+const groq: LlmEndpoint = { provider: "groq", baseUrl: "https://api.groq.com/openai/v1", apiKey: KEY, modelId: "m" };
+const local: LlmEndpoint = { provider: "lmstudio", baseUrl: "http://127.0.0.1:1234/v1", apiKey: null, modelId: "q" };
+
+const base = (): ChatRequest => ({
+  messages: [
+    { role: "system", content: "s" },
+    { role: "user", content: "u" },
+  ],
+  temperature: 0.5,
+  maxTokens: 100,
+  signal: new AbortController().signal,
+});
+
+function completion(content: string, finish_reason = "stop", extra: Record<string, unknown> = {}) {
+  return {
+    choices: [{ message: { role: "assistant", content, ...extra }, finish_reason }],
+    usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+  };
+}
+
+function jsonFetch(body: unknown, init: ResponseInit = { status: 200 }) {
+  return vi.fn<typeof fetch>(async () => new Response(JSON.stringify(body), init));
+}
+
+/** SSE の本文を、指定した区切りのチャンクで届ける */
+function sseFetch(chunks: string[]) {
+  return vi.fn<typeof fetch>(async () => {
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+        controller.close();
+      },
+    });
+    return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+  });
+}
+
+const delta = (content: string) => `data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: null }] })}\n\n`;
+const finish = (reason: string, usage?: object) =>
+  `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: reason }], ...(usage ? { usage } : {}) })}\n\n`;
+
+async function drain(gen: AsyncGenerator<string, unknown>) {
+  const parts: string[] = [];
+  let next = await gen.next();
+  while (!next.done) {
+    parts.push(next.value);
+    next = await gen.next();
+  }
+  return { text: parts.join(""), result: next.value };
+}
+
+function sentBody(fetchMock: ReturnType<typeof vi.fn<typeof fetch>>) {
+  return JSON.parse(String(fetchMock.mock.calls[0][1]?.body)) as Record<string, unknown>;
+}
+
+function sentHeaders(fetchMock: ReturnType<typeof vi.fn<typeof fetch>>) {
+  return new Headers(fetchMock.mock.calls[0][1]?.headers);
+}
+
+describe("complete", () => {
+  it("本文に model・messages・response_format を入れ、/chat/completions へ送る", async () => {
+    const fetchMock = jsonFetch(completion("{}"));
+    const schema = { type: "object" };
+    await createChatBackend(groq, fetchMock).complete({ ...base(), jsonSchema: { name: "output", schema, strict: true }, reasoningEffort: "low" });
+    expect(fetchMock.mock.calls[0][0]).toBe("https://api.groq.com/openai/v1/chat/completions");
+    expect(sentBody(fetchMock)).toEqual({
+      model: "m",
+      messages: base().messages,
+      temperature: 0.5,
+      max_tokens: 100,
+      response_format: { type: "json_schema", json_schema: { name: "output", schema, strict: true } },
+      reasoning_effort: "low",
+    });
+    expect(fetchMock.mock.calls[0][1]?.redirect).toBe("error");
+  });
+
+  it("Authorization は APIキーがあるときだけ付く", async () => {
+    const withKey = jsonFetch(completion("a"));
+    await createChatBackend(groq, withKey).complete(base());
+    expect(sentHeaders(withKey).get("authorization")).toBe(`Bearer ${KEY}`);
+
+    const withoutKey = jsonFetch(completion("a"));
+    await createChatBackend(local, withoutKey).complete(base());
+    expect(sentHeaders(withoutKey).has("authorization")).toBe(false);
+    expect(sentBody(withoutKey)).not.toHaveProperty("response_format");
+    expect(sentBody(withoutKey)).not.toHaveProperty("reasoning_effort");
+  });
+
+  it("<think>…</think> を取り除き、reasoning 欄は使わない", async () => {
+    const fetchMock = jsonFetch(completion('<think>考え中</think>\n{"a":1}', "stop", { reasoning: "秘密の思考" }));
+    const got = await createChatBackend(groq, fetchMock).complete(base());
+    expect(got.content).toBe('{"a":1}');
+  });
+
+  it("finish_reason を stop / length / other に分け、usage を返す", async () => {
+    const backend = (reason: string) => createChatBackend(groq, jsonFetch(completion("x", reason)));
+    expect((await backend("stop").complete(base())).finishReason).toBe("stop");
+    expect((await backend("length").complete(base())).finishReason).toBe("length");
+    expect((await backend("content_filter").complete(base())).finishReason).toBe("other");
+    expect((await backend("stop").complete(base())).usage).toEqual({ promptTokens: 10, completionTokens: 5 });
+  });
+
+  it("HTTP 429 と retry-after → ChatHttpError(429, 7秒)", async () => {
+    const fetchMock = jsonFetch({ error: { message: "Rate limit reached" } }, { status: 429, headers: { "retry-after": "7" } });
+    const error = await createChatBackend(groq, fetchMock).complete(base()).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ChatHttpError);
+    expect(error).toMatchObject({ status: 429, retryAfterSeconds: 7, detail: "Rate limit reached" });
+  });
+
+  it("HTTP 400 の error.message が detail に入る。APIキーはどこにも出ない", async () => {
+    const fetchMock = jsonFetch({ error: { message: `schema rejected (key ${KEY})` } }, { status: 400 });
+    const error = (await createChatBackend(groq, fetchMock).complete(base()).catch((e: unknown) => e)) as ChatHttpError;
+    expect(error.status).toBe(400);
+    expect(error.retryAfterSeconds).toBeNull();
+    expect(error.detail).toContain("schema rejected");
+    expect(`${error.message} ${error.detail}`).not.toContain(KEY);
+  });
+
+  it("応答の形が想定外なら ChatHttpError ではない Error", async () => {
+    const error = await createChatBackend(groq, jsonFetch({ nope: true })).complete(base()).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(ChatHttpError);
+  });
+
+  it("呼び出し側の signal をそのまま fetch に渡す", async () => {
+    const fetchMock = jsonFetch(completion("a"));
+    const req = base();
+    await createChatBackend(groq, fetchMock).complete(req);
+    expect(fetchMock.mock.calls[0][1]?.signal).toBe(req.signal);
+  });
+});
+
+describe("stream", () => {
+  it("SSE の delta.content だけを順に返し、[DONE] で終わる（行がチャンクをまたいでも読む）", async () => {
+    const text = delta("こんに") + delta("ちは") + finish("stop", { prompt_tokens: 3, completion_tokens: 2 }) + "data: [DONE]\n\n";
+    const fetchMock = sseFetch([text.slice(0, 15), text.slice(15, 40), text.slice(40)]);
+    const { text: got, result } = await drain(createChatBackend(groq, fetchMock).stream(base()));
+    expect(got).toBe("こんにちは");
+    expect(result).toEqual({ content: "", finishReason: "stop", usage: { promptTokens: 3, completionTokens: 2 } });
+    expect(sentBody(fetchMock).stream).toBe(true);
+  });
+
+  it("<think>…</think> がチャンクをまたいでも本文に出さない", async () => {
+    const fetchMock = sseFetch([delta("<thi"), delta("nk>秘密"), delta("の思考</th"), delta("ink>本文"), finish("stop"), "data: [DONE]\n\n"]);
+    const { text } = await drain(createChatBackend(groq, fetchMock).stream(base()));
+    expect(text).toBe("本文");
+  });
+
+  it("finish_reason length をそのまま返す", async () => {
+    const fetchMock = sseFetch([delta("途中"), finish("length"), "data: [DONE]\n\n"]);
+    const { result } = await drain(createChatBackend(groq, fetchMock).stream(base()));
+    expect(result).toMatchObject({ finishReason: "length" });
+  });
+
+  it("[DONE] も finish_reason も無いまま終わったら失敗する", async () => {
+    const fetchMock = sseFetch([delta("途中")]);
+    await expect(drain(createChatBackend(groq, fetchMock).stream(base()))).rejects.toThrow("途中で切れました");
+  });
+
+  it("HTTP 429 なら ChatHttpError", async () => {
+    const fetchMock = jsonFetch({ error: { message: "slow down" } }, { status: 429 });
+    await expect(drain(createChatBackend(groq, fetchMock).stream(base()))).rejects.toBeInstanceOf(ChatHttpError);
+  });
+});
