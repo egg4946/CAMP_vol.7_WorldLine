@@ -3,6 +3,7 @@ import { Chat, LMStudioClient } from "@lmstudio/sdk";
 import { z } from "zod";
 import { loadAiConfig, type AiConfig } from "./config";
 import { AiError } from "./errors";
+import { toGenerationJsonSchema } from "./json-schema";
 import { ConcurrencyQueue, QueueFullError } from "./queue";
 
 export { AiError, type AiErrorCode } from "./errors";
@@ -35,25 +36,6 @@ const TRUNCATED_STOP: ReadonlySet<StopReason> = new Set(["maxPredictedTokensReac
 
 /** 出力の形が不正だった（もう一度生成し直せば直る可能性がある） */
 class InvalidOutputError extends Error {}
-
-/**
- * LLMの生成を縛るためのJSON Schema。文字列の maxLength だけは外す。
- * LM Studio（llama.cpp）は maxLength を文法の繰り返し回数に展開するので、IDなどの多くの欄に付けると文法が大きくなる。
- * 実機で速度を確認した（1回22〜28秒）のは maxLength の無いスキーマなので、生成時の文法はそれと同じに保つ（速度への影響は未計測）。
- * 長さは生成後の zod の検証で必ず確かめ、違反していれば作り直す。
- */
-export function toGenerationJsonSchema(schema: z.ZodType): Record<string, unknown> {
-  const strip = (node: unknown): unknown => {
-    if (Array.isArray(node)) return node.map(strip);
-    if (node === null || typeof node !== "object") return node;
-    return Object.fromEntries(
-      Object.entries(node as Record<string, unknown>)
-        .filter(([key]) => key !== "maxLength")
-        .map(([key, value]) => [key, strip(value)]),
-    );
-  };
-  return strip(z.toJSONSchema(schema)) as Record<string, unknown>;
-}
 
 /**
  * LM Studioとの接続はこのクラスに閉じ込める。
@@ -95,7 +77,7 @@ export class AiGateway {
     options: { signal?: AbortSignal } = {},
   ): Promise<z.infer<S>> {
     const { temperature, maxTokens, timeoutMs, repairAttempts } = this.config.structured;
-    const jsonSchema = toGenerationJsonSchema(schema);
+    const jsonSchema = toGenerationJsonSchema(schema, { strict: this.config.strictSchema });
     const deadline = AbortSignal.timeout(timeoutMs);
     const signal = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
 
