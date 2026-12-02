@@ -32,6 +32,8 @@ export class ChatHttpError extends Error {
     readonly retryAfterSeconds: number | null,
     /** サービスが返した説明（APIキーは取り除いてある） */
     readonly detail: string,
+    /** サービスが返したエラーの種類（Groqの json_validate_failed など）。無ければ null */
+    readonly code: string | null = null,
   ) {
     super(`AIサービスがエラーを返しました（HTTP ${status}）。`);
     this.name = "ChatHttpError";
@@ -66,7 +68,7 @@ const StreamChunk = z.object({
   x_groq: z.object({ usage: Usage.nullable().optional() }).optional(),
 });
 
-const ErrorBody = z.object({ error: z.object({ message: z.string() }) });
+const ErrorBody = z.object({ error: z.object({ message: z.string(), code: z.string().nullable().optional() }) });
 
 export function createChatBackend(endpoint: LlmEndpoint, fetchImpl: typeof fetch = fetch): ChatBackend {
   async function send(req: ChatRequest, stream: boolean): Promise<Response> {
@@ -101,7 +103,8 @@ export function createChatBackend(endpoint: LlmEndpoint, fetchImpl: typeof fetch
       if (!parsed.success) throw new Error("AIサービスの応答の形が想定外です。");
       const choice = parsed.data.choices[0];
       const filter = new ThinkFilter();
-      const content = (filter.push(choice.message.content ?? "") + filter.flush()).trim();
+      const raw = dropUnopenedThink(choice.message.content ?? "");
+      const content = (filter.push(raw) + filter.flush()).trim();
       return { content, finishReason: toFinishReason(choice.finish_reason), usage: toUsage(parsed.data.usage) };
     },
 
@@ -144,15 +147,19 @@ export function createChatBackend(endpoint: LlmEndpoint, fetchImpl: typeof fetch
 async function toHttpError(response: Response, apiKey: string | null): Promise<ChatHttpError> {
   const text = await response.text().catch(() => "");
   let detail = text.slice(0, 500);
+  let code: string | null = null;
   try {
     const parsed = ErrorBody.safeParse(JSON.parse(text));
-    if (parsed.success) detail = parsed.data.error.message;
+    if (parsed.success) {
+      detail = parsed.data.error.message;
+      code = parsed.data.error.code ?? null;
+    }
   } catch {
     // 本文がJSONでなければ、そのまま（先頭だけ）使う
   }
   if (apiKey) detail = detail.replaceAll(apiKey, "***");
   const retryAfter = Number(response.headers.get("retry-after"));
-  return new ChatHttpError(response.status, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null, detail);
+  return new ChatHttpError(response.status, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null, detail, code);
 }
 
 function toFinishReason(reason: string | null | undefined): FinishReason {
@@ -187,6 +194,18 @@ async function* sseData(body: ReadableStream<Uint8Array>): AsyncGenerator<string
 
 const OPEN = "<think>";
 const CLOSE = "</think>";
+
+/**
+ * チャットテンプレートがプロンプト側で <think> を開くモデル（LM Studio の Qwen など）では、
+ * 出力が思考の途中から始まり、</think> だけが現れる。その場合は </think> までを思考として捨てる。
+ * （ストリーミングでは先頭を確定できないため使わない。展示前のリハーサルで思考モードがオフか確認する）
+ */
+function dropUnopenedThink(text: string): string {
+  const close = text.indexOf(CLOSE);
+  if (close < 0) return text;
+  const open = text.indexOf(OPEN);
+  return open >= 0 && open < close ? text : text.slice(close + CLOSE.length);
+}
 
 /**
  * 推論モデルが本文に混ぜる思考部分（<think>…</think>）を取り除く。

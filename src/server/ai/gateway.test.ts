@@ -152,6 +152,29 @@ describe("AiGateway.generateStructured", () => {
     spy.restore();
   });
 
+  it("Groqが出力の検証に失敗した（HTTP 400 json_validate_failed）なら、不正な出力と同じく作り直す", async () => {
+    const spy = quiet();
+    let calls = 0;
+    const { gateway, complete } = gatewayWith(async () => {
+      calls++;
+      if (calls === 1) throw new ChatHttpError(400, null, "Failed to validate JSON", "json_validate_failed");
+      return ok('{"answer":5}');
+    });
+    expect(await gateway.generateStructured(prompt, Schema)).toEqual({ answer: 5 });
+    expect(complete).toHaveBeenCalledTimes(2);
+    spy.restore();
+  });
+
+  it("ほかの HTTP 400 は作り直さず AI_UNAVAILABLE", async () => {
+    const spy = quiet();
+    const { gateway, complete } = gatewayWith(async () => {
+      throw new ChatHttpError(400, null, "invalid schema", "invalid_request_error");
+    });
+    await expect(gateway.generateStructured(prompt, Schema)).rejects.toMatchObject({ code: "AI_UNAVAILABLE" });
+    expect(complete).toHaveBeenCalledTimes(1);
+    spy.restore();
+  });
+
   it("利用上限（HTTP 429）なら AI_BUSY。メッセージに待つ秒数が入る", async () => {
     const { gateway } = gatewayWith(async () => {
       throw new ChatHttpError(429, 7, "Rate limit reached");

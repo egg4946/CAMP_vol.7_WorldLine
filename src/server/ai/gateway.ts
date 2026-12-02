@@ -67,6 +67,12 @@ export class AiGateway {
           try {
             result = await backend.complete({ messages, temperature, maxTokens, signal, jsonSchema, reasoningEffort });
           } catch (error) {
+            if (isServerSideInvalidJson(error)) {
+              // Groqは出力がスキーマに合わないと、自分で検証して 400 を返す。不正な出力と同じく作り直す
+              console.warn(`AI構造化出力の検証に失敗しました（${attempt + 1}/${repairAttempts + 1}）: ${(error as ChatHttpError).detail}`);
+              lastInvalid = error;
+              continue;
+            }
             if (signal.aborted || error instanceof ChatHttpError) throw error;
             throw new AiError("AI_UNAVAILABLE", "AIの生成に失敗しました。", { cause: error });
           }
@@ -127,6 +133,10 @@ function parseStructured<S extends z.ZodType>(result: ChatResult, schema: S): z.
   const parsed = schema.safeParse(json);
   if (!parsed.success) throw new InvalidOutputError(parsed.error.message);
   return parsed.data;
+}
+
+function isServerSideInvalidJson(error: unknown): boolean {
+  return error instanceof ChatHttpError && error.status === 400 && error.code === "json_validate_failed";
 }
 
 /** 無料枠の調整用に、使ったトークン数だけを出す（プロンプトや出力の本文は出さない） */

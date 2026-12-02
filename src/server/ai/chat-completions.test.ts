@@ -125,6 +125,18 @@ describe("complete", () => {
     expect(`${error.message} ${error.detail}`).not.toContain(KEY);
   });
 
+  it("HTTP エラーの error.code を ChatHttpError に載せる（無ければ null）", async () => {
+    const withCode = jsonFetch({ error: { message: "Failed to validate JSON", code: "json_validate_failed" } }, { status: 400 });
+    expect(await createChatBackend(groq, withCode).complete(base()).catch((e: unknown) => e)).toMatchObject({ code: "json_validate_failed" });
+    const withoutCode = jsonFetch({ error: { message: "x" } }, { status: 400 });
+    expect(await createChatBackend(groq, withoutCode).complete(base()).catch((e: unknown) => e)).toMatchObject({ code: null });
+  });
+
+  it("開始タグの無い </think> より前（思考部分）を取り除く（LM Studio のテンプレートが <think> をプロンプト側で開く場合）", async () => {
+    const fetchMock = jsonFetch(completion('考え中の文章\n</think>\n{"a":1}'));
+    expect((await createChatBackend(local, fetchMock).complete(base())).content).toBe('{"a":1}');
+  });
+
   it("応答の形が想定外なら ChatHttpError ではない Error", async () => {
     const error = await createChatBackend(groq, jsonFetch({ nope: true })).complete(base()).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(Error);

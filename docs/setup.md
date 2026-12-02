@@ -93,7 +93,9 @@ lms load qwen_qwen3.5-9b --context-length 16384 --gpu max -y
 ```
 
 - LM Studioの `Serve on Local Network` は **オフのまま**（外部に公開しない）
-- モデルの思考モード（Thinking）は、LM Studioのモデル設定で **オフ** にする（速度とJSONの安定のため。混ざった `<think>…</think>` はアプリ側でも取り除く）
+- モデルの思考モード（Thinking）は、LM Studioのモデル設定で **必ずオフ** にする（以前はコードでオフにしていたが、今はLM Studio側の設定だけが頼り）。あわせて、開発者設定の「推論の内容を `reasoning_content` に分ける」をオンにしておく
+  - アプリが取り除けるのは、構造化出力の `<think>…</think>` と、開始タグの無い `</think>` より前の部分だけ。**物語のストリーミングでは、開始タグの無い思考を取り除けない**（思考がそのまま画面に出る）
+  - リハーサルでは、一度わざと思考をオンにして、どう壊れるかも見ておく
 
 ### 2. `.env` を切り替える
 
@@ -101,11 +103,9 @@ lms load qwen_qwen3.5-9b --context-length 16384 --gpu max -y
 AI_PROVIDER=lmstudio
 LM_STUDIO_BASE_URL=http://127.0.0.1:1234
 LM_STUDIO_MODEL_ID=qwen_qwen3.5-9b
-# 小さいモデルでスキーマの強制が遅い・失敗するときだけ
-# AI_STRUCTURED_STRICT=false
 ```
 
-LM Studioでは `AI_STRUCTURED_STRICT` の既定が `false`（スキーマの記述を減らさず、LM Studioの文法制約で縛る）。
+LM Studioでは `AI_STRUCTURED_STRICT` の既定が `false`（スキーマの記述を減らさず、LM Studioの文法制約で縛る。以前のSDKと同じ形）。Groq用に `AI_STRUCTURED_STRICT` や `AI_REASONING_EFFORT` を設定していたら、消しておく。
 
 ### 3. 確認する
 
