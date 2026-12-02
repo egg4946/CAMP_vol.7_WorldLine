@@ -40,18 +40,62 @@ function readPositiveInt(name: string, fallback: number): number {
   return value;
 }
 
+export type AiProvider = "groq" | "lmstudio" | "mock";
+export type LlmProvider = Exclude<AiProvider, "mock">;
+
+/** 環境変数 AI_PROVIDER（未設定なら groq） */
+export function aiProvider(): AiProvider {
+  const value = process.env.AI_PROVIDER?.trim() || "groq";
+  if (value !== "groq" && value !== "lmstudio" && value !== "mock") {
+    throw new Error(`AI_PROVIDERには groq・lmstudio・mock のどれかを設定してください（現在: ${value}）`);
+  }
+  return value;
+}
+
+/**
+ * Groqの接続先（OpenAI互換API）。ユーザーの入力を送る先なので、環境変数では変えられないようにコードに固定する。
+ */
+export const GROQ_BASE_URL = "https://api.groq.com/openai/v1";
+
+/** OpenAI互換APIの接続先。baseUrl は /chat/completions などの根元 */
+export type LlmEndpoint = { provider: LlmProvider; baseUrl: string; apiKey: string | null; modelId: string };
+
+function required(name: string): string {
+  const value = process.env[name]?.trim();
+  if (!value) throw new Error(`${name}が設定されていません。`);
+  return value;
+}
+
+function loadEndpoint(provider: LlmProvider): LlmEndpoint {
+  if (provider === "groq") {
+    return { provider, baseUrl: GROQ_BASE_URL, apiKey: required("GROQ_API_KEY"), modelId: required("GROQ_MODEL_ID") };
+  }
+  return {
+    provider,
+    baseUrl: `${normalizeLocalBaseUrl(process.env.LM_STUDIO_BASE_URL)}/v1`,
+    apiKey: null,
+    modelId: required("LM_STUDIO_MODEL_ID"),
+  };
+}
+
 export type AiConfig = ReturnType<typeof loadAiConfig>;
 
-export function loadAiConfig() {
-  const modelId = process.env.LM_STUDIO_MODEL_ID;
-  if (!modelId) throw new Error("LM_STUDIO_MODEL_IDが設定されていません。");
+export function loadAiConfig(provider: AiProvider = aiProvider()) {
+  if (provider === "mock") throw new Error("AI_PROVIDER=mock ではLLMの設定を読み込みません。");
+  const endpoint = loadEndpoint(provider);
+  const strictRaw = process.env.AI_STRUCTURED_STRICT?.trim();
   return {
-    baseUrl: normalizeLocalBaseUrl(process.env.LM_STUDIO_BASE_URL),
-    modelId,
+    endpoint,
+    /** 構造化出力で strict（スキーマを強制する生成）を使うか。既定は groq=true / lmstudio=false */
+    strictSchema: strictRaw ? strictRaw !== "false" : provider === "groq",
+    /** 推論モデルの考える量（gpt-ossなら low / medium / high）。未設定なら送らない */
+    reasoningEffort: process.env.AI_REASONING_EFFORT?.trim() || null,
+    // TODO(Task 4): 古い欄。gateway.ts を載せ替えたら消す
+    baseUrl: endpoint.baseUrl,
+    modelId: endpoint.modelId,
+    enableThinking: process.env.AI_ENABLE_THINKING === "true",
     maxConcurrency: readPositiveInt("AI_MAX_CONCURRENCY", 1),
     maxQueue: readPositiveInt("AI_MAX_QUEUE", 8),
-    /** Qwen3.5などの思考モード。速度とJSONの安定のため既定はオフ */
-    enableThinking: process.env.AI_ENABLE_THINKING === "true",
     structured: {
       temperature: readNumber("AI_STRUCTURED_TEMPERATURE", 0.7),
       maxTokens: readPositiveInt("AI_STRUCTURED_MAX_TOKENS", 4096),
