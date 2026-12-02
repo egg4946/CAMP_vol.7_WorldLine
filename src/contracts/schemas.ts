@@ -30,12 +30,13 @@ export const DateTime = z.iso.datetime({ offset: true }).meta({ description: "IS
 
 export const HealthResponse = z
   .object({
-    aiProvider: z.enum(["lmstudio", "mock"]).meta({ description: "AI_PROVIDERの設定値" }),
-    lmStudio: z
+    aiProvider: z.enum(["groq", "lmstudio", "mock"]).meta({ description: "AI_PROVIDERの設定値" }),
+    llm: z
       .enum([
-        "MODEL_LOADED",
+        "READY",
         "MODEL_NOT_LOADED",
         "MODEL_NOT_FOUND",
+        "UNAUTHORIZED",
         "UNREACHABLE",
         "INVALID_RESPONSE",
         "INVALID_CONFIGURATION",
@@ -43,14 +44,14 @@ export const HealthResponse = z
       ])
       .meta({
         description: [
-          "LM Studioの状態（接続とモデルのロード状態だけを見る。実際に生成できることは保証しない）",
-          "MODEL_LOADED: 設定したモデルがロード済み / MODEL_NOT_LOADED: モデルはあるが未ロード / MODEL_NOT_FOUND: モデルが無い",
-          "UNREACHABLE: 接続できない / INVALID_RESPONSE: 応答の形が想定外 / INVALID_CONFIGURATION: 接続先の設定が不正",
-          "NOT_USED: aiProviderがmock",
+          "LLMの状態（接続とモデルを使えるかだけを見る。実際に生成できることは保証しない）",
+          "READY: 設定したモデルを使える / MODEL_NOT_LOADED: モデルはあるが未ロード（lmstudioのみ） / MODEL_NOT_FOUND: モデルが無い",
+          "UNAUTHORIZED: APIキーが無効（groqのみ） / UNREACHABLE: 接続できない / INVALID_RESPONSE: 応答の形が想定外",
+          "INVALID_CONFIGURATION: 接続先・APIキー・モデルの設定が不正 / NOT_USED: aiProviderがmock",
         ].join("\n"),
       }),
     configuredModel: z.string().nullable(),
-    loadedModels: z.array(z.string()).meta({ description: "ロード済みのモデルID" }),
+    availableModels: z.array(z.string()).meta({ description: "使えるモデルID（groqはモデル一覧、lmstudioはロード済みのモデル）" }),
   })
   .meta({ id: "HealthResponse" });
 

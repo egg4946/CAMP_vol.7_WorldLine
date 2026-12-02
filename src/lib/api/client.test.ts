@@ -56,7 +56,7 @@ const persona = {
   createdAt: "2026-12-01T00:00:00.000Z",
   updatedAt: "2026-12-01T00:00:00.000Z",
 };
-const health = { aiProvider: "mock", lmStudio: "NOT_USED", configuredModel: null, loadedModels: [] };
+const health = { aiProvider: "mock", llm: "NOT_USED", configuredModel: null, availableModels: [] };
 
 describe("buildPath", () => {
   it("パスパラメータを埋め込み、エンコードする", () => {

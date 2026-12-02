@@ -46,7 +46,7 @@ export const endpoints = {
     path: "/api/system/health",
     tag: "System",
     summary: "AIの接続状態を確認する",
-    description: "デモ前の確認用。LM Studioに接続できなくても200で状態を返す。",
+    description: "デモ前の確認用。LLMに接続できなくても200で状態を返す。",
     response: { kind: "json", status: 200, schema: HealthResponse, description: "接続状態" },
     errors: [],
   }),
