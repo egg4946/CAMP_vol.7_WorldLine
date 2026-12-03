@@ -247,7 +247,7 @@
   - `json-schema.test.ts`：`seed つきのスキーマ・行動の形・選択肢のスキーマを strict に変換しても、使えない記述が残らない`
   - `engine.test.ts`：`決断が必要なのに decisionQuestion が null の候補は DECISION_QUESTION_MISSING`
   - `mock.test.ts`：`interpretAction の出力は buildInterpretationSchema を通り、intent は validateIntent に問題なし`、`ルールに反する自由入力（mock では「100秒止める」）は feasible=false`、`proposeEvents の決断が必要な候補は decisionQuestion を持つ`、`世界にいない相手（「隣の席の人に話しかける」）は targetCharacterId=null・kind=other`、`proposeEvents（タネつき）の出力は、タネで絞ったスキーマと validateCandidate(seed つき) を通る`、`proposeChoices の出力は buildChoicesOutputSchema を通る。pendingDecision があれば、選択肢の文がその問いに触れる`
-  - `prompts.test.ts`：`buildWorldEventPrompt：タネの人物は含み、関係のない人物の詳細は含まない`、`buildWorldEventPrompt のシステム部分に「タイトルと要約は、その場面で描写される内容だけを書き、まだ明かさない秘密は add_fact と open_thread にだけ書く」が入っている`（設計書 11章の公開方針）、`どのプロンプトにも本人が否定した人物像を含まない`、`buildNarrationPrompt：成否と経過日数を含む`、`システム部分は状態によらず同じ`
+  - `prompts.test.ts`：`buildWorldEventPrompt：タネの人物は含み、関係のない人物の詳細は含まない`、`buildWorldEventPrompt のシステム部分に「タイトルと要約は、その場面で描写される内容だけを書き、まだ明かさない秘密は add_fact と open_thread にだけ書く」が入っている`（設計書 11章の公開方針）、`どのプロンプトにも本人が否定した人物像を含まない`、`buildNarrationPrompt：成否と経過日数を含む`、`buildNarrationPrompt：未公開の材料を含まない（伏線の説明・登場人物の knownFactIds・目的・記憶・世界の出来事の add_fact／open_thread の中身。世界の出来事はタイトルと要約だけ）`（設計書 11章の受け入れ条件）、`システム部分は状態によらず同じ`
 - [ ] **Step 2:** `npx vitest run src/lib/engine src/server` → FAIL
 - [ ] **Step 3:** 実装する
 - [ ] **Step 4:** `npm run openapi && npm run typecheck && npm run lint && npm test` → PASS
