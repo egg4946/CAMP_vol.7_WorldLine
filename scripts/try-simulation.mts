@@ -10,6 +10,7 @@ import "dotenv/config";
 import { samplePersona, sampleState } from "@/lib/engine/fixtures";
 import { scoreCandidate, selectEvent } from "@/lib/engine/scoring";
 import { validateCandidate } from "@/lib/engine/validate";
+import { AiError } from "@/server/ai/errors";
 import { aiProvider, getWorldLineAi } from "@/server/ai/provider";
 
 const runs = Number(process.argv[2] ?? 1);
@@ -40,7 +41,10 @@ for (let i = 1; i <= runs; i++) {
     console.log(`→ 採用: ${picked.candidate.title}`);
     ok++;
   } catch (error) {
-    console.error(`\n=== 試行 ${i}/${runs}: 失敗 ===`, error);
+    // 例外をまるごと出すと、原因（cause）に上流の説明（入力や生成文を含みうる）が出るので、自分のメッセージだけを出す
+    const code = error instanceof AiError ? error.code : error instanceof Error ? error.name : "UNKNOWN";
+    const message = error instanceof AiError ? error.message : "予期しないエラー";
+    console.error(`\n=== 試行 ${i}/${runs}: 失敗 === ${code}: ${message}`);
   }
 }
 console.log(`\n成功 ${ok}/${runs}`);

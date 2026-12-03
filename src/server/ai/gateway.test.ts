@@ -249,6 +249,61 @@ describe("AiGateway.generateStructured", () => {
   });
 });
 
+describe("ログにユーザーの入力やAIの生成文を出さない", () => {
+  const SECRET = "秘密の入力ひみつ";
+  const logged = (spy: ReturnType<typeof quiet>) =>
+    [spy.warn, spy.error, spy.info].flatMap((s) => s.mock.calls.flat()).map(String).join("\n");
+
+  it("HTTPエラー（429以外）の説明はログに出さず、状態とコードだけを出す", async () => {
+    const spy = quiet();
+    const { gateway } = gatewayWith(async () => {
+      throw new ChatHttpError(400, null, `bad request: ${SECRET}`, "invalid_request_error");
+    });
+    await gateway.generateStructured(prompt, Schema).catch(() => {});
+    const text = logged(spy);
+    expect(text).not.toContain(SECRET);
+    expect(text).toContain("400");
+    expect(text).toContain("invalid_request_error");
+    spy.restore();
+  });
+
+  it("Groqの json_validate_failed の説明（生成文を含みうる）はログに出さない", async () => {
+    const spy = quiet();
+    const { gateway } = gatewayWith(async () => {
+      throw new ChatHttpError(400, null, `failed_generation: ${SECRET}`, "json_validate_failed");
+    });
+    await gateway.generateStructured(prompt, Schema).catch(() => {});
+    expect(logged(spy)).not.toContain(SECRET);
+    spy.restore();
+  });
+
+  it("出力の検証に失敗しても、生成文はログに出さない（JSONでない・スキーマ違反のどちらでも）", async () => {
+    const spy = quiet();
+    const outputs = [`${SECRET} は JSON ではない`, JSON.stringify({ answer: SECRET })];
+    const { gateway } = gatewayWith(async () => ok(outputs.shift() ?? ""));
+    await gateway.generateStructured(prompt, Schema).catch(() => {});
+    expect(logged(spy)).not.toContain(SECRET);
+    spy.restore();
+  });
+
+  it("429 はログに上限の種類と数字だけを出し、それ以外の説明は出さない", async () => {
+    const spy = quiet();
+    const detail = `Rate limit reached for model \`m\` in organization \`org_x\` on tokens per minute (TPM): Limit 8000, Used 7507, Requested 2418. ${SECRET}`;
+    const { gateway } = gatewayWith(async () => {
+      throw new ChatHttpError(429, 15, detail, "rate_limit_exceeded");
+    });
+    await gateway.generateStructured(prompt, Schema).catch(() => {});
+    const text = logged(spy);
+    expect(text).toContain("TPM");
+    expect(text).toContain("8000");
+    expect(text).toContain("7507");
+    expect(text).toContain("2418");
+    expect(text).not.toContain(SECRET);
+    expect(text).not.toContain("org_x");
+    spy.restore();
+  });
+});
+
 describe("AiGateway.streamText", () => {
   async function read(gen: AsyncIterable<string>) {
     let text = "";

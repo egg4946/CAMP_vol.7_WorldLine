@@ -54,6 +54,7 @@ async function checkLmStudio(fetchImpl: typeof fetch): Promise<Status> {
   const configuredModel = process.env.LM_STUDIO_MODEL_ID?.trim() || null;
   const result = (llm: Health["llm"], availableModels: string[] = []): Status => ({ llm, configuredModel, availableModels });
 
+  if (!configuredModel) return result("INVALID_CONFIGURATION");
   let baseUrl: string;
   try {
     baseUrl = normalizeLocalBaseUrl(process.env.LM_STUDIO_BASE_URL);
@@ -74,6 +75,6 @@ async function checkLmStudio(fetchImpl: typeof fetch): Promise<Status> {
 
   const models = parsed.data.data;
   const loaded = models.filter((m) => m.state === "loaded").map((m) => m.id);
-  if (!configuredModel || !models.some((m) => m.id === configuredModel)) return result("MODEL_NOT_FOUND", loaded);
+  if (!models.some((m) => m.id === configuredModel)) return result("MODEL_NOT_FOUND", loaded);
   return result(loaded.includes(configuredModel) ? "READY" : "MODEL_NOT_LOADED", loaded);
 }

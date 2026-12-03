@@ -37,6 +37,13 @@ describe("checkLlm: lmstudio", () => {
     expect((await checkLlm("lmstudio", fakeFetch(async () => Promise.reject(new TypeError("fetch failed"))))).llm).toBe("UNREACHABLE");
   });
 
+  it("モデルIDが未設定なら INVALID_CONFIGURATION（接続しない。モデルが無い・到達できないとは区別する）", async () => {
+    vi.stubEnv("LM_STUDIO_MODEL_ID", "");
+    const fetchMock = models([{ id: "qwen", state: "loaded" }]);
+    expect(await checkLlm("lmstudio", fetchMock)).toEqual({ llm: "INVALID_CONFIGURATION", configuredModel: null, availableModels: [] });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("接続先が127.0.0.1以外なら INVALID_CONFIGURATION（接続しない）", async () => {
     vi.stubEnv("LM_STUDIO_BASE_URL", "http://192.168.0.10:1234");
     const fetchMock = fakeFetch(async () => Response.json({}));

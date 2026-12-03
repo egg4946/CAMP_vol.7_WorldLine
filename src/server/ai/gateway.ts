@@ -69,7 +69,8 @@ export class AiGateway {
           } catch (error) {
             if (isServerSideInvalidJson(error)) {
               // Groqは出力がスキーマに合わないと、自分で検証して 400 を返す。不正な出力と同じく作り直す
-              console.warn(`AI構造化出力の検証に失敗しました（${attempt + 1}/${repairAttempts + 1}）: ${(error as ChatHttpError).detail}`);
+              // 説明（detail）には生成文が含まれうるので、ログにはコードだけを出す
+              console.warn(`AI構造化出力の検証に失敗しました（${attempt + 1}/${repairAttempts + 1}）: json_validate_failed`);
               lastInvalid = error;
               continue;
             }
@@ -156,16 +157,31 @@ function toAiError(error: unknown, deadline: AbortSignal, timeoutMs: number): un
   return new AiError("AI_UNAVAILABLE", "AI処理に失敗しました。", { cause: error });
 }
 
+/**
+ * AIサービスのエラーをAPIのエラーにする。
+ * ログには、状態・エラーの種類（code）・利用上限の数字だけを出す。説明（detail）は上流の任意の文字列で、
+ * 入力や生成文が混ざりうるため、そのままは出さない。
+ */
 function fromHttpError(error: ChatHttpError): AiError {
   if (error.status === 429) {
+    const limit = parseRateLimit(error.detail);
+    if (limit) console.warn(`AIの利用上限（${limit.kind}）: 上限 ${limit.limit} / 使用 ${limit.used} / 要求 ${limit.requested}`);
     const wait = error.retryAfterSeconds === null ? "しばらく" : `${error.retryAfterSeconds}秒ほど`;
     return new AiError("AI_BUSY", `AIの利用上限に達しました。${wait}待ってから再試行してください。`, { cause: error });
   }
-  console.error(`AIサービスがエラーを返しました（HTTP ${error.status}）: ${error.detail}`);
+  console.error(`AIサービスがエラーを返しました（HTTP ${error.status}、${error.code ?? "コードなし"}）`);
   if (error.status === 401 || error.status === 403) {
     return new AiError("AI_UNAVAILABLE", "AIサービスの認証に失敗しました。APIキーを確認してください。", { cause: error });
   }
   return new AiError("AI_UNAVAILABLE", "AIサービスを利用できません。", { cause: error });
+}
+
+/** Groqの429の説明から、上限の種類（TPM・RPDなど）と数字だけを取り出す。形が違えば null */
+function parseRateLimit(detail: string): { kind: string; limit: number; used: number; requested: number } | null {
+  const kind = /\((TPM|TPD|RPM|RPD)\)/.exec(detail)?.[1];
+  const numbers = /Limit (\d+), Used (\d+), Requested (\d+)/.exec(detail);
+  if (!kind || !numbers) return null;
+  return { kind, limit: Number(numbers[1]), used: Number(numbers[2]), requested: Number(numbers[3]) };
 }
 
 /** 開発中のホットリロードでも、接続と待ち行列をプロバイダーごとに1つに保つ */

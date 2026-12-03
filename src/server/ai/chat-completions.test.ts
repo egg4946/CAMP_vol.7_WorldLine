@@ -178,6 +178,19 @@ describe("stream", () => {
     expect(result).toMatchObject({ finishReason: "length" });
   });
 
+  it("途中で error だけのフレームが届いたら、そのあと [DONE] が来ても失敗にする（コードを持つ ChatHttpError）", async () => {
+    const errorFrame = `data: ${JSON.stringify({ error: { message: "upstream failure", code: "internal_error" } })}\n\n`;
+    const fetchMock = sseFetch([delta("途中"), errorFrame, "data: [DONE]\n\n"]);
+    const error = await drain(createChatBackend(groq, fetchMock).stream(base())).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ChatHttpError);
+    expect(error).toMatchObject({ code: "internal_error" });
+  });
+
+  it("finish_reason が無いまま [DONE] で終わったら失敗にする（正常な終わり方と区別する）", async () => {
+    const fetchMock = sseFetch([delta("途中"), "data: [DONE]\n\n"]);
+    await expect(drain(createChatBackend(groq, fetchMock).stream(base()))).rejects.toThrow("途中で切れました");
+  });
+
   it("[DONE] も finish_reason も無いまま終わったら失敗する", async () => {
     const fetchMock = sseFetch([delta("途中")]);
     await expect(drain(createChatBackend(groq, fetchMock).stream(base()))).rejects.toThrow("途中で切れました");

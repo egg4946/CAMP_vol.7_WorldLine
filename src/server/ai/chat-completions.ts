@@ -71,7 +71,12 @@ const StreamChunk = z.object({
   usage: Usage.nullable().optional(),
   /** Groqはストリーミングの最後に、使用量をここへ入れる */
   x_groq: z.object({ usage: Usage.nullable().optional() }).optional(),
+  /** ストリームの途中で上流が失敗したとき、このフレームだけが届く */
+  error: z.object({ message: z.string().optional(), code: z.string().nullable().optional() }).optional(),
 });
+
+/** ストリームの途中で届いたエラーを表す状態（HTTPの状態ではないので、上流の失敗を示す 502 として扱う） */
+const STREAM_ERROR_STATUS = 502;
 
 const ErrorBody = z.object({ error: z.object({ message: z.string(), code: z.string().nullable().optional() }) });
 
@@ -119,13 +124,9 @@ export function createChatBackend(endpoint: LlmEndpoint, fetchImpl: typeof fetch
       const filter = new ThinkFilter();
       let finishReason: FinishReason | null = null;
       let usage: ChatUsage | null = null;
-      let done = false;
 
       for await (const data of sseData(response.body)) {
-        if (data === "[DONE]") {
-          done = true;
-          break;
-        }
+        if (data === "[DONE]") break;
         let json: unknown;
         try {
           json = JSON.parse(data);
@@ -134,6 +135,10 @@ export function createChatBackend(endpoint: LlmEndpoint, fetchImpl: typeof fetch
         }
         const chunk = StreamChunk.safeParse(json);
         if (!chunk.success) throw new Error("AIサービスのストリームの形が想定外です。");
+        if (chunk.data.error) {
+          const detail = (chunk.data.error.message ?? "").slice(0, 500);
+          throw new ChatHttpError(STREAM_ERROR_STATUS, null, endpoint.apiKey ? detail.replaceAll(endpoint.apiKey, "***") : detail, chunk.data.error.code ?? null);
+        }
         usage = toUsage(chunk.data.usage ?? chunk.data.x_groq?.usage) ?? usage;
         for (const choice of chunk.data.choices ?? []) {
           const visible = filter.push(choice.delta?.content ?? "");
@@ -143,8 +148,9 @@ export function createChatBackend(endpoint: LlmEndpoint, fetchImpl: typeof fetch
       }
       const rest = filter.flush();
       if (rest) yield rest;
-      if (!done && finishReason === null) throw new Error("AIサービスの応答が途中で切れました。");
-      return { content: "", finishReason: finishReason ?? "stop", usage };
+      // 正常な終わり方は、終了理由（finish_reason）が届いていること。[DONE] だけでは正常とみなさない
+      if (finishReason === null) throw new Error("AIサービスの応答が途中で切れました。");
+      return { content: "", finishReason, usage };
     },
   };
 }
