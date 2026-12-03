@@ -76,17 +76,6 @@ export const PersonaFact = DomainPersonaFact.extend({ id: Id }).meta({
     "人物像の1項目。source=user（本人入力）/ai_inference（AIの推測）。status=rejected の項目は本人が否定したもので、物語には使わない",
 });
 
-export const Persona = z
-  .object({
-    ...UserPersona.shape,
-    id: Id,
-    facts: z.array(PersonaFact),
-    storyPreference: StoryPreference,
-    createdAt: DateTime,
-    updatedAt: DateTime,
-  })
-  .meta({ id: "Persona", description: "現実のユーザー。ゲーム内の主人公の変化はここに書き戻さない" });
-
 export const RelationKind = DomainRelationKind.meta({
   id: "RelationKind",
   description: "主人公との関係の区分：friend（友人）/ school_work（同じ学校や職場）/ family（家族）/ partner（恋人）/ senior_junior（先輩後輩）/ other（その他）",
@@ -96,6 +85,18 @@ export const RegisteredPerson = DomainRegisteredPerson.meta({
   id: "RegisteredPerson",
   description: "自分で登録した身近な人。実名ではなく呼び名で登録する。登録の変更は、作成済みの世界線には反映しない",
 });
+
+export const Persona = z
+  .object({
+    ...UserPersona.shape,
+    id: Id,
+    people: z.array(RegisteredPerson).max(8),
+    facts: z.array(PersonaFact),
+    storyPreference: StoryPreference,
+    createdAt: DateTime,
+    updatedAt: DateTime,
+  })
+  .meta({ id: "Persona", description: "現実のユーザー。ゲーム内の主人公の変化はここに書き戻さない" });
 
 /** 身近な人の入力（作成・更新共通）。呼び名とひとことは前後の空白を除いてから検証する */
 const PersonInputFields = {
@@ -265,7 +266,8 @@ export const ChoiceList = z.array(Choice).min(2).max(4).refine(hasUniqueIds, { m
 
 export const ChoiceTaken = z
   .discriminatedUnion("type", [
-    z.strictObject({ type: z.literal("choice"), choiceId: Id, label: z.string() }),
+    // 応答なので、余分な項目は取り除いて受け付ける（リクエストと違い厳格にしない）
+    z.object({ type: z.literal("choice"), choiceId: Id, label: z.string() }),
     z.object({ type: z.literal("free_text"), text: z.string() }),
   ])
   .meta({ id: "ChoiceTaken", description: "このターンに至るためにプレイヤーが取った行動" });

@@ -44,6 +44,26 @@ describe("loadAiConfig: groq", () => {
   });
 });
 
+describe("loadAiConfig: 推論の量と strict の設定", () => {
+  it("AI_REASONING_EFFORT は groq だけに効き、lmstudio では送らない（展示当日に AI_PROVIDER だけ変えても安全）", () => {
+    vi.stubEnv("AI_REASONING_EFFORT", "low");
+    groqEnv();
+    expect(loadAiConfig("groq").reasoningEffort).toBe("low");
+    vi.stubEnv("LM_STUDIO_MODEL_ID", "qwen");
+    expect(loadAiConfig("lmstudio").reasoningEffort).toBeNull();
+  });
+
+  it("AI_STRUCTURED_STRICT は true / false だけ。それ以外は設定エラー", () => {
+    groqEnv();
+    vi.stubEnv("AI_STRUCTURED_STRICT", "true");
+    expect(loadAiConfig("groq").strictSchema).toBe(true);
+    for (const bad of ["0", "no", "False"]) {
+      vi.stubEnv("AI_STRUCTURED_STRICT", bad);
+      expect(() => loadAiConfig("groq"), bad).toThrow("AI_STRUCTURED_STRICT");
+    }
+  });
+});
+
 describe("loadAiConfig: lmstudio", () => {
   it("接続先は http://127.0.0.1:1234/v1、APIキーは null", () => {
     vi.stubEnv("LM_STUDIO_BASE_URL", "http://127.0.0.1:1234");

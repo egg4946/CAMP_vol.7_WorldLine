@@ -15,6 +15,7 @@ import { ERROR_STATUS } from "./errors";
 import { errorCodesOf, streamErrorCodesOf } from "./endpoint";
 import {
   AdvanceRequest,
+  ChoiceTaken,
   CreatePersonaRequest,
   Id,
   PublicWorldState,
@@ -185,6 +186,17 @@ describe("行動で未来が変わるターンの契約（設計書 2026-12-03�
   it("ストリームに行動の結果（action_resolved）が届く", () => {
     expect(TurnStreamEvent.safeParse({ type: "action_resolved", action: { summary: "打ち明けた", level: "partial" } }).success).toBe(true);
     expect(TurnStreamEvent.safeParse({ type: "action_resolved", action: { summary: "打ち明けた", level: "great" } }).success).toBe(false);
+  });
+
+  it("応答の ChoiceTaken は、余分な項目（保存してある intent など）を取り除いて受け付ける（応答はリクエストと違い厳格にしない）", () => {
+    const stored = { type: "choice", choiceId: "c1", label: "A", kind: "persona_aligned", intent };
+    expect(ChoiceTaken.parse(stored)).toEqual({ type: "choice", choiceId: "c1", label: "A" });
+    expect(ChoiceTaken.safeParse({ type: "free_text", text: "x", extra: 1 }).success).toBe(true);
+  });
+
+  it("Persona の people は、Swagger で RegisteredPerson として参照される", () => {
+    const doc = JSON.parse(serializeOpenApiDocument()) as { components: { schemas: Record<string, { properties?: Record<string, { items?: { $ref?: string } }> }> } };
+    expect(doc.components.schemas.Persona.properties?.people?.items?.$ref).toBe("#/components/schemas/RegisteredPerson");
   });
 
   it("ターンが返す選択肢は id・label・kind だけ（行動の形 intent はサーバーの中だけで使う）", () => {

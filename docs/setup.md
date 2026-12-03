@@ -111,7 +111,7 @@ LM_STUDIO_BASE_URL=http://127.0.0.1:1234
 LM_STUDIO_MODEL_ID=qwen_qwen3.5-9b
 ```
 
-LM Studioでは `AI_STRUCTURED_STRICT` の既定が `false`（スキーマの記述を減らさず、LM Studioの文法制約で縛る。以前のSDKと同じ形）。Groq用に `AI_STRUCTURED_STRICT` や `AI_REASONING_EFFORT` を設定していたら、消しておく。
+LM Studioでは `AI_STRUCTURED_STRICT` の既定が `false`（スキーマの記述を減らさず、LM Studioの文法制約で縛る。以前のSDKと同じ形）。Groq用に `AI_STRUCTURED_STRICT` を設定していたら、消しておく（`AI_REASONING_EFFORT` はLM Studioでは送らないので、そのままでよい）。
 
 ### 3. 確認する
 

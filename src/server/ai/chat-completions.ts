@@ -193,19 +193,24 @@ async function* sseData(body: ReadableStream<Uint8Array>): AsyncGenerator<string
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let newline: number;
-    while ((newline = buffer.indexOf("\n")) >= 0) {
-      const line = buffer.slice(0, newline).trim();
-      buffer = buffer.slice(newline + 1);
-      if (line.startsWith("data:")) yield line.slice(5).trim();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newline: number;
+      while ((newline = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        if (line.startsWith("data:")) yield line.slice(5).trim();
+      }
     }
+    const last = buffer.trim();
+    if (last.startsWith("data:")) yield last.slice(5).trim();
+  } finally {
+    // [DONE] で抜けた・途中で失敗したときも、上流の接続を解放する（残ると生成が続きトークンを使う）
+    await reader.cancel().catch(() => {});
   }
-  const last = buffer.trim();
-  if (last.startsWith("data:")) yield last.slice(5).trim();
 }
 
 const OPEN = "<think>";

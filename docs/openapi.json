@@ -3271,8 +3271,7 @@
               "type",
               "choiceId",
               "label"
-            ],
-            "additionalProperties": false
+            ]
           },
           {
             "type": "object",
@@ -3435,41 +3434,7 @@
             "maxItems": 8,
             "type": "array",
             "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 90
-                },
-                "nickname": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 20
-                },
-                "relation": {
-                  "type": "string",
-                  "enum": [
-                    "friend",
-                    "school_work",
-                    "family",
-                    "partner",
-                    "senior_junior",
-                    "other"
-                  ]
-                },
-                "note": {
-                  "type": "string",
-                  "maxLength": 100
-                }
-              },
-              "required": [
-                "id",
-                "nickname",
-                "relation",
-                "note"
-              ],
-              "additionalProperties": false
+              "$ref": "#/components/schemas/RegisteredPerson"
             }
           },
           "createdAt": {
@@ -3549,6 +3514,44 @@
         ],
         "additionalProperties": false,
         "description": "人物像の1項目。source=user（本人入力）/ai_inference（AIの推測）。status=rejected の項目は本人が否定したもので、物語には使わない"
+      },
+      "RegisteredPerson": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 90
+          },
+          "nickname": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "relation": {
+            "type": "string",
+            "enum": [
+              "friend",
+              "school_work",
+              "family",
+              "partner",
+              "senior_junior",
+              "other"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "id",
+          "nickname",
+          "relation",
+          "note"
+        ],
+        "additionalProperties": false,
+        "description": "自分で登録した身近な人。実名ではなく呼び名で登録する。登録の変更は、作成済みの世界線には反映しない"
       },
       "HealthResponse": {
         "type": "object",

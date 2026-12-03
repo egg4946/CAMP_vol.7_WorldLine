@@ -186,6 +186,31 @@ describe("stream", () => {
     expect(error).toMatchObject({ code: "internal_error" });
   });
 
+  it("読み終えたら（[DONE]・エラーのどちらでも）上流の本文を cancel して接続を解放する", async () => {
+    const done = "data: [DONE]\n\n";
+    const errorFrame = `data: ${JSON.stringify({ error: { message: "x" } })}\n\n`;
+    for (const chunks of [
+      [delta("あ"), finish("stop"), done, delta("残り")],
+      [delta("あ"), errorFrame],
+    ]) {
+      let cancelled = false;
+      const encoder = new TextEncoder();
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          const next = chunks.shift();
+          if (next === undefined) return; // 上流がまだ送り続けている想定（閉じない）
+          controller.enqueue(encoder.encode(next));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      const fetchMock = vi.fn<typeof fetch>(async () => new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } }));
+      await drain(createChatBackend(groq, fetchMock).stream(base())).catch(() => {});
+      expect(cancelled).toBe(true);
+    }
+  });
+
   it("finish_reason が無いまま [DONE] で終わったら失敗にする（正常な終わり方と区別する）", async () => {
     const fetchMock = sseFetch([delta("途中"), "data: [DONE]\n\n"]);
     await expect(drain(createChatBackend(groq, fetchMock).stream(base()))).rejects.toThrow("途中で切れました");

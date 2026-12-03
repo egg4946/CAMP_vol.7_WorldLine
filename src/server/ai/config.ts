@@ -84,12 +84,16 @@ export function loadAiConfig(provider: AiProvider = aiProvider()) {
   if (provider === "mock") throw new Error("AI_PROVIDER=mock ではLLMの設定を読み込みません。");
   const endpoint = loadEndpoint(provider);
   const strictRaw = process.env.AI_STRUCTURED_STRICT?.trim();
+  if (strictRaw && strictRaw !== "true" && strictRaw !== "false") {
+    throw new Error("AI_STRUCTURED_STRICTには true か false を設定してください。");
+  }
   return {
     endpoint,
     /** 構造化出力で strict（スキーマを強制する生成）を使うか。既定は groq=true / lmstudio=false */
     strictSchema: strictRaw ? strictRaw !== "false" : provider === "groq",
     /** 推論モデルの考える量（gpt-ossなら low / medium / high）。未設定なら送らない */
-    reasoningEffort: process.env.AI_REASONING_EFFORT?.trim() || null,
+    // Groqだけに送る。値はモデルごとに違い、LM Studio（Qwenなど）に送ると失敗しうるので、展示当日に AI_PROVIDER だけ変えても安全なようにする
+    reasoningEffort: provider === "groq" ? process.env.AI_REASONING_EFFORT?.trim() || null : null,
     maxConcurrency: readPositiveInt("AI_MAX_CONCURRENCY", 1),
     maxQueue: readPositiveInt("AI_MAX_QUEUE", 8),
     structured: {
