@@ -52,7 +52,9 @@
 
 ---
 
-### Task 1: ログに入力や生成文を出さない
+### Task 1: ログに入力や生成文を出さない（✅ 完了：コミット 23b917c）
+
+2026-12-03に実装済み。429のログは、上限の種類と数字だけを取り出して出す形にした（下の「Produces」の「`detail` をそのまま出してよい」は採用していない）。新しいコードも同じ決まりに従う。以下は記録として残す。
 
 **Files:**
 - Modify: `src/server/ai/gateway.ts`
@@ -116,7 +118,7 @@
   - `RelationKind = z.enum(["friend", "school_work", "family", "partner", "senior_junior", "other"])`
   - `RegisteredPerson = z.object({ id: z.string().min(1).max(90), nickname: z.string().trim().min(1).max(20), relation: RelationKind, note: z.string().trim().max(100) })`、`UserPersona.people: z.array(RegisteredPerson).max(8)`
   - `CreatePersonaRequest.people`：`id` を除く3欄の配列（最大8人、`default([])`）
-  - `UpdatePersonaRequest.people`：任意。各要素は `id` が任意（あれば既存の人を更新、無ければ新規）。**省略 = 変えない、`[]` = 全員消す**。説明文に「呼び名で登録する（実名は書かない）」「登録の変更は、作成済みの世界線には反映しない」と書く
+  - `UpdatePersonaRequest.people`：任意。各要素は `id` が任意（あれば既存の人を更新、無ければ新規）。**省略 = 変えない、`[]` = 全員消す**。同じ `id` が2回あればスキーマで拒否する（`refine`）。説明文に「呼び名で登録する（実名は書かない）」「登録の変更は、作成済みの世界線には反映しない」「その人物像に無い `id` は CONFLICT」と書き、`endpoints.updatePersona.errors` に `CONFLICT` を足す（リクエストの形はすでに未知の項目を拒否する `strictObject`。新しく足す要素の形も `strictObject` にする）
   - `InitialWorldOutput.characters` は数値なしの `CharacterDraft`（`Character` から `trust`・`registeredPersonId` を除く、`.min(1).max(5)`。登録した人以外の **追加の** 人物）、`InitialWorldOutput.protagonist` は `stats` を除いた `ProtagonistDraft`
   - `relations.ts`：
     - `INITIAL_STATS: Protagonist["stats"]`（すべて50）
@@ -133,7 +135,7 @@
   - `buildInitialState：身近な人が0人でも、AIの人物だけで状態を作れる`
   - `getCloseness：組が無ければ40、IDの順番によらない`
   - `CreatePersonaRequest：people を省略すると []、呼び名が21文字・IDが91文字なら検証エラー`
-  - `UpdatePersonaRequest：people を省略したリクエストと people: [] のリクエストは区別できる`
+  - `UpdatePersonaRequest：people を省略したリクエストと people: [] のリクエストは区別できる。同じ id が2回あれば検証エラー。people の要素に未知の項目があれば検証エラー`
   - `mock.test.ts`：`createInitialWorld の出力を buildInitialState に通すと、登録した人が全員いる`
 - [ ] **Step 2:** `npx vitest run src/lib/engine/relations.test.ts src/server/ai/mock.test.ts src/contracts` → FAIL
 - [ ] **Step 3:** 実装する。初期値の具体的な数は作る人が決めてよい（テストの大小関係を満たすこと）。`samplePersona()` に `{ id: "p-1", nickname: "タク", relation: "friend", note: "お調子者" }`、`{ id: "p-2", nickname: "ミナ", relation: "school_work", note: "しっかり者" }` を足す
@@ -151,13 +153,14 @@
 - Consumes: Task 2 の `applyEffects`・`appendEvent`・`OutcomeLevel`、`Rng`
 - Produces（`schema.ts`）：
   - `ActionKind = z.enum(["talk", "reveal", "help", "confront", "use_ability", "work", "rest", "other"])`、`ActionApproach = z.enum(["careful", "normal", "bold"])`
-  - `ActionIntent = z.object({ kind: ActionKind, targetCharacterId: EntityId.nullable(), factId: EntityId.nullable(), approach: ActionApproach, summary: z.string().min(1).max(100), feasible: z.boolean() })`
+  - `ActionIntent = z.object({ kind: ActionKind, targetCharacterId: EntityId.nullable(), factId: EntityId.nullable(), approach: ActionApproach, summary: z.string().min(1).max(100) })`（`feasible` は持たない）
+  - `ActionInterpretation = z.object({ intent: ActionIntent, feasible: z.boolean() })`（自由入力の読み替えの結果だけが持つ。設計書 6.4.1）
   - `ActionOutcome = z.object({ level: OutcomeLevel, chance: z.number(), effects: z.array(WorldEffect) })`
 - Produces（`action.ts`）：
   - `validateIntent(intent: ActionIntent, state: WorldState): ValidationIssue[]`（相手は実在する人物か、`factId` は **主人公が知っている** 事実か。`ValidationIssue` の `code` に `UNKNOWN_CHARACTER`・`UNKNOWN_FACT`・`FACT_UNKNOWN_TO_PROTAGONIST` を使う）
   - `actionCategory(kind: ActionKind): EventCategory`（talk・reveal・help・confront → relationship、use_ability・other → protagonist、work・rest → daily）
   - `successChance(intent: ActionIntent, state: WorldState): number`
-  - `resolveAction(intent: ActionIntent, state: WorldState, rng: Rng): ActionOutcome`（`validateIntent` に通った行動の形が前提。`feasible=false` は必ず failure）
+  - `resolveAction(intent: ActionIntent, state: WorldState, rng: Rng, options?: { feasible?: boolean }): ActionOutcome`（`validateIntent` に通った行動の形が前提。`feasible` の既定は true。false なら抽選せず必ず failure。選択肢から選んだ行動では渡さない）
   - `applyAction(state: WorldState, intent: ActionIntent, outcome: ActionOutcome, at: string): { state: WorldState; eventId: string }`（記録のIDは `action-t${state.turn + 1}`、タイトルは要約、カテゴリは `actionCategory`、`outcome` は結果。ターンと日付は変えない）
 
 考え方（値は作る人が決める）：行動の種類ごとに効く数値を1つ決め（talk・confront・reveal → 気力、help・work → 体力、use_ability → 習熟）、数値と相手の信頼が高いほど上げる。慎重は確率が上がり変化が小さい、大胆は確率が下がり変化が大きい。結果の効果は表で決め、`reveal` が成功し `factId` があれば相手への `reveal_fact` を含める。
@@ -166,7 +169,7 @@
   - `validateIntent：実在しない相手は UNKNOWN_CHARACTER、主人公が知らない事実は FACT_UNKNOWN_TO_PROTAGONIST、どちらも null なら問題なし`
   - `successChance：効く数値が高いほど上がる、相手の信頼が高いほど上がる、慎重 > ふつう > 大胆`
   - `successChance：rest 以外は、数値0/100・信頼0/100・3つのやり方の全組み合わせで 0.05〜0.95`、`rest は 1`
-  - `resolveAction：feasible=false なら必ず failure`
+  - `resolveAction：feasible=false なら必ず failure。省略（選択肢から選んだ行動）なら抽選する`
   - `resolveAction：同じシードなら同じ結果。1000回抽選した成功の割合が successChance と ±0.05 以内`
   - `resolveAction：reveal が成功し factId があれば、相手への reveal_fact を含む。失敗なら含まない`
   - `resolveAction：結果の効果に add_fact・open_thread を含まない`
@@ -226,12 +229,14 @@
   - `buildActionIntentSchema(state: WorldState)`：`targetCharacterId` は実在する人物のIDか null、`factId` は **主人公が知っている** 事実のIDか null
   - `buildChoicesOutputSchema(state: WorldState)`：各選択肢の `intent` を `buildActionIntentSchema(state)` で絞った `ChoicesOutput`（実機の `proposeChoices` はこれで生成する）
   - `buildSimulationOutputSchema(state, persona, options?: { seed?: WorldEventSeed; maxCandidates?: number })`：`seed` があれば、`category` はタネのカテゴリだけ、**関わる人物・知識の条件・効果の対象の人物（`reveal_fact`・`add_fact`・`add_memory`・`relationship_change`・`change_trust`・`change_bond`）はタネの人物だけ**、`resolve_thread` はタネの伏線だけ、候補は1〜`maxCandidates`（既定2）件。`seed` が無ければ今と同じ（最大6件）。どちらでも数値を変える効果を含める
-  - `validateCandidate(state, persona, candidate, options?: { seed?: WorldEventSeed })`：`seed` があれば、上と同じ人物の制約を検証する（`code: "OUT_OF_SEED"`）
-  - `Choice.intent: ActionIntent`（必須）、`ai.ts` に `ActionInterpretationOutput = ActionIntent`
+  - `validateCandidate(state, persona, candidate, options?: { seed?: WorldEventSeed })`：`seed` があれば、上と同じ人物の制約を検証する（`code: "OUT_OF_SEED"`）。決断が必要なのに問いが無い候補は `code: "DECISION_QUESTION_MISSING"`
+  - `EventCandidate` に `decisionQuestion: z.string().min(1).max(200).nullable()`（決断が必要な候補だけ値を持つ。設計書 6.6）。`SimulationOutput` と `buildSimulationOutputSchema` にも含める
+  - `buildInterpretationSchema(state: WorldState)`：`{ intent: buildActionIntentSchema(state), feasible: boolean }`
+  - `Choice.intent: ActionIntent`（必須）、`ai.ts` に `ActionInterpretationOutput = ActionInterpretation`
 - Produces（`WorldLineAi`）：
-  - 追加 `interpretAction(input: { persona: UserPersona; state: WorldState; text: string; signal?: AbortSignal }): Promise<ActionIntent>`
-  - 変更 `proposeEvents(input: { persona; state; seed: WorldEventSeed; action: { intent: ActionIntent; level: OutcomeLevel; eventId: string }; signal? }): Promise<SimulationOutput>`
-  - 変更 `narrateTurn(input: { persona; before: WorldState; after: WorldState; action: { intent: ActionIntent; outcome: ActionOutcome }; worldEvent: EventCandidate | null; elapsedDays: number; choiceTaken: ChoiceTakenValue; signal? }): AsyncIterable<string>`
+  - 追加 `interpretAction(input: { persona: UserPersona; state: WorldState; text: string; signal?: AbortSignal }): Promise<ActionInterpretation>`
+  - 変更 `proposeEvents(input: { persona; state; seed: WorldEventSeed; at: string; action: { intent: ActionIntent; level: OutcomeLevel; eventId: string }; signal? }): Promise<SimulationOutput>`（`state` は出来事の日まで進めた状態、`at` は出来事の日。設計書 6.6）
+  - 変更 `narrateTurn(input: { persona; before: WorldState; after: WorldState; action: { intent: ActionIntent; outcome: ActionOutcome }; worldEvent: EventCandidate | null; elapsedDays: number; choiceTaken: ChoiceTakenValue; respondedDecision: PendingDecision | null; signal? }): AsyncIterable<string>`（`respondedDecision` は、前のターンで保留になっていた決断。行動がそれへの応答か、見送りかを描写する）
   - 変更 `proposeChoices`：戻り値の各選択肢に `intent`。`state.pendingDecision` があれば、それに答える選択肢にする
   - `prompts.ts`：`buildInterpretActionPrompt`・`buildWorldEventPrompt`（今の `buildSimulationPrompt` を置き換える）・`buildNarrationPrompt`・`buildChoicesPrompt`。どれも字下げなしのJSONで、**その呼び出しに必要な人物・事実・伏線だけ** を入れる。システムプロンプトは状態によらず同じ。`interpretAction` のシステムプロンプトに「`feasible` は世界のルールに反するかだけで決め、成功しそうかは考えない」と書く
   - `llm.ts`：`interpretAction`・`proposeEvents`・`proposeChoices` は `generateStructured`（スキーマは上の動的なもの）、`narrateTurn` は `streamText`
@@ -240,7 +245,8 @@
   - `action-schema.test.ts`：`実在しない人物ID・主人公が知らない事実IDは受け付けない、null は受け付ける`、`buildChoicesOutputSchema：intent の無い選択肢・使えないIDの intent は受け付けない`
   - `engine.test.ts`：`seed があると、別のカテゴリ・3件以上の候補・タネ以外の人物を対象にした効果や知識の条件を受け付けない`、`validateCandidate(seed つき)：タネ以外の人物への change_trust は OUT_OF_SEED`
   - `json-schema.test.ts`：`seed つきのスキーマ・行動の形・選択肢のスキーマを strict に変換しても、使えない記述が残らない`
-  - `mock.test.ts`：`interpretAction の出力は buildActionIntentSchema を通り validateIntent に問題なし`、`世界にいない相手（「隣の席の人に話しかける」）は targetCharacterId=null・kind=other`、`proposeEvents（タネつき）の出力は、タネで絞ったスキーマと validateCandidate(seed つき) を通る`、`proposeChoices の出力は buildChoicesOutputSchema を通る。pendingDecision があれば、選択肢の文がその問いに触れる`
+  - `engine.test.ts`：`決断が必要なのに decisionQuestion が null の候補は DECISION_QUESTION_MISSING`
+  - `mock.test.ts`：`interpretAction の出力は buildInterpretationSchema を通り、intent は validateIntent に問題なし`、`ルールに反する自由入力（mock では「100秒止める」）は feasible=false`、`proposeEvents の決断が必要な候補は decisionQuestion を持つ`、`世界にいない相手（「隣の席の人に話しかける」）は targetCharacterId=null・kind=other`、`proposeEvents（タネつき）の出力は、タネで絞ったスキーマと validateCandidate(seed つき) を通る`、`proposeChoices の出力は buildChoicesOutputSchema を通る。pendingDecision があれば、選択肢の文がその問いに触れる`
   - `prompts.test.ts`：`buildWorldEventPrompt：タネの人物は含み、関係のない人物の詳細は含まない`、`どのプロンプトにも本人が否定した人物像を含まない`、`buildNarrationPrompt：成否と経過日数を含む`、`システム部分は状態によらず同じ`
 - [ ] **Step 2:** `npx vitest run src/lib/engine src/server` → FAIL
 - [ ] **Step 3:** 実装する
@@ -266,14 +272,18 @@
   - `runTurn(input: TurnInput): AsyncGenerator<TurnProgress, TurnResult>`。説明コメントに「API実装は `for await` ではなく `next()` で最後まで読み、`TurnResult` を保存してから `done` を送る」と書く
 
 `runTurn` の順序（設計書 5章・6.6・6.7）：
-1. 行動の形：選択肢なら、その `intent` を `validateIntent(intent, state)` で検証し、通れば使う。通らなければ、選択肢の文を `interpretAction` で読み替える。自由入力なら `interpretAction` し、`validateIntent` に通らなければ相手・事実を null にして種類を `other` にする
-2. `resolveAction` → `applyAction`、`action_resolved` を送る。前のターンの `pendingDecision` は消す
-3. 日数を `skipDays` で出す。世界の出来事を起こすか決める（`worldEvent` が `"always"`/`"never"` ならそれに従い、`"auto"` なら `shouldTriggerWorldEvent`）
-4. 起こすなら：`chooseWorldEventSeed` → `pickEventDay` → `advanceTime`（行動から出来事の日まで）→ `proposeEvents` → `validateCandidate(seed つき)` → `selectEvent`。**AIのエラーはそのまま投げてターン全体を失敗にする。** 候補がすべて検証で落ちたら、世界の出来事なしとして残りの日数を進める。通ったら `applyEffects`・`appendEvent`（日付は出来事の日）し、`event_selected` を送る。決断が必要なら `pendingDecision` を設定し、経過日数を出来事の日までにする。要らなければ残りの日数を `advanceTime`
-5. 起こさないなら：全日数を `advanceTime`
-6. ターンを1進め、日付を「開始日＋経過日数」にする
-7. `narrateTurn` の文章を `narrative_delta` で送る
-8. `proposeChoices` で次の選択肢を作り、`TurnResult` を返す
+1. 行動の形：選択肢なら、その `intent` を `validateIntent(intent, state)` で検証し、通れば使う（`feasible` は渡さない）。通らなければ、選択肢の文を `interpretAction` で読み替える。自由入力なら `interpretAction` し、`intent` が `validateIntent` に通らなければ相手・事実を null にして種類を `other` にする。`feasible` は読み替えの結果のものを使う
+2. 前のターンの `pendingDecision` を `respondedDecision` として取り出し、状態からは消す
+3. `resolveAction` → `applyAction`（`respondedDecision` があれば、行動の記録の `causeEventIds` にその出来事のIDを入れる）、`action_resolved` を送る
+4. 日数を `skipDays` で出す。世界の出来事を起こすか決める（`worldEvent` が `"always"`/`"never"` ならそれに従い、`"auto"` なら `shouldTriggerWorldEvent`）
+5. 起こすなら：`chooseWorldEventSeed` → `pickEventDay` → `advanceTime`（出来事の日までの日数）→ **状態の日付を出来事の日にする** → `proposeEvents`（`at` は出来事の日）→ `validateCandidate(seed つき)` → `selectEvent`
+   - **AIのエラーはそのまま投げてターン全体を失敗にする**
+   - 候補がすべて検証で落ちたら、世界の出来事なしとして残りの日数を `advanceTime`
+   - 通ったら、出来事の効果をすべて `applyEffects`・`appendEvent`（日付は出来事の日）し、`event_selected` を送る。決断が必要なら `pendingDecision = { eventId, question: decisionQuestion }` を設定し、経過日数は出来事の日まで。要らなければ残りの日数を `advanceTime`
+6. 起こさないなら：全日数を `advanceTime`
+7. ターンを1進め、日付を「開始日＋経過日数」にする
+8. `narrateTurn`（`respondedDecision` を渡す）の文章を `narrative_delta` で送る
+9. `proposeChoices` で次の選択肢を作り（`pendingDecision` があれば、それに答える選択肢）、`TurnResult` を返す
 
 - [ ] **Step 1: 失敗するテストを書く**（`turn.test.ts`）
   - `途中経過はすべて TurnStreamEvent のスキーマを通る`
@@ -284,7 +294,10 @@
   - `順序：action_resolved →（event_selected）→ narrative_delta… の順`
   - `worldEvent: "never" なら proposeEvents を呼ばず、全日数が経過する。"always" なら1回呼ぶ`
   - `時間は日付の順：出来事の効果は、出来事の日までの経過のあとに適用される`（出来事の日より後の回復が、出来事の効果にかからないこと。決断不要のとき、残りの経過は出来事のあとにかかること）
-  - `決断が必要な出来事なら、経過日数は出来事の日まで、pendingDecision が設定され、次の選択肢はその問いに触れる`。`次のターンでは pendingDecision が消える`
+  - `proposeEvents に渡す状態の日付と at は、開始日ではなく出来事の日`
+  - `決断が必要な出来事なら、経過日数は出来事の日まで、pendingDecision の question は候補の decisionQuestion、次の選択肢はその問いに触れる`
+  - `次のターン：pendingDecision は消え、行動の記録の causeEventIds に決断の出来事が入り、narrateTurn に respondedDecision が渡る`（決断と関係のない行動でも同じ）
+  - `選択肢から選んだ行動は、feasible によらず抽選される`（偽の ai の interpretAction が呼ばれないこと）
   - `TurnResult の outcome は行動の記録の outcome と同じ。elapsedDays は実際に経過した日数`
   - `世界の出来事の候補がすべて検証で落ちたら、世界の出来事なしでターンが進む`（候補を返すだけの偽の ai）
   - `proposeEvents が AI_BUSY を投げたら、runTurn も AiError(AI_BUSY) で失敗する`
@@ -309,9 +322,10 @@
 - Produces：`npm run try:turn -- <ケース> [回数]`
   - ケース `normal`：選択肢（`sampleState` から作った最初の選択肢）で進め、`worldEvent: "never"`
   - ケース `heavy`：自由入力「友人Aに能力のことを打ち明ける」、`worldEvent: "always"`
-  - ケース `streak`：`normal` と `heavy` を交互に、間をあけずに続けて何ターン遊べるかを測る（最初の429で止める）
-  - 表示・記録：AI呼び出しごとの **1回目の** 使用量（ログの `AI使用量`）、作り直しの回数、429の有無と、429のエラーの `Requested`、各呼び出しと1ターン全体の所要時間、成否・世界の出来事の有無・描写の先頭100文字
-  - 429 になったとき：結果を「失敗」として記録してから、メッセージの秒数だけ待って同じターンを1回やり直す。やり直しの結果は別に記録する（**最初の失敗を隠さない**）。この振る舞いはスクリプトだけで、`gateway.ts` は変えない
+  - ケース `streak`：`normal` と `heavy` を交互に、間をあけずに続けて何ターン遊べるかを測る。**最初の429で終了し、やり直さない**
+  - 表示・記録：AI呼び出しごとの使用量を「1回目」「作り直しを含む合計」「不明（429などで返らなかった）」に分けて記録する（ログの `AI使用量` から）。ほかに、作り直しの回数、429の有無と、ログの利用上限の数字（`要求`）、各呼び出しと1ターン全体の所要時間、成否・世界の出来事の有無・描写の先頭100文字
+  - `normal`・`heavy` で429になったとき：結果を「失敗」として記録してから、メッセージの秒数だけ待って同じターンを1回やり直す。やり直しの結果は別に記録する（**最初の失敗を隠さない**）。`streak` ではやり直さない。この振る舞いはスクリプトだけで、`gateway.ts` は変えない
+  - スクリプトの出力にも、例外をまるごと出さない（コードと自分のメッセージだけ。設計書 8.1）
 
 - [ ] **Step 1:** `try-turn.mts` を書き、`AI_PROVIDER=mock npm run try:turn -- normal 2` と `-- heavy 2` が最後まで進むことを確認する
 - [ ] **Step 2:** Groq（`.env` は `AI_REASONING_EFFORT=low`・`AI_STRUCTURED_MAX_TOKENS=2048`）で `normal 3`・`heavy 3`（各ターンの間を65秒あける）と `streak` を実行し、結果を記録する。目安：`normal` は1ターン約2,500〜3,000、`heavy` は約6,000以下（設計書 6.9）。超えたら、どの呼び出しが重いかを記録し、プロンプトに入れる情報を減らす
