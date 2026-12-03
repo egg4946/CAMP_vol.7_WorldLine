@@ -163,6 +163,70 @@ describe("streamRoute()", () => {
     expect(res.headers.get("Content-Type")).toContain("application/json");
   });
 
+  describe("成功の終端の前に必須のイベント（requiredBeforeSuccess）", () => {
+    const ordered = defineEndpoint({
+      id: "testOrdered",
+      availability: "available",
+      player: "none",
+      method: "post",
+      path: "/api/ordered",
+      tag: "Test",
+      summary: "test",
+      response: {
+        kind: "sse",
+        status: 200,
+        schema: StreamEvent,
+        terminalEventTypes: ["done", "error"],
+        requiredBeforeSuccess: { success: "done", eventTypes: ["tick"] },
+        description: "ok",
+      },
+      errors: [],
+    });
+
+    it("必須のイベントがあれば通常どおり done で終わる", async () => {
+      const got = await readSse(await streamRoute(ordered, async () => events([{ type: "tick", n: 1 }, { type: "done" }]))(req()));
+      expect(got.map((e) => e.type)).toEqual(["tick", "done"]);
+    });
+
+    it("ほかのイベントのあとで必須のイベントが無いまま done になったら、done を送らず INTERNAL_ERROR", async () => {
+      const spy = quietErrors();
+      const missing = defineEndpoint({
+        ...ordered,
+        response: { ...ordered.response, requiredBeforeSuccess: { success: "done", eventTypes: ["missing"] } },
+      });
+      const got = await readSse(await streamRoute(missing, async () => events([{ type: "tick", n: 1 }, { type: "done" }]))(req()));
+      expect(got.map((e) => e.type)).toEqual(["tick", "error"]);
+      expect(got[1].error?.code).toBe("INTERNAL_ERROR");
+      spy.mockRestore();
+    });
+
+    it("done だけのストリーム（保存済みの再送）は通す", async () => {
+      const got = await readSse(await streamRoute(ordered, async () => events([{ type: "done" }]))(req()));
+      expect(got.map((e) => e.type)).toEqual(["done"]);
+    });
+  });
+
+  it("終端イベントのあとの後始末（iterator.return）が失敗しても、送った done は失われない", async () => {
+    const spy = quietErrors();
+    const iterable: AsyncIterable<StreamEvent> = {
+      [Symbol.asyncIterator]() {
+        const list: StreamEvent[] = [{ type: "tick", n: 1 }, { type: "done" }];
+        return {
+          async next() {
+            const value = list.shift();
+            return value ? { value, done: false } : { value: undefined, done: true };
+          },
+          async return() {
+            throw new Error("後始末に失敗");
+          },
+        };
+      },
+    };
+    const got = await readSse(await streamRoute(stream, async () => iterable)(req()));
+    expect(got.map((e) => e.type)).toEqual(["tick", "done"]);
+    spy.mockRestore();
+  });
+
   it("ストリーム途中のエラーは error イベントを送って終わる", async () => {
     const res = await streamRoute(stream, async () =>
       events([{ type: "tick", n: 1 }], () => {

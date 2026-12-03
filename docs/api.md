@@ -101,7 +101,8 @@ src/contracts（zod） ──生成──▶ docs/openapi.json ──表示─�
 | AI_UNAVAILABLE | 503 | LLMにつながらない／認証に失敗した／生成に失敗した |
 | AI_TIMEOUT | 504 | AIの処理が時間切れ（待ち時間も含む） |
 
-画面側（`ApiClientError`）では、上に加えて次のコードがある：`INVALID_REQUEST`（送る前の検証で失敗）/ `INVALID_RESPONSE`（応答が契約に合わない）/ `NETWORK_ERROR`（接続できない・途中で通信エラー）/ `STREAM_INTERRUPTED`（ストリームが途中で切れた）。
+画面側（`ApiClientError`）では、上に加えて次のコードがある：`INVALID_REQUEST`（送る前の検証で失敗）/ `INVALID_RESPONSE`（応答が契約に合わない）/ `NETWORK_ERROR`（接続できない・JSONの本文を読んでいる途中の通信エラー）/ `STREAM_INTERRUPTED`（ストリームが `done` / `error` の前に切れた。読み取りの失敗を含む）。
+画面が自分で中断した（`AbortSignal`）場合は、`ApiClientError` ではなく中断（`AbortError`）がそのまま投げられる。ヘッダーだけで契約違反と分かる応答（Content-Type が違う など）は、本文を待たずに `INVALID_RESPONSE` になる。
 
 ## ストリーミング（advanceWorldNode）
 
@@ -116,6 +117,7 @@ queued（待ちがあるときだけ）→ simulating → action_resolved → ev
 - サーバーは、クライアントが切断したらAIの処理も止める（ハンドラーは `request.signal` を `WorldLineAi` に渡す）
 - `action_resolved` の成否（`success` / `partial` / `failure`）は、プログラムが数値から抽選で決めたもの（例外：世界のルールに反する自由入力は、抽選せずに `failure`）。保存されたターンでも、出来事の履歴（`eventHistory[].outcome`）から読み取れる
 - 途中のイベントは `done` が届くまで未確定として表示する（サーバーはターンを保存してから `done` を送る）
+- 通常のターンでは、`done` の前に必ず `action_resolved` が届く。届かないまま `done` になったら、サーバーは `done` を送らず `INTERNAL_ERROR` にし、画面は `INVALID_RESPONSE` にする（保存済みの再送の、`done` だけのストリームは例外）
 
 ### 再送と分岐（`requestId`）
 

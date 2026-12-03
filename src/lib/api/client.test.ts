@@ -136,6 +136,54 @@ describe("callApi：エラー", () => {
     await expect(callApi(endpoints.getHealth)).rejects.toMatchObject({ code: "NETWORK_ERROR" });
   });
 
+  /** ヘッダーのあと、本文を読んでいる途中で failure を投げる応答 */
+  function failingBody(status: number, failure: unknown) {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"aiPro'));
+      },
+      pull(controller) {
+        controller.error(failure);
+      },
+    });
+    return new Response(body, { status, headers: { "Content-Type": "application/json" } });
+  }
+
+  it("本文の読み取り中に中断されたら、契約違反ではなく中断（AbortError）としてそのまま投げる", async () => {
+    const abort = new DOMException("中断", "AbortError");
+    stubFetch(failingBody(200, abort));
+    await expect(callApi(endpoints.getHealth)).rejects.toBe(abort);
+    stubFetch(failingBody(500, abort));
+    await expect(callApi(endpoints.getHealth)).rejects.toBe(abort);
+  });
+
+  it("本文の読み取り中の通信障害は NETWORK_ERROR（JSONの構文エラーとは区別する）", async () => {
+    stubFetch(failingBody(200, new TypeError("network")));
+    await expect(callApi(endpoints.getHealth)).rejects.toMatchObject({ code: "NETWORK_ERROR" });
+    stubFetch(new Response("{not json", { status: 200, headers: { "Content-Type": "application/json" } }));
+    await expect(callApi(endpoints.getHealth)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+
+  it("ヘッダーだけで契約違反と分かる応答は、本文の終わりを待たずに cancel して INVALID_RESPONSE", async () => {
+    for (const [status, type] of [
+      [500, "text/html"],
+      [200, "text/html"],
+    ] as const) {
+      let cancelled = false;
+      const endless = new ReadableStream<Uint8Array>({
+        pull() {
+          // 終わらない本文（cancel されなければ読み終わらない）
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      stubFetch(new Response(endless, { status, headers: { "Content-Type": type } }));
+      await expect(callApi(endpoints.getHealth)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+      expect(cancelled, `${status} ${type}`).toBe(true);
+    }
+  });
+
   it("送る前に入力を検証する（不正なら INVALID_REQUEST で、送信しない）", async () => {
     const fetchMock = stubFetch(Response.json({}));
     // @ts-expect-error 必須項目が無い
@@ -209,13 +257,41 @@ describe("streamApi", () => {
   const done = `data: ${JSON.stringify({ type: "done", node })}\n\n`;
 
   it("イベントを1件ずつ検証して返し、done で終わる（改行がチャンクをまたいでも読める）", async () => {
-    const got = await advance(['data: {"type":"simulating"}\r', '\n\r\ndata: {"type":"narrative_delta",', '"text":"あ"}\n\n', done]);
-    expect(got.map((e) => e.type)).toEqual(["simulating", "narrative_delta", "done"]);
+    const resolved = `data: ${JSON.stringify({ type: "action_resolved", action: { summary: "様子を見る", level: "success" } })}\n\n`;
+    const got = await advance(['data: {"type":"simulating"}\r', `\n\r\n${resolved}data: {"type":"narrative_delta",`, '"text":"あ"}\n\n', done]);
+    expect(got.map((e) => e.type)).toEqual(["simulating", "action_resolved", "narrative_delta", "done"]);
+  });
+
+  it("通常のターンで action_resolved が無いまま done が届いたら INVALID_RESPONSE（done だけの再送は受け付ける）", async () => {
+    await expect(advance(['data: {"type":"simulating"}\n\n', 'data: {"type":"narrative_delta","text":"あ"}\n\n', done])).rejects.toMatchObject({
+      code: "INVALID_RESPONSE",
+    });
+    await expect(advance([done])).resolves.toHaveLength(1);
   });
 
   it("error イベントでも正常に終わる（イベントとして受け取る）", async () => {
     const got = await advance([`data: ${JSON.stringify({ type: "error", error: { code: "AI_TIMEOUT", message: "時間切れ" } })}\n\n`]);
     expect(got).toEqual([{ type: "error", error: { code: "AI_TIMEOUT", message: "時間切れ" } }]);
+  });
+
+  it("終端イベントの前に読み取りが失敗しても STREAM_INTERRUPTED（docs/api.md の決まりどおり）", async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"type":"simulating"}\n\n'));
+      },
+      pull(controller) {
+        controller.error(new TypeError("network"));
+      },
+    });
+    stubFetch(new Response(body, { headers: { "Content-Type": "text/event-stream" } }));
+    await expect(
+      collect(
+        streamApi(endpoints.advanceWorldNode, {
+          params: { worldId: "w1", nodeId: "n1" },
+          body: { requestId: "6f1c2b9e-3c1a-4c55-9a3e-2f6d8b7a1c40", action: { type: "free_text", text: "x" } },
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "STREAM_INTERRUPTED" });
   });
 
   it("終端イベントの前に切れたら STREAM_INTERRUPTED（途中のイベントは受け取れている）", async () => {

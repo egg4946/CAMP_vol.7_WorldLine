@@ -183,6 +183,11 @@ describe("行動で未来が変わるターンの契約（設計書 2026-12-03�
     expect([...doc.components.schemas.StreamErrorBody.properties.code.enum].sort()).toEqual([...streamErrorCodesOf(endpoints.advanceWorldNode)].sort());
   });
 
+  it("通常のターンでは、done の前に action_resolved が必ず届く（done だけの再送は例外）", () => {
+    const response = endpoints.advanceWorldNode.response;
+    expect(response.kind === "sse" && response.requiredBeforeSuccess).toEqual({ success: "done", eventTypes: ["action_resolved"] });
+  });
+
   it("ストリームに行動の結果（action_resolved）が届く", () => {
     expect(TurnStreamEvent.safeParse({ type: "action_resolved", action: { summary: "打ち明けた", level: "partial" } }).success).toBe(true);
     expect(TurnStreamEvent.safeParse({ type: "action_resolved", action: { summary: "打ち明けた", level: "great" } }).success).toBe(false);
@@ -263,6 +268,11 @@ describe("route.ts と契約の対応", () => {
       expect(got).toMatch(/api\/c\/route\.ts の POST .*形で書いて/);
     });
 
+    it("分割代入でエクスポートしたHTTPハンドラーも検査対象にする（契約外のルートを見落とさない）", () => {
+      const got = scan({ ...health, "api/x/route.ts": "const handlers = { POST: () => 1 };\nexport const { POST } = handlers;" }).join("\n");
+      expect(got).toMatch(/api\/x\/route\.ts/);
+    });
+
     it("export * と export default は不可", () => {
       const got = scan({ ...health, "api/a/route.ts": 'export * from "./impl";', "api/b/route.ts": "export default {};" }).join("\n");
       expect(got).toMatch(/export \*/);
@@ -326,5 +336,7 @@ describe("docs/openapi.json", () => {
     expect(UpdatePersonaRequest.safeParse({ unknown: 1 }).success).toBe(false);
     expect(UpdatePersonaRequest.safeParse({ occupation: "大学生", unknown: 1 }).success).toBe(false);
     expect(UpdatePersonaRequest.safeParse({}).success).toBe(false);
+    // 値が undefined の項目は、JSONにすると消えるので「変更なし」と同じ（送る前の検証とサーバーの判定をそろえる）
+    expect(UpdatePersonaRequest.safeParse({ occupation: undefined }).success).toBe(false);
   });
 });

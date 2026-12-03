@@ -52,7 +52,8 @@ export function computeScores(candidate: EventCandidate, state: WorldState, pers
 
   // P：主人公らしさ … 本人が確認した人物像ほど高く、主人公の目標に関わると高く、物語の好みに合うカテゴリほど高い
   let personaBonus = 0;
-  for (const id of candidate.relatedPersonaFactIds) personaBonus += personaFacts.get(id)?.status === "confirmed" ? 20 : 12;
+  // 同じ根拠を何度挙げても1回分（別々の根拠を挙げた候補と区別するため）
+  for (const id of new Set(candidate.relatedPersonaFactIds)) personaBonus += personaFacts.get(id)?.status === "confirmed" ? 20 : 12;
   let p = 40 + Math.min(40, personaBonus);
   if (candidate.category === "protagonist" || candidate.effects.some((e) => e.type === "add_goal" || e.type === "remove_goal")) p += 10;
   for (const [key, affinity] of Object.entries(PREFERENCE_AFFINITY) as [keyof typeof PREFERENCE_AFFINITY, (typeof PREFERENCE_AFFINITY)["realism"]][]) {

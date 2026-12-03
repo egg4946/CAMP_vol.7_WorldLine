@@ -142,6 +142,31 @@ describe("complete", () => {
     expect((await createChatBackend(local, fetchMock).complete(base())).content).toBe('{"a":1}');
   });
 
+  it("本文の読み取り中に中断されたら、想定外の形ではなく中断（AbortError）として失敗する", async () => {
+    const controller = new AbortController();
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) {
+        controller.abort();
+        c.error(new DOMException("中断", "AbortError"));
+      },
+    });
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(body, { status: 200, headers: { "content-type": "application/json" } }));
+    const error = await createChatBackend(groq, fetchMock)
+      .complete({ ...base(), signal: controller.signal })
+      .catch((e: unknown) => e);
+    expect(error).toMatchObject({ name: "AbortError" });
+  });
+
+  it("JSONの文字列の中にある <think>…</think> や </think> は書き換えない（取り除くのはJSONの外側の思考だけ）", async () => {
+    for (const json of ['{"title":"<think>秘密</think>本文"}', '{"a":"</think>b"}', '{"a":"x","b":"<think>"}']) {
+      const fetchMock = jsonFetch(completion(json));
+      expect((await createChatBackend(local, fetchMock).complete(base())).content, json).toBe(json);
+    }
+    // 先頭の思考を取り除いたあとの本文の中身も、そのまま残す
+    const fetchMock = jsonFetch(completion('<think>考え</think>\n{"title":"<think>x</think>"}'));
+    expect((await createChatBackend(local, fetchMock).complete(base())).content).toBe('{"title":"<think>x</think>"}');
+  });
+
   it("応答の形が想定外なら ChatHttpError ではない Error", async () => {
     const error = await createChatBackend(groq, jsonFetch({ nope: true })).complete(base()).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(Error);
@@ -184,6 +209,17 @@ describe("stream", () => {
     const error = await drain(createChatBackend(groq, fetchMock).stream(base())).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ChatHttpError);
     expect(error).toMatchObject({ code: "internal_error" });
+  });
+
+  it("中断されたら、すでに受け取ったチャンクに残っている描写も返さない", async () => {
+    const controller = new AbortController();
+    // 1つのチャンクに2つのイベントが入っている
+    const fetchMock = sseFetch([delta("一つ目") + delta("二つ目") + finish("stop") + "data: [DONE]\n\n"]);
+    const gen = createChatBackend(groq, fetchMock).stream({ ...base(), signal: controller.signal });
+    expect((await gen.next()).value).toBe("一つ目");
+    controller.abort();
+    const error = await gen.next().catch((e: unknown) => e);
+    expect(error).toMatchObject({ name: "AbortError" });
   });
 
   it("読み終えたら（[DONE]・エラーのどちらでも）上流の本文を cancel して接続を解放する", async () => {

@@ -109,12 +109,19 @@ export function createChatBackend(endpoint: LlmEndpoint, fetchImpl: typeof fetch
   return {
     async complete(req) {
       const response = await send(req, false);
-      const parsed = CompletionResponse.safeParse(await response.json().catch(() => undefined));
+      let body: unknown;
+      try {
+        body = await response.json();
+      } catch (error) {
+        // 中断されたなら、想定外の形ではなく中断として失敗させる（呼び出し側が中断と期限切れを区別できるように）
+        req.signal.throwIfAborted();
+        if (error instanceof Error && error.name === "AbortError") throw error;
+        body = undefined;
+      }
+      const parsed = CompletionResponse.safeParse(body);
       if (!parsed.success) throw new Error("AIサービスの応答の形が想定外です。");
       const choice = parsed.data.choices[0];
-      const filter = new ThinkFilter();
-      const raw = dropUnopenedThink(choice.message.content ?? "");
-      const content = (filter.push(raw) + filter.flush()).trim();
+      const content = stripLeadingThink(choice.message.content ?? "").trim();
       return { content, finishReason: toFinishReason(choice.finish_reason), usage: toUsage(parsed.data.usage) };
     },
 
@@ -142,11 +149,14 @@ export function createChatBackend(endpoint: LlmEndpoint, fetchImpl: typeof fetch
         usage = toUsage(chunk.data.usage ?? chunk.data.x_groq?.usage) ?? usage;
         for (const choice of chunk.data.choices ?? []) {
           const visible = filter.push(choice.delta?.content ?? "");
+          // すでに受け取ったチャンクの残りでも、中断後は返さない
+          req.signal.throwIfAborted();
           if (visible) yield visible;
           if (choice.finish_reason) finishReason = toFinishReason(choice.finish_reason);
         }
       }
       const rest = filter.flush();
+      req.signal.throwIfAborted();
       if (rest) yield rest;
       // 正常な終わり方は、終了理由（finish_reason）が届いていること。[DONE] だけでは正常とみなさない
       if (finishReason === null) throw new Error("AIサービスの応答が途中で切れました。");
@@ -217,15 +227,21 @@ const OPEN = "<think>";
 const CLOSE = "</think>";
 
 /**
- * チャットテンプレートがプロンプト側で <think> を開くモデル（LM Studio の Qwen など）では、
- * 出力が思考の途中から始まり、</think> だけが現れる。その場合は </think> までを思考として捨てる。
- * （ストリーミングでは先頭を確定できないため使わない。展示前のリハーサルで思考モードがオフか確認する）
+ * 1回の応答（構造化出力など）の先頭にある思考部分だけを取り除く。本文（JSONなど）の中身は書き換えない。
+ * - 先頭が <think> なら、最初の </think> までを捨てる（閉じていなければ全体が思考）
+ * - 開始タグが無く </think> だけがある（チャットテンプレートがプロンプト側で <think> を開くモデル）なら、
+ *   本文が始まる前（最初の { か [ より前）にある </think> までを捨てる
  */
-function dropUnopenedThink(text: string): string {
+function stripLeadingThink(text: string): string {
+  const trimmed = text.trimStart();
+  if (trimmed.startsWith(OPEN)) {
+    const close = trimmed.indexOf(CLOSE);
+    return close < 0 ? "" : trimmed.slice(close + CLOSE.length);
+  }
   const close = text.indexOf(CLOSE);
   if (close < 0) return text;
-  const open = text.indexOf(OPEN);
-  return open >= 0 && open < close ? text : text.slice(close + CLOSE.length);
+  const bodyStart = text.search(/[{[]/);
+  return bodyStart >= 0 && bodyStart < close ? text : text.slice(close + CLOSE.length);
 }
 
 /**

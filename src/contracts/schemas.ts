@@ -148,7 +148,8 @@ export const CreatePersonaRequest = z
 export const UpdatePersonaRequest = z
   .strictObject(PersonaProfileFields)
   .partial()
-  .refine((v) => Object.keys(v).length > 0, { message: "変更する項目を1つ以上指定してください" })
+  // 値が undefined の項目はJSONにすると消えるので、数えない（送る前の検証とサーバーの判定をそろえる）
+  .refine((v) => Object.values(v).some((value) => value !== undefined), { message: "変更する項目を1つ以上指定してください" })
   .meta({ id: "UpdatePersonaRequest", description: "変更する項目だけを送る（1つ以上）", override: { minProperties: 1 } });
 
 export const CreatePersonaFactRequest = z

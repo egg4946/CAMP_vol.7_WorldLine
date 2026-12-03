@@ -14,6 +14,7 @@ import { connection } from "next/server";
 import { z } from "zod";
 import {
   errorCodesOf,
+  missingBeforeSuccess,
   streamErrorCodesOf,
   type EndpointBody,
   type EndpointDefinition,
@@ -144,6 +145,7 @@ export function streamRoute<E extends SseEndpoint>(
     const encoder = new TextEncoder();
     const terminal = new Set<string>(endpoint.response.terminalEventTypes);
     const streamCodes = streamErrorCodesOf(endpoint);
+    const seen: string[] = [];
     const iterator = events[Symbol.asyncIterator]();
     const send = (controller: ReadableStreamDefaultController<Uint8Array>, event: unknown) =>
       controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
@@ -166,6 +168,12 @@ export function streamRoute<E extends SseEndpoint>(
           if (event.type === "error" && event.error && !streamCodes.includes(event.error.code)) {
             throw new ApiError(event.error.code, "契約に無いエラーコード");
           }
+          const missing = missingBeforeSuccess(endpoint, seen, event.type);
+          if (missing.length > 0) {
+            console.error(`契約違反: ${endpoint.id} のストリームが ${missing.join("/")} を送らずに ${event.type} で終わろうとしました`);
+            throw new ApiError("INTERNAL_ERROR", "サーバーの処理が途中で終わりました。");
+          }
+          seen.push(event.type);
           send(controller, event);
           if (terminal.has(event.type)) {
             controller.close();

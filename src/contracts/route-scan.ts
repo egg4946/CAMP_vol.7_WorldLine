@@ -82,6 +82,11 @@ function scanFile(source: string, file: string, routePath: string | null, proble
       for (const decl of stmt.declarationList.declarations) {
         if (ts.isIdentifier(decl.name) && HTTP_METHODS.has(decl.name.text)) {
           push(decl.name.text, contractCall(decl.initializer));
+        } else if (ts.isObjectBindingPattern(decl.name) || ts.isArrayBindingPattern(decl.name)) {
+          // export const { POST } = handlers; のような分割代入も、HTTPメソッドなら契約外の公開として扱う
+          for (const el of decl.name.elements) {
+            if (ts.isBindingElement(el) && ts.isIdentifier(el.name) && HTTP_METHODS.has(el.name.text)) push(el.name.text, null);
+          }
         }
       }
     } else if (ts.isFunctionDeclaration(stmt) && hasExportModifier(stmt)) {

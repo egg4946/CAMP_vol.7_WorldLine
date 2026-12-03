@@ -163,6 +163,10 @@ describe("computeScores（候補の中身から採点する。AIの自己評価�
       expect(unconfirmed).toBeGreaterThan(none);
     });
 
+    it("同じ人物像のIDを何度挙げても、1回分しか加点しない", () => {
+      expect(score({ relatedPersonaFactIds: ["pf-1", "pf-1"] }).personaRelevance).toBe(score({ relatedPersonaFactIds: ["pf-1"] }).personaRelevance);
+    });
+
     it("主人公の目標に関わる出来事は高い", () => {
       const withGoal = score({ effects: [{ type: "add_goal", goal: "能力の秘密を守る" }] }).personaRelevance;
       expect(withGoal).toBeGreaterThan(score({}).personaRelevance);
