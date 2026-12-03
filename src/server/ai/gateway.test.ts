@@ -286,6 +286,43 @@ describe("ログにユーザーの入力やAIの生成文を出さない", () =>
     spy.restore();
   });
 
+  it("使用量のログは試行番号を持ち、作り直しの分と1回目を区別できる。使用量が返らない試行も「不明」として1行出す", async () => {
+    const spy = quiet();
+    const results: ChatResult[] = [{ content: "not json", finishReason: "stop", usage: null }, ok('{"answer":1}')];
+    const { gateway } = gatewayWith(async () => results.shift()!);
+    await gateway.generateStructured(prompt, Schema);
+    const lines = spy.info.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("AI使用量"));
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain("1/2回目");
+    expect(lines[0]).toContain("不明");
+    expect(lines[1]).toContain("2/2回目");
+    expect(lines[1]).toContain("入力 10");
+    spy.restore();
+  });
+
+  it("スキーマの列挙値（主人公の目標文など）が入った検証エラーでも、その値はログに出さず、種別と件数だけを出す", async () => {
+    const spy = quiet();
+    const WithGoal = z.object({ goal: z.enum([SECRET]) });
+    const { gateway } = gatewayWith(async () => ok(JSON.stringify({ goal: "別の値" })));
+    await gateway.generateStructured(prompt, WithGoal).catch(() => {});
+    const text = logged(spy);
+    expect(text).not.toContain(SECRET);
+    expect(text).toContain("invalid_value");
+    spy.restore();
+  });
+
+  it("上流のエラーコードは、知っているものだけをログに出す（任意の文字列は「その他」）", async () => {
+    const spy = quiet();
+    const { gateway } = gatewayWith(async () => {
+      throw new ChatHttpError(400, null, "x", `custom_${SECRET}`);
+    });
+    await gateway.generateStructured(prompt, Schema).catch(() => {});
+    const text = logged(spy);
+    expect(text).not.toContain(SECRET);
+    expect(text).toContain("その他");
+    spy.restore();
+  });
+
   it("429 はログに上限の種類と数字だけを出し、それ以外の説明は出さない", async () => {
     const spy = quiet();
     const detail = `Rate limit reached for model \`m\` in organization \`org_x\` on tokens per minute (TPM): Limit 8000, Used 7507, Requested 2418. ${SECRET}`;

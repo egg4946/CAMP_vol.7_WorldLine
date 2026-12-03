@@ -71,6 +71,7 @@ export class AiGateway {
               // Groqは出力がスキーマに合わないと、自分で検証して 400 を返す。不正な出力と同じく作り直す
               // 説明（detail）には生成文が含まれうるので、ログにはコードだけを出す
               console.warn(`AI構造化出力の検証に失敗しました（${attempt + 1}/${repairAttempts + 1}）: json_validate_failed`);
+              logUsage("構造化出力", { index: attempt + 1, max: repairAttempts + 1 }, null);
               lastInvalid = error;
               continue;
             }
@@ -79,7 +80,7 @@ export class AiGateway {
           }
           // 中断に従わずに結果が返ってきても、期限切れ・切断なら成功にしない
           signal.throwIfAborted();
-          logUsage("構造化出力", result);
+          logUsage("構造化出力", { index: attempt + 1, max: repairAttempts + 1 }, result.usage);
           try {
             return parseStructured(result, schema);
           } catch (error) {
@@ -112,7 +113,7 @@ export class AiGateway {
         signal.throwIfAborted();
         const result = yield* backend.stream({ messages, temperature, maxTokens, signal, reasoningEffort });
         signal.throwIfAborted();
-        logUsage("物語の描写", result);
+        logUsage("物語の描写", { index: 1, max: 1 }, result.usage);
         if (result.finishReason === "other") throw new AiError("AI_UNAVAILABLE", "AIの生成が途中で止まりました。");
         if (result.finishReason === "length") console.warn("物語の描写が出力上限で切れました。");
       }, signal);
@@ -132,7 +133,8 @@ function parseStructured<S extends z.ZodType>(result: ChatResult, schema: S): z.
     throw new InvalidOutputError("JSONではありません");
   }
   const parsed = schema.safeParse(json);
-  if (!parsed.success) throw new InvalidOutputError(parsed.error.message);
+  // zod のメッセージには列挙値（主人公の目標文など）が含まれるので、種別と件数だけにする
+  if (!parsed.success) throw new InvalidOutputError(summarizeIssues(parsed.error.issues));
   return parsed.data;
 }
 
@@ -140,11 +142,43 @@ function isServerSideInvalidJson(error: unknown): boolean {
   return error instanceof ChatHttpError && error.status === 400 && error.code === "json_validate_failed";
 }
 
-/** 無料枠の調整用に、使ったトークン数だけを出す（プロンプトや出力の本文は出さない） */
-function logUsage(kind: string, result: ChatResult) {
-  if (!result.usage) return;
-  const { promptTokens, cachedPromptTokens, completionTokens } = result.usage;
-  console.info(`AI使用量（${kind}）: 入力 ${promptTokens}（キャッシュ ${cachedPromptTokens}） / 出力 ${completionTokens} トークン`);
+/** 検証エラーを「種別×件数」だけの文にする（例：invalid_value×2, too_big×1） */
+function summarizeIssues(issues: ReadonlyArray<{ code: string }>): string {
+  const counts = new Map<string, number>();
+  for (const issue of issues) counts.set(issue.code, (counts.get(issue.code) ?? 0) + 1);
+  return `スキーマ違反 ${[...counts].map(([code, n]) => `${code}×${n}`).join(", ")}`;
+}
+
+/** ログに出してよい、上流のエラーコード。それ以外の任意の文字列は「その他」にする */
+const KNOWN_UPSTREAM_CODES: ReadonlySet<string> = new Set([
+  "json_validate_failed",
+  "rate_limit_exceeded",
+  "invalid_request_error",
+  "invalid_api_key",
+  "model_not_found",
+  "model_decommissioned",
+  "context_length_exceeded",
+  "internal_error",
+  "service_unavailable",
+]);
+
+function loggableCode(code: string | null): string {
+  if (code === null) return "コードなし";
+  return KNOWN_UPSTREAM_CODES.has(code) ? code : "その他";
+}
+
+/**
+ * 無料枠の調整用に、使ったトークン数だけを出す（プロンプトや出力の本文は出さない）。
+ * 試行番号を付け、作り直しの分と1回目を区別できるようにする。使用量が返らなかった試行も「不明」として1行出す。
+ */
+function logUsage(kind: string, attempt: { index: number; max: number }, usage: ChatResult["usage"]) {
+  const label = `AI使用量（${kind}・${attempt.index}/${attempt.max}回目）`;
+  if (!usage) {
+    console.info(`${label}: 不明`);
+    return;
+  }
+  const { promptTokens, cachedPromptTokens, completionTokens } = usage;
+  console.info(`${label}: 入力 ${promptTokens}（キャッシュ ${cachedPromptTokens}） / 出力 ${completionTokens} トークン`);
 }
 
 function toAiError(error: unknown, deadline: AbortSignal, timeoutMs: number): unknown {
@@ -169,7 +203,7 @@ function fromHttpError(error: ChatHttpError): AiError {
     const wait = error.retryAfterSeconds === null ? "しばらく" : `${error.retryAfterSeconds}秒ほど`;
     return new AiError("AI_BUSY", `AIの利用上限に達しました。${wait}待ってから再試行してください。`, { cause: error });
   }
-  console.error(`AIサービスがエラーを返しました（HTTP ${error.status}、${error.code ?? "コードなし"}）`);
+  console.error(`AIサービスがエラーを返しました（HTTP ${error.status}、${loggableCode(error.code)}）`);
   if (error.status === 401 || error.status === 403) {
     return new AiError("AI_UNAVAILABLE", "AIサービスの認証に失敗しました。APIキーを確認してください。", { cause: error });
   }
