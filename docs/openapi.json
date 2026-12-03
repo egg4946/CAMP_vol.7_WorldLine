@@ -2634,7 +2634,7 @@
               ],
               "additionalProperties": false
             },
-            "description": "身近な人の一覧（最大8人）。送った一覧で置き換える：省略すると変えない、[] なら全員消す"
+            "description": "身近な人の一覧（最大8人）。送った一覧で置き換える：省略すると変えない、[] なら全員消す。同じ id を2回送ると VALIDATION_ERROR、その人物像に無い id は CONFLICT"
           }
         },
         "additionalProperties": false,
@@ -2831,7 +2831,7 @@
             "type": "string",
             "format": "uuid",
             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-            "description": "画面が作る一意なID（UUID）。同じ requestId の再送は、保存済みなら既存のターンを done だけのストリームで返し、処理中なら REQUEST_IN_PROGRESS、内容が違えば CONFLICT。失敗・切断で保存されなかった場合は同じ requestId で再試行してよい。分岐させるときは新しい requestId を使う"
+            "description": "画面が作る一意なID（UUID）。照合のキーは「世界線・進める元のターン・requestId」の組。同じ組の再送は、(1) 処理中なら 409 REQUEST_IN_PROGRESS（再試行してよい）、(2) 保存済みで内容（action と timeSkip。timeSkip の省略は \"day\" と同じとみなす）も同じなら、既存のターンを done だけのストリームで返す、(3) 保存済みで内容が違えば 409 CONFLICT。失敗・切断で保存されなかった場合は、同じ requestId で再試行してよい。分岐させるときは新しい requestId を使う"
           },
           "action": {
             "oneOf": [
@@ -3101,7 +3101,17 @@
                 "characterIds",
                 "closeness"
               ]
-            }
+            },
+            "description": "登場人物どうしの親しさ（characterIds は実在する2人のID。辞書順で小さい方が先）",
+            "example": [
+              {
+                "characterIds": [
+                  "npc-a",
+                  "p-p-1"
+                ],
+                "closeness": 60
+              }
+            ]
           },
           "eventHistory": {
             "type": "array",
@@ -3211,6 +3221,34 @@
         ],
         "description": "プレイヤーに見せる世界の状態（主人公の数値・登場人物と信頼・親しさ・出来事の履歴と成否・保留中の決断）。内部の材料（伏線・事実の一覧・登場人物の知識・目的・記憶）は含まない"
       },
+      "Choice": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "persona_aligned",
+              "unexpected"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "kind"
+        ],
+        "description": "次の行動の選択肢。id は AdvanceRequest.action.choiceId にそのまま渡せる。kind=persona_aligned（自分らしい）/unexpected（意外）"
+      },
       "ChoiceTaken": {
         "oneOf": [
           {
@@ -3299,94 +3337,7 @@
             "maxItems": 4,
             "type": "array",
             "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100
-                },
-                "label": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100
-                },
-                "kind": {
-                  "type": "string",
-                  "enum": [
-                    "persona_aligned",
-                    "unexpected"
-                  ]
-                },
-                "intent": {
-                  "type": "object",
-                  "properties": {
-                    "kind": {
-                      "type": "string",
-                      "enum": [
-                        "talk",
-                        "reveal",
-                        "help",
-                        "confront",
-                        "use_ability",
-                        "work",
-                        "rest",
-                        "other"
-                      ]
-                    },
-                    "targetCharacterId": {
-                      "anyOf": [
-                        {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 100
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    },
-                    "factId": {
-                      "anyOf": [
-                        {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 100
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    },
-                    "approach": {
-                      "type": "string",
-                      "enum": [
-                        "careful",
-                        "normal",
-                        "bold"
-                      ]
-                    },
-                    "summary": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 100
-                    }
-                  },
-                  "required": [
-                    "kind",
-                    "targetCharacterId",
-                    "factId",
-                    "approach",
-                    "summary"
-                  ]
-                }
-              },
-              "required": [
-                "id",
-                "label",
-                "kind",
-                "intent"
-              ]
+              "$ref": "#/components/schemas/Choice"
             },
             "description": "次の行動の選択肢（2〜4件、IDは重複しない）"
           },
@@ -3421,11 +3372,21 @@
         ],
         "description": "世界線の1ターン。parentIdをたどると分岐の木になる。古いターンから進めると別の世界線に分岐する"
       },
-      "ApiErrorBody": {
+      "StreamErrorBody": {
         "type": "object",
         "properties": {
           "code": {
-            "$ref": "#/components/schemas/ErrorCode"
+            "type": "string",
+            "enum": [
+              "VALIDATION_ERROR",
+              "NOT_FOUND",
+              "CONFLICT",
+              "AI_BUSY",
+              "INTERNAL_ERROR",
+              "AI_INVALID_OUTPUT",
+              "AI_UNAVAILABLE",
+              "AI_TIMEOUT"
+            ]
           },
           "message": {
             "type": "string"
@@ -3436,21 +3397,6 @@
           "code",
           "message"
         ]
-      },
-      "ErrorCode": {
-        "type": "string",
-        "enum": [
-          "VALIDATION_ERROR",
-          "NOT_FOUND",
-          "CONFLICT",
-          "REQUEST_IN_PROGRESS",
-          "AI_BUSY",
-          "INTERNAL_ERROR",
-          "AI_INVALID_OUTPUT",
-          "AI_UNAVAILABLE",
-          "AI_TIMEOUT"
-        ],
-        "description": "VALIDATION_ERROR(400): リクエストが契約に合わない\nNOT_FOUND(404): リソースが存在しない、または他のプレイヤーのもの\nCONFLICT(409): 現在の状態では実行できない（例：存在しない選択肢を選んだ、同じ requestId で内容が違う）。再試行しても直らない\nREQUEST_IN_PROGRESS(409): 同じ requestId の処理が進行中。数秒待って同じ requestId で再試行してよい\nAI_BUSY(429): AIの待ち行列が満杯、またはAIサービスの利用上限に達した\nINTERNAL_ERROR(500): サーバー内部のエラー\nAI_INVALID_OUTPUT(502): AIの出力を検証できなかった\nAI_UNAVAILABLE(503): LLMに接続できない・認証に失敗した・モデルを使えない\nAI_TIMEOUT(504): AI処理が制限時間を超えた"
       },
       "Persona": {
         "type": "object",
@@ -4054,96 +4000,7 @@
             "maxItems": 4,
             "type": "array",
             "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100
-                },
-                "label": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100
-                },
-                "kind": {
-                  "type": "string",
-                  "enum": [
-                    "persona_aligned",
-                    "unexpected"
-                  ]
-                },
-                "intent": {
-                  "type": "object",
-                  "properties": {
-                    "kind": {
-                      "type": "string",
-                      "enum": [
-                        "talk",
-                        "reveal",
-                        "help",
-                        "confront",
-                        "use_ability",
-                        "work",
-                        "rest",
-                        "other"
-                      ]
-                    },
-                    "targetCharacterId": {
-                      "anyOf": [
-                        {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 100
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    },
-                    "factId": {
-                      "anyOf": [
-                        {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 100
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    },
-                    "approach": {
-                      "type": "string",
-                      "enum": [
-                        "careful",
-                        "normal",
-                        "bold"
-                      ]
-                    },
-                    "summary": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 100
-                    }
-                  },
-                  "required": [
-                    "kind",
-                    "targetCharacterId",
-                    "factId",
-                    "approach",
-                    "summary"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              "required": [
-                "id",
-                "label",
-                "kind",
-                "intent"
-              ],
-              "additionalProperties": false
+              "$ref": "#/components/schemas/ChoiceOutput"
             },
             "description": "次の行動の選択肢（2〜4件、IDは重複しない）"
           },
@@ -4378,7 +4235,17 @@
                 "closeness"
               ],
               "additionalProperties": false
-            }
+            },
+            "description": "登場人物どうしの親しさ（characterIds は実在する2人のID。辞書順で小さい方が先）",
+            "example": [
+              {
+                "characterIds": [
+                  "npc-a",
+                  "p-p-1"
+                ],
+                "closeness": 60
+              }
+            ]
           },
           "eventHistory": {
             "type": "array",
@@ -4491,11 +4358,50 @@
         "additionalProperties": false,
         "description": "プレイヤーに見せる世界の状態（主人公の数値・登場人物と信頼・親しさ・出来事の履歴と成否・保留中の決断）。内部の材料（伏線・事実の一覧・登場人物の知識・目的・記憶）は含まない"
       },
-      "ApiErrorBodyOutput": {
+      "ChoiceOutput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "persona_aligned",
+              "unexpected"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "kind"
+        ],
+        "additionalProperties": false,
+        "description": "次の行動の選択肢。id は AdvanceRequest.action.choiceId にそのまま渡せる。kind=persona_aligned（自分らしい）/unexpected（意外）"
+      },
+      "StreamErrorBodyOutput": {
         "type": "object",
         "properties": {
           "code": {
-            "$ref": "#/components/schemas/ErrorCode"
+            "type": "string",
+            "enum": [
+              "VALIDATION_ERROR",
+              "NOT_FOUND",
+              "CONFLICT",
+              "AI_BUSY",
+              "INTERNAL_ERROR",
+              "AI_INVALID_OUTPUT",
+              "AI_UNAVAILABLE",
+              "AI_TIMEOUT"
+            ]
           },
           "message": {
             "type": "string"
@@ -4663,7 +4569,7 @@
                 "const": "error"
               },
               "error": {
-                "$ref": "#/components/schemas/ApiErrorBodyOutput"
+                "$ref": "#/components/schemas/StreamErrorBodyOutput"
               }
             },
             "required": [

@@ -14,6 +14,7 @@ import { connection } from "next/server";
 import { z } from "zod";
 import {
   errorCodesOf,
+  streamErrorCodesOf,
   type EndpointBody,
   type EndpointDefinition,
   type EndpointParams,
@@ -76,10 +77,13 @@ async function parseInput<E extends EndpointDefinition>(
   return { params, query, body, request } as RouteInput<E>;
 }
 
-/** 契約に書かれていないエラーコードは INTERNAL_ERROR に置き換える */
-function enforceDeclaredError(endpoint: EndpointDefinition, error: unknown): ApiError {
+/**
+ * 契約に書かれていないエラーコードは INTERNAL_ERROR に置き換える。
+ * allowed を渡すと、その一覧で判定する（ストリームの途中では、開始前にだけ返すコードを除いた一覧を使う）
+ */
+function enforceDeclaredError(endpoint: EndpointDefinition, error: unknown, allowed: readonly ErrorCode[] = errorCodesOf(endpoint)): ApiError {
   const apiError = toApiError(error);
-  if (errorCodesOf(endpoint).includes(apiError.code)) return apiError;
+  if (allowed.includes(apiError.code)) return apiError;
   console.error(`契約違反: ${endpoint.id} は ${apiError.code} を返せません（endpoints.ts の errors に追加するか、別のコードにする）`);
   return new ApiError("INTERNAL_ERROR", "サーバーでエラーが発生しました。", { undeclaredCode: apiError.code });
 }
@@ -139,6 +143,7 @@ export function streamRoute<E extends SseEndpoint>(
 
     const encoder = new TextEncoder();
     const terminal = new Set<string>(endpoint.response.terminalEventTypes);
+    const streamCodes = streamErrorCodesOf(endpoint);
     const iterator = events[Symbol.asyncIterator]();
     const send = (controller: ReadableStreamDefaultController<Uint8Array>, event: unknown) =>
       controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
@@ -158,7 +163,7 @@ export function streamRoute<E extends SseEndpoint>(
             throw new ApiError("INTERNAL_ERROR", "サーバーの応答が契約に違反しました。");
           }
           const event = parsed.data as { type: string; error?: { code: ErrorCode } };
-          if (event.type === "error" && event.error && !errorCodesOf(endpoint).includes(event.error.code)) {
+          if (event.type === "error" && event.error && !streamCodes.includes(event.error.code)) {
             throw new ApiError(event.error.code, "契約に無いエラーコード");
           }
           send(controller, event);
@@ -167,7 +172,7 @@ export function streamRoute<E extends SseEndpoint>(
             await iterator.return?.();
           }
         } catch (error) {
-          const apiError = enforceDeclaredError(endpoint, error);
+          const apiError = enforceDeclaredError(endpoint, error, streamCodes);
           send(controller, { type: "error", error: apiError.toBody() });
           controller.close();
           await iterator.return?.();

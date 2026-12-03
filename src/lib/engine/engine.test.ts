@@ -28,6 +28,12 @@ describe("validateCandidate", () => {
     expect(validateCandidate(sampleState(), samplePersona(), candidate())).toEqual([]);
   });
 
+  it("決断が必要なのに問い（decisionQuestion）が無い候補は DECISION_QUESTION_MISSING", () => {
+    const issues = validateCandidate(sampleState(), samplePersona(), candidate({ requiresPlayerDecision: true, decisionQuestion: null }));
+    expect(issues.map((i) => i.code)).toEqual(["DECISION_QUESTION_MISSING"]);
+    expect(validateCandidate(sampleState(), samplePersona(), candidate({ requiresPlayerDecision: false, decisionQuestion: null }))).toEqual([]);
+  });
+
   it("知る経緯のない事実を前提にした候補を弾く（研究機関が能力を知っている等）", () => {
     const issues = validateCandidate(
       sampleState(),

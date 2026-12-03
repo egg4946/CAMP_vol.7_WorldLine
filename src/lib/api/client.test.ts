@@ -238,6 +238,26 @@ describe("streamApi", () => {
     await expect(advance(["data: {oops\n\n"])).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
   });
 
+  it("REQUEST_IN_PROGRESS は開始前の409なら ApiClientError として受け取り、ストリームの error イベントなら INVALID_RESPONSE", async () => {
+    stubFetch(Response.json({ error: { code: "REQUEST_IN_PROGRESS", message: "処理中です" } }, { status: 409 }));
+    await expect(
+      collect(
+        streamApi(endpoints.advanceWorldNode, {
+          params: { worldId: "w1", nodeId: "n1" },
+          body: { requestId: "6f1c2b9e-3c1a-4c55-9a3e-2f6d8b7a1c40", action: { type: "free_text", text: "様子を見る" } },
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "REQUEST_IN_PROGRESS", status: 409 });
+    await expect(advance([`data: ${JSON.stringify({ type: "error", error: { code: "REQUEST_IN_PROGRESS", message: "処理中です" } })}\n\n`])).rejects.toMatchObject({
+      code: "INVALID_RESPONSE",
+    });
+  });
+
+  it("保存済みの requestId の再送では done だけが届き、それで正常に終わる", async () => {
+    const got = await advance([done]);
+    expect(got.map((e) => e.type)).toEqual(["done"]);
+  });
+
   it("error イベントのコードが、そのエンドポイントの契約に無ければ INVALID_RESPONSE", async () => {
     const narrow = defineEndpoint({
       id: "testNarrowSse",

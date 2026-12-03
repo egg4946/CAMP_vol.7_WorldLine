@@ -12,7 +12,7 @@ import { endpoints } from "./endpoints";
 import { serializeOpenApiDocument } from "./openapi";
 import { findRouteContractViolations, scanRouteExports } from "./route-scan";
 import { ERROR_STATUS } from "./errors";
-import { errorCodesOf } from "./endpoint";
+import { errorCodesOf, streamErrorCodesOf } from "./endpoint";
 import {
   AdvanceRequest,
   CreatePersonaRequest,
@@ -159,9 +159,22 @@ describe("行動で未来が変わるターンの契約（設計書 2026-12-03�
     expect(errorCodesOf(endpoints.updatePersona)).toContain("CONFLICT");
   });
 
+  it("REQUEST_IN_PROGRESS はストリームを始める前の409だけ。ストリームの error イベントでは使えない", () => {
+    expect(errorCodesOf(endpoints.advanceWorldNode)).toContain("REQUEST_IN_PROGRESS");
+    expect(streamErrorCodesOf(endpoints.advanceWorldNode)).not.toContain("REQUEST_IN_PROGRESS");
+    expect(streamErrorCodesOf(endpoints.advanceWorldNode)).toEqual(expect.arrayContaining(["AI_BUSY", "AI_TIMEOUT", "INTERNAL_ERROR"]));
+    expect(TurnStreamEvent.safeParse({ type: "error", error: { code: "REQUEST_IN_PROGRESS", message: "x" } }).success).toBe(false);
+    expect(TurnStreamEvent.safeParse({ type: "error", error: { code: "AI_BUSY", message: "x" } }).success).toBe(true);
+  });
+
   it("ストリームに行動の結果（action_resolved）が届く", () => {
     expect(TurnStreamEvent.safeParse({ type: "action_resolved", action: { summary: "打ち明けた", level: "partial" } }).success).toBe(true);
     expect(TurnStreamEvent.safeParse({ type: "action_resolved", action: { summary: "打ち明けた", level: "great" } }).success).toBe(false);
+  });
+
+  it("ターンが返す選択肢は id・label・kind だけ（行動の形 intent はサーバーの中だけで使う）", () => {
+    const element = WorldNode.shape.choices.element;
+    expect(Object.keys(element.shape).sort()).toEqual(["id", "kind", "label"]);
   });
 
   it("ターンが返す状態は公開用（観測者に見せない内部の材料を含まない）", () => {

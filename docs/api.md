@@ -80,7 +80,8 @@ src/contracts（zod） ──生成──▶ docs/openapi.json ──表示─�
 - **エラーの形**：`{ "error": { "code": "NOT_FOUND", "message": "…", "details": … } }`。画面は `code` で分岐し、`message` はそのまま表示してよい。
   返しうる `code` はエンドポイントごとに決まっている（Swagger の各ステータスに列挙）
 - **人物像の項目の操作**（`updatePersonaFact`）：`{ "action": "confirm" }` / `{ "action": "reject" }` / `{ "action": "edit", "content": "…" }` のどれか1つ
-- **プロフィールの変更**（`updatePersona`）：変更する項目だけを送る（1つ以上）。未知の項目は受け付けない（すべてのリクエストで同じ）
+- **プロフィールの変更**（`updatePersona`）：変更する項目だけを送る（1つ以上）
+- **未知の項目**：リクエストの最上位と、身近な人（`people`）・行動（`action`）の要素は、未知の項目があれば `VALIDATION_ERROR`。それ以外の入れ子（`storyPreference`・`rules`・`answers` の要素）は、未知の項目を取り除いて受け付ける
 - **身近な人**（`people`）：呼び名で登録する（実名は書かない）。更新では送った一覧で置き換える（省略＝変えない、`[]`＝全員消す、既存の人は `id` を付ける、同じ `id` を2回送ったら `VALIDATION_ERROR`、その人物像に無い `id` は `CONFLICT`）。登録の変更は、作成済みの世界線には反映しない
 - **ターンを進める**（`advanceWorldNode`）：`requestId`（画面が作るUUID）を必ず送る。下の「再送と分岐」を参照
 - **ターンが返す状態**（`WorldNode.state`）：公開用の `PublicWorldState`。プレイヤーは観測者として描写された場面はすべて見られるが、内部の材料（伏線・事実の一覧・登場人物の知識・目的・記憶）は返さない
@@ -113,16 +114,18 @@ queued（待ちがあるときだけ）→ simulating → action_resolved → ev
 - ストリームは **必ず `done` か `error` で終わる**。どちらも来ずに切れたら、通信が途切れたものとして扱う（`streamApi()` は `STREAM_INTERRUPTED` を投げる）
 - リクエストの検証や存在確認の失敗は、ストリームを始めずに通常のJSONエラーで返る
 - サーバーは、クライアントが切断したらAIの処理も止める（ハンドラーは `request.signal` を `WorldLineAi` に渡す）
-- `action_resolved` の成否（`success` / `partial` / `failure`）は、プログラムが数値から抽選で決めたもの。保存されたターンでも、出来事の履歴（`eventHistory[].outcome`）から読み取れる
+- `action_resolved` の成否（`success` / `partial` / `failure`）は、プログラムが数値から抽選で決めたもの（例外：世界のルールに反する自由入力は、抽選せずに `failure`）。保存されたターンでも、出来事の履歴（`eventHistory[].outcome`）から読み取れる
 - 途中のイベントは `done` が届くまで未確定として表示する（サーバーはターンを保存してから `done` を送る）
 
 ### 再送と分岐（`requestId`）
 
+照合のキーは **「世界線・進める元のターン・`requestId`」の組**。「内容が同じ」とは、`action` と `timeSkip` が同じこと（`timeSkip` の省略は `"day"` と同じとみなす）。`REQUEST_IN_PROGRESS` はストリームを始める前の409だけで返り、ストリームの `error` イベントには出ない（出たら画面は `INVALID_RESPONSE`）。
+
 | 状況 | 返るもの | 画面の動き |
 |---|---|---|
-| 同じ `requestId` が保存済み（保存直後に切れて再送した、など） | **`done` だけ** のストリーム（既存のターン） | そのまま表示する |
-| 同じ `requestId` が処理中 | `REQUEST_IN_PROGRESS`（409） | 数秒待って同じ `requestId` で送り直す |
-| 同じ `requestId` で内容が違う | `CONFLICT`（409） | 新しい `requestId` で改めて行動を選ばせる |
+| 処理中 | `REQUEST_IN_PROGRESS`（409。ストリームを始める前のJSON） | 数秒待って同じ `requestId` で送り直す |
+| 保存済み、かつ内容も同じ（保存直後に切れて再送した、など） | **`done` だけ** のストリーム（既存のターン） | そのまま表示する |
+| 保存済みで、内容が違う | `CONFLICT`（409） | 新しい `requestId` で改めて行動を選ばせる |
 | 失敗（`error` イベント）・切断で保存されなかった | （記録なし） | 同じ `requestId` で再試行してよい |
 | 同じ親ターンから、新しい `requestId` で進める | 新しい子ターン | 意図的な分岐 |
 

@@ -9,7 +9,7 @@
 import { z } from "zod";
 import {
   Choice as DomainChoice,
-  ChoiceList as DomainChoiceList,
+  hasUniqueIds,
   EntityId,
   EventCategory,
   PersonaFact as DomainPersonaFact,
@@ -26,7 +26,7 @@ import {
   EventRecord as DomainEventRecord,
   OutcomeLevel as DomainOutcomeLevel,
 } from "@/lib/engine/schema";
-import { ApiErrorBody } from "./errors";
+import { ApiErrorBody, ErrorCode } from "./errors";
 
 // ───── 共通 ─────
 
@@ -125,7 +125,10 @@ const PersonaProfileFields = {
     )
     .max(8)
     .refine(hasUniquePersonIds, { message: "同じ人（id）が2回指定されています" })
-    .meta({ description: "身近な人の一覧（最大8人）。送った一覧で置き換える：省略すると変えない、[] なら全員消す" }),
+    .meta({
+      description:
+        "身近な人の一覧（最大8人）。送った一覧で置き換える：省略すると変えない、[] なら全員消す。同じ id を2回送ると VALIDATION_ERROR、その人物像に無い id は CONFLICT",
+    }),
 };
 
 export const CreatePersonaRequest = z
@@ -234,7 +237,10 @@ export const PublicWorldState = z
     protagonist: DomainProtagonist,
     rules: DomainWorldState.shape.rules,
     characters: z.array(DomainCharacter.omit({ knownFactIds: true, goals: true, memories: true })),
-    bonds: z.array(DomainBond),
+    bonds: z.array(DomainBond).meta({
+      description: "登場人物どうしの親しさ（characterIds は実在する2人のID。辞書順で小さい方が先）",
+      example: [{ characterIds: ["npc-a", "p-p-1"], closeness: 60 }],
+    }),
     eventHistory: z.array(DomainEventRecord.extend({ outcome: OutcomeLevel.nullable() })),
     pendingDecision: DomainPendingDecision.nullable().meta({ description: "決断が必要な出来事で時間が止まったとき、何への決断か。次の選択肢はこれに答える" }),
   })
@@ -244,14 +250,18 @@ export const PublicWorldState = z
       "プレイヤーに見せる世界の状態（主人公の数値・登場人物と信頼・親しさ・出来事の履歴と成否・保留中の決断）。内部の材料（伏線・事実の一覧・登場人物の知識・目的・記憶）は含まない",
   });
 
-export const Choice = DomainChoice.meta({
+/**
+ * プレイヤーに返す選択肢。行動の形（intent）はサーバーの中だけで使うので含めない
+ * （画面が送るのは choiceId だけ。サーバーは保存してある選択肢の intent を使う）
+ */
+export const Choice = DomainChoice.omit({ intent: true }).meta({
   id: "Choice",
   description:
     "次の行動の選択肢。id は AdvanceRequest.action.choiceId にそのまま渡せる。kind=persona_aligned（自分らしい）/unexpected（意外）",
 });
 
-/** 1ターンの選択肢（2〜4件、IDは重複しない） */
-export const ChoiceList = DomainChoiceList;
+/** 1ターンの選択肢（2〜4件、IDは重複しない）。公開用（intent なし） */
+export const ChoiceList = z.array(Choice).min(2).max(4).refine(hasUniqueIds, { message: "選択肢のIDが重複しています" });
 
 export const ChoiceTaken = z
   .discriminatedUnion("type", [
@@ -321,7 +331,7 @@ export const AdvanceRequest = z
   .strictObject({
     requestId: z.uuid().meta({
       description:
-        "画面が作る一意なID（UUID）。同じ requestId の再送は、保存済みなら既存のターンを done だけのストリームで返し、処理中なら REQUEST_IN_PROGRESS、内容が違えば CONFLICT。失敗・切断で保存されなかった場合は同じ requestId で再試行してよい。分岐させるときは新しい requestId を使う",
+        "画面が作る一意なID（UUID）。照合のキーは「世界線・進める元のターン・requestId」の組。同じ組の再送は、(1) 処理中なら 409 REQUEST_IN_PROGRESS（再試行してよい）、(2) 保存済みで内容（action と timeSkip。timeSkip の省略は \"day\" と同じとみなす）も同じなら、既存のターンを done だけのストリームで返す、(3) 保存済みで内容が違えば 409 CONFLICT。失敗・切断で保存されなかった場合は、同じ requestId で再試行してよい。分岐させるときは新しい requestId を使う",
     }),
     action: z.discriminatedUnion("type", [
       z.strictObject({ type: z.literal("choice"), choiceId: Id.meta({ description: "進める元のターンの choices に含まれるID" }) }),
@@ -345,7 +355,11 @@ export const TurnStreamEvent = z
     }),
     z.object({ type: z.literal("narrative_delta"), text: z.string().meta({ description: "物語の続き（順に連結して表示する）" }) }),
     z.object({ type: z.literal("done"), node: WorldNode.meta({ description: "新しく作られたターン" }) }),
-    z.object({ type: z.literal("error"), error: ApiErrorBody }),
+    z.object({
+      type: z.literal("error"),
+      // REQUEST_IN_PROGRESS はストリームを始める前の409だけで返す（再送処理に入れるように）。ストリームの途中では使わない
+      error: ApiErrorBody.extend({ code: ErrorCode.exclude(["REQUEST_IN_PROGRESS"]) }).meta({ id: "StreamErrorBody" }),
+    }),
   ])
   .meta({
     id: "TurnStreamEvent",

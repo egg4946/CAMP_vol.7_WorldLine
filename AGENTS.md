@@ -54,7 +54,7 @@ Next.js 16（App Router）/ TypeScript / Tailwind CSS 4 + shadcn/ui / PostgreSQL
 - LLM・DB・Next.jsに依存しない純粋なTypeScriptに保つ（テストしやすくするため）
 - 現実のユーザー（`Persona`）と、ゲーム内の主人公（`WorldState.protagonist`）を混ぜない。ゲーム内の出来事で Persona を書き換えない
 - 本人が否定した人物像（`status: "rejected"`）を物語に使わない
-- ターンの仕組み（行動の結果・時間の経過・世界の出来事・身近な人）は、[設計書](docs/superpowers/specs/2026-12-03-action-driven-turn-design.md) と [実装計画](docs/superpowers/plans/2026-12-03-action-driven-turn.md) に従う。行動の成否はプログラムが数値から抽選で決める（AIが判定してよいのは、自由入力が世界のルールに反するかだけ）
+- ターンの仕組み（行動の結果・時間の経過・世界の出来事・身近な人）は、[設計書](docs/superpowers/specs/2026-12-03-action-driven-turn-design.md) と [実装計画](docs/superpowers/plans/2026-12-03-action-driven-turn.md) に従う。行動の成否はプログラムが数値から抽選で決める。AIが判定してよいのは、自由入力が世界のルールに反するかだけで、反する場合はプログラムが抽選せずに失敗にする
 - 数値（主人公の数値・信頼・親しさ）は0〜100の整数。適用するときに必ず丸める
 
 ### 6. セキュリティ

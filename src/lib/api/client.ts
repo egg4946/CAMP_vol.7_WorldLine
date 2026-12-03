@@ -11,7 +11,7 @@
  * - ストリーム：各イベントが契約に合い、終端イベント（done / error など）で終わること
  */
 import type { z } from "zod";
-import { errorCodesOf, type EndpointDefinition, type EndpointResponse } from "@/contracts/endpoint";
+import { errorCodesOf, streamErrorCodesOf, type EndpointDefinition, type EndpointResponse } from "@/contracts/endpoint";
 import { ERROR_STATUS, ErrorResponse, type ErrorCode } from "@/contracts/errors";
 
 type JsonEndpoint = EndpointDefinition & { response: { kind: "json" } };
@@ -249,7 +249,8 @@ export async function* streamApi<E extends SseEndpoint>(
       }
       const event = parsed.data as { type?: string; error?: { code?: ErrorCode } };
       // error イベントのコードも、そのエンドポイントの契約で確かめる（JSONのエラー応答と同じ扱い）
-      if (event.type === "error" && event.error?.code && !errorCodesOf(endpoint).includes(event.error.code)) {
+      // ストリームを始める前にだけ返すコード（REQUEST_IN_PROGRESS など）は、error イベントでは契約違反
+      if (event.type === "error" && event.error?.code && !streamErrorCodesOf(endpoint).includes(event.error.code)) {
         throw new ApiClientError("INVALID_RESPONSE", `${endpoint.id} が契約に無いエラーコードを返しました（${event.error.code}）`, response.status, json);
       }
       yield parsed.data as EndpointResponse<E>;

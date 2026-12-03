@@ -186,6 +186,56 @@ describe("streamRoute()", () => {
     spy.mockRestore();
   });
 
+  describe("ストリームを始める前にだけ返すコード（preStreamOnlyErrors）", () => {
+    const resend = defineEndpoint({
+      id: "testResend",
+      availability: "available",
+      player: "none",
+      method: "post",
+      path: "/api/resend",
+      tag: "Test",
+      summary: "test",
+      response: {
+        kind: "sse",
+        status: 200,
+        schema: StreamEvent,
+        terminalEventTypes: ["done", "error"],
+        preStreamOnlyErrors: ["REQUEST_IN_PROGRESS"],
+        description: "ok",
+      },
+      errors: ["REQUEST_IN_PROGRESS", "AI_TIMEOUT"],
+    });
+
+    it("開始前なら 409 のJSONで返す", async () => {
+      const res = await streamRoute(resend, async () => {
+        throw new ApiError("REQUEST_IN_PROGRESS", "処理中です");
+      })(req());
+      expect(res.status).toBe(409);
+      expect((await res.json()).error.code).toBe("REQUEST_IN_PROGRESS");
+    });
+
+    it("ストリームの途中で投げても error イベントにはせず INTERNAL_ERROR にする", async () => {
+      const spy = quietErrors();
+      const res = await streamRoute(resend, async () =>
+        events([{ type: "tick", n: 1 }], () => {
+          throw new ApiError("REQUEST_IN_PROGRESS", "処理中です");
+        }),
+      )(req());
+      const got = await readSse(res);
+      expect(got.at(-1)?.error?.code).toBe("INTERNAL_ERROR");
+      spy.mockRestore();
+    });
+
+    it("ハンドラーが error イベントとして送っても INTERNAL_ERROR にする", async () => {
+      const spy = quietErrors();
+      const got = await readSse(
+        await streamRoute(resend, async () => events([{ type: "error", error: { code: "REQUEST_IN_PROGRESS", message: "x" } }]))(req()),
+      );
+      expect(got[0].error?.code).toBe("INTERNAL_ERROR");
+      spy.mockRestore();
+    });
+  });
+
   it("ハンドラーが送る error イベントも、契約に無いコードなら INTERNAL_ERROR にする", async () => {
     const spy = quietErrors();
     const got = await readSse(
