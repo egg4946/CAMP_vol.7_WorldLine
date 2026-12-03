@@ -132,7 +132,9 @@ async function toResponseError(endpoint: EndpointDefinition, response: Response)
 
 function expectSuccess(endpoint: EndpointDefinition, response: Response, mediaType: string): void {
   const contentType = response.headers.get("Content-Type") ?? "";
-  if (response.status !== endpoint.response.status || !contentType.toLowerCase().includes(mediaType)) {
+  // charset などの付加は許し、メディアタイプそのものは完全一致で比べる
+  const actualMediaType = contentType.split(";")[0].trim().toLowerCase();
+  if (response.status !== endpoint.response.status || actualMediaType !== mediaType) {
     throw new ApiClientError(
       "INVALID_RESPONSE",
       `${endpoint.id} の応答が契約と違います（HTTP ${response.status}、${contentType || "Content-Typeなし"}）`,
@@ -241,8 +243,13 @@ export async function* streamApi<E extends SseEndpoint>(
       if (!parsed.success) {
         throw new ApiClientError("INVALID_RESPONSE", `${endpoint.id} のイベントが契約に合いません`, response.status, parsed.error.issues);
       }
+      const event = parsed.data as { type?: string; error?: { code?: ErrorCode } };
+      // error イベントのコードも、そのエンドポイントの契約で確かめる（JSONのエラー応答と同じ扱い）
+      if (event.type === "error" && event.error?.code && !errorCodesOf(endpoint).includes(event.error.code)) {
+        throw new ApiClientError("INVALID_RESPONSE", `${endpoint.id} が契約に無いエラーコードを返しました（${event.error.code}）`, response.status, json);
+      }
       yield parsed.data as EndpointResponse<E>;
-      if (terminal.has((parsed.data as { type?: string }).type ?? "")) return;
+      if (terminal.has(event.type ?? "")) return;
     }
     throw new ApiClientError("STREAM_INTERRUPTED", "通信が途中で切れました。もう一度お試しください。", response.status);
   } finally {

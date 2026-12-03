@@ -11,7 +11,7 @@ import type { EndpointDefinition } from "./endpoint";
 import { endpoints } from "./endpoints";
 import { serializeOpenApiDocument } from "./openapi";
 import { findRouteContractViolations, scanRouteExports } from "./route-scan";
-import { AdvanceRequest, Id } from "./schemas";
+import { AdvanceRequest, Id, UpdatePersonaRequest } from "./schemas";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const all = Object.entries(endpoints as Record<string, EndpointDefinition>);
@@ -189,5 +189,23 @@ describe("docs/openapi.json", () => {
   it("契約から生成した内容と一致する（古ければ npm run openapi）", () => {
     const current = readFileSync(path.join(root, "docs", "openapi.json"), "utf8").replace(/\r\n/g, "\n");
     expect(current === serializeOpenApiDocument(), "docs/openapi.json が古いです。npm run openapi を実行してください").toBe(true);
+  });
+
+  it("リクエストの形は、OpenAPIでも未知の項目を受け付けない（実行時の検証と受理範囲をそろえる）", () => {
+    type Schema = { type?: string; additionalProperties?: unknown; oneOf?: Schema[]; anyOf?: Schema[] };
+    const doc = JSON.parse(serializeOpenApiDocument()) as { components: { schemas: Record<string, Schema> } };
+    const requests = Object.entries(doc.components.schemas).filter(([name]) => name.endsWith("Request"));
+    expect(requests.length).toBeGreaterThan(3);
+    for (const [name, schema] of requests) {
+      // 選択肢型（oneOf / anyOf）は、各選択肢が未知の項目を受け付けないこと
+      const objects = schema.oneOf ?? schema.anyOf ?? [schema];
+      for (const object of objects) expect(object.additionalProperties, name).toBe(false);
+    }
+  });
+
+  it("UpdatePersonaRequest：未知の項目だけ・空のリクエストは、実行時も受け付けない", () => {
+    expect(UpdatePersonaRequest.safeParse({ unknown: 1 }).success).toBe(false);
+    expect(UpdatePersonaRequest.safeParse({ occupation: "大学生", unknown: 1 }).success).toBe(false);
+    expect(UpdatePersonaRequest.safeParse({}).success).toBe(false);
   });
 });

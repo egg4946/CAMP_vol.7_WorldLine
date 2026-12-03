@@ -88,7 +88,7 @@ const PersonaProfileFields = {
 };
 
 export const CreatePersonaRequest = z
-  .object({
+  .strictObject({
     ...PersonaProfileFields,
     dailyLife: PersonaProfileFields.dailyLife.default(""),
     storyPreference: PersonaProfileFields.storyPreference.default({ realism: 70, surprise: 50, conflict: 40 }),
@@ -96,13 +96,13 @@ export const CreatePersonaRequest = z
   .meta({ id: "CreatePersonaRequest" });
 
 export const UpdatePersonaRequest = z
-  .object(PersonaProfileFields)
+  .strictObject(PersonaProfileFields)
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: "変更する項目を1つ以上指定してください" })
   .meta({ id: "UpdatePersonaRequest", description: "変更する項目だけを送る（1つ以上）", override: { minProperties: 1 } });
 
 export const CreatePersonaFactRequest = z
-  .object({
+  .strictObject({
     category: PersonaFactCategory,
     content: z.string().trim().min(1).max(200),
   })
@@ -110,9 +110,9 @@ export const CreatePersonaFactRequest = z
 
 export const UpdatePersonaFactRequest = z
   .discriminatedUnion("action", [
-    z.object({ action: z.literal("confirm").meta({ description: "「合っている」→ status=confirmed" }) }),
-    z.object({ action: z.literal("reject").meta({ description: "「違う」→ status=rejected（以後、物語にも推測にも使わない）" }) }),
-    z.object({
+    z.strictObject({ action: z.literal("confirm").meta({ description: "「合っている」→ status=confirmed" }) }),
+    z.strictObject({ action: z.literal("reject").meta({ description: "「違う」→ status=rejected（以後、物語にも推測にも使わない）" }) }),
+    z.strictObject({
       action: z.literal("edit").meta({ description: "「修正する」→ content を書き換え、source=user, status=confirmed にする" }),
       content: z.string().trim().min(1).max(200),
     }),
@@ -137,7 +137,7 @@ export const SetupQuestion = z
   .meta({ id: "SetupQuestion", description: "選んだ世界線に合わせてAIが作る質問（第2段階）" });
 
 export const CreateWorldSetupRequest = z
-  .object({ personaId: Id, premise: Premise })
+  .strictObject({ personaId: Id, premise: Premise })
   .meta({ id: "CreateWorldSetupRequest" });
 
 export const WorldSetupProposal = z
@@ -160,7 +160,7 @@ export const SetupAnswer = z
   .meta({ id: "SetupAnswer", description: "回答は人物像の項目（source=user, status=confirmed）として保存される。回答しない質問は送らない" });
 
 export const CreateWorldRequest = z
-  .object({
+  .strictObject({
     personaId: Id,
     title: z.string().trim().min(1).max(50),
     premise: Premise,
@@ -187,7 +187,7 @@ export const ChoiceList = DomainChoiceList;
 
 export const ChoiceTaken = z
   .discriminatedUnion("type", [
-    z.object({ type: z.literal("choice"), choiceId: Id, label: z.string() }),
+    z.strictObject({ type: z.literal("choice"), choiceId: Id, label: z.string() }),
     z.object({ type: z.literal("free_text"), text: z.string() }),
   ])
   .meta({ id: "ChoiceTaken", description: "このターンに至るためにプレイヤーが取った行動" });
@@ -250,10 +250,10 @@ export const WorldDetail = z
   .meta({ id: "WorldDetail" });
 
 export const AdvanceRequest = z
-  .object({
+  .strictObject({
     action: z.discriminatedUnion("type", [
-      z.object({ type: z.literal("choice"), choiceId: Id.meta({ description: "進める元のターンの choices に含まれるID" }) }),
-      z.object({ type: z.literal("free_text"), text: z.string().trim().min(1).max(200) }),
+      z.strictObject({ type: z.literal("choice"), choiceId: Id.meta({ description: "進める元のターンの choices に含まれるID" }) }),
+      z.strictObject({ type: z.literal("free_text"), text: z.string().trim().min(1).max(200) }),
     ]),
     timeSkip: TimeSkip.default("day"),
   })

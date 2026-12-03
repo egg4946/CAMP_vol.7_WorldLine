@@ -31,8 +31,8 @@ src/contracts（zod） ──生成──▶ docs/openapi.json ──表示─�
 |---|---|
 | リクエストが契約に合わない | サーバー：400 VALIDATION_ERROR。画面：送る前に `INVALID_REQUEST` |
 | サーバーの応答・イベントが契約に合わない | サーバー：500 / `error` イベントに置き換える（外に出さない） |
-| そのエンドポイントの契約に無いエラーコード | サーバー：500 に置き換える。画面：`INVALID_RESPONSE` |
-| 成功ステータスやContent-Typeが契約と違う、コードとステータスが食い違う | 画面：`INVALID_RESPONSE` |
+| そのエンドポイントの契約に無いエラーコード（JSONのエラー応答・ストリームの `error` イベントの両方） | サーバー：500 に置き換える。画面：`INVALID_RESPONSE` |
+| 成功ステータスやContent-Type（メディアタイプの完全一致。`charset` などの付加は可）が契約と違う、コードとステータスが食い違う | 画面：`INVALID_RESPONSE` |
 | ストリームが `done` / `error` の前に切れた | 画面：`STREAM_INTERRUPTED`。サーバーは終端イベント無しで終わらせない |
 
 ### 保証していないこと

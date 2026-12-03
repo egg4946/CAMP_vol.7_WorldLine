@@ -2442,7 +2442,8 @@
           "occupation",
           "interests",
           "values"
-        ]
+        ],
+        "additionalProperties": false
       },
       "StoryPreference": {
         "type": "object",
@@ -2516,6 +2517,7 @@
             "$ref": "#/components/schemas/StoryPreference"
           }
         },
+        "additionalProperties": false,
         "description": "変更する項目だけを送る（1つ以上）",
         "minProperties": 1
       },
@@ -2543,6 +2545,7 @@
           "category",
           "content"
         ],
+        "additionalProperties": false,
         "description": "本人が追加する項目（source=user, status=confirmed で保存される）"
       },
       "UpdatePersonaFactRequest": {
@@ -2558,7 +2561,8 @@
             },
             "required": [
               "action"
-            ]
+            ],
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -2571,7 +2575,8 @@
             },
             "required": [
               "action"
-            ]
+            ],
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -2590,7 +2595,8 @@
             "required": [
               "action",
               "content"
-            ]
+            ],
+            "additionalProperties": false
           }
         ],
         "description": "人物像の項目に対する操作。1回に1つだけ",
@@ -2614,7 +2620,8 @@
         "required": [
           "personaId",
           "premise"
-        ]
+        ],
+        "additionalProperties": false
       },
       "CreateWorldRequest": {
         "type": "object",
@@ -2658,6 +2665,7 @@
           "premise",
           "rules"
         ],
+        "additionalProperties": false,
         "description": "ルールは作成後に変更できない（AIも途中で変えられない）"
       },
       "WorldRuleDraft": {
@@ -2718,7 +2726,8 @@
                 "required": [
                   "type",
                   "choiceId"
-                ]
+                ],
+                "additionalProperties": false
               },
               {
                 "type": "object",
@@ -2736,7 +2745,8 @@
                 "required": [
                   "type",
                   "text"
-                ]
+                ],
+                "additionalProperties": false
               }
             ],
             "type": "object"
@@ -2748,7 +2758,8 @@
         },
         "required": [
           "action"
-        ]
+        ],
+        "additionalProperties": false
       },
       "TimeSkip": {
         "type": "string",
@@ -3039,7 +3050,8 @@
               "type",
               "choiceId",
               "label"
-            ]
+            ],
+            "additionalProperties": false
           },
           {
             "type": "object",

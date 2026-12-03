@@ -88,6 +88,13 @@ describe("callApi：成功", () => {
     await expect(callApi(endpoints.getHealth)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
   });
 
+  it("Content-Type はメディアタイプが完全に一致するときだけ受け付ける（部分一致では通さない。charset などの付加は可）", async () => {
+    stubFetch(new Response(JSON.stringify(health), { status: 200, headers: { "Content-Type": "text/plain; note=application/json" } }));
+    await expect(callApi(endpoints.getHealth)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+    stubFetch(new Response(JSON.stringify(health), { status: 200, headers: { "Content-Type": "application/json; charset=utf-8" } }));
+    await expect(callApi(endpoints.getHealth)).resolves.toEqual(health);
+  });
+
   it("本文が契約に合わなければ INVALID_RESPONSE", async () => {
     stubFetch(Response.json({ unexpected: true }));
     await expect(callApi(endpoints.getHealth)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
@@ -214,6 +221,30 @@ describe("streamApi", () => {
 
   it("JSONでないイベントは INVALID_RESPONSE", async () => {
     await expect(advance(["data: {oops\n\n"])).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+
+  it("error イベントのコードが、そのエンドポイントの契約に無ければ INVALID_RESPONSE", async () => {
+    const narrow = defineEndpoint({
+      id: "testNarrowSse",
+      availability: "available",
+      player: "none",
+      method: "get",
+      path: "/api/test-narrow-sse",
+      tag: "Test",
+      summary: "t",
+      response: {
+        kind: "sse",
+        status: 200,
+        schema: z.discriminatedUnion("type", [z.object({ type: z.literal("done") }), z.object({ type: z.literal("error"), error: ApiErrorBody })]),
+        terminalEventTypes: ["done", "error"],
+        description: "t",
+      },
+      errors: [],
+    });
+    stubFetch(sseResponse([`data: ${JSON.stringify({ type: "error", error: { code: "AI_TIMEOUT", message: "時間切れ" } })}\n\n`]));
+    await expect(collect(streamApi(narrow, {}))).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+    stubFetch(sseResponse([`data: ${JSON.stringify({ type: "error", error: { code: "INTERNAL_ERROR", message: "失敗" } })}\n\n`]));
+    await expect(collect(streamApi(narrow, {}))).resolves.toEqual([{ type: "error", error: { code: "INTERNAL_ERROR", message: "失敗" } }]);
   });
 
   it("契約に無いイベントは INVALID_RESPONSE", async () => {
