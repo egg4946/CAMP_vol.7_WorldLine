@@ -54,10 +54,13 @@ Next.js 16（App Router）/ TypeScript / Tailwind CSS 4 + shadcn/ui / PostgreSQL
 - LLM・DB・Next.jsに依存しない純粋なTypeScriptに保つ（テストしやすくするため）
 - 現実のユーザー（`Persona`）と、ゲーム内の主人公（`WorldState.protagonist`）を混ぜない。ゲーム内の出来事で Persona を書き換えない
 - 本人が否定した人物像（`status: "rejected"`）を物語に使わない
+- ターンの仕組み（行動の結果・時間の経過・世界の出来事・身近な人）は、[設計書](docs/superpowers/specs/2026-12-03-action-driven-turn-design.md) と [実装計画](docs/superpowers/plans/2026-12-03-action-driven-turn.md) に従う。行動の成否はプログラムが数値から抽選で決める（AIが判定してよいのは、自由入力が世界のルールに反するかだけ）
+- 数値（主人公の数値・信頼・親しさ）は0〜100の整数。適用するときに必ず丸める
 
 ### 6. セキュリティ
 
 - `.env`、秘密鍵、VPSのIPアドレスをコミットしない。ログやテストにも書かない
+- APIはプレイヤーに内部の状態（`WorldState`）をそのまま返さない。公開用の `PublicWorldState` を返す（伏線・事実の一覧・登場人物の知識・目的・記憶を含めない）
 - ユーザーの入力を送ってよい外部サービスは **Groqだけ**（接続先は `config.ts` に固定）。ほかのサービスを足す・接続先を変えるときは、先に人間に確認する
 - APIキーは `.env` にだけ書く。ログ・エラーメッセージ・テストに出さない。LLMに送る内容やトークン数以外の使用状況をログに出さない
 - VPSやSSHトンネルの設定（`scripts/ssh-tunnel.mts`、`docs/vps-setup.md`）を、人間の指示なしに変えない。`TUNNEL_VPS_VERIFIED` を勝手に `yes` にしない

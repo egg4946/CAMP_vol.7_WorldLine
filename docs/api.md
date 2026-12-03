@@ -80,7 +80,10 @@ src/contracts（zod） ──生成──▶ docs/openapi.json ──表示─�
 - **エラーの形**：`{ "error": { "code": "NOT_FOUND", "message": "…", "details": … } }`。画面は `code` で分岐し、`message` はそのまま表示してよい。
   返しうる `code` はエンドポイントごとに決まっている（Swagger の各ステータスに列挙）
 - **人物像の項目の操作**（`updatePersonaFact`）：`{ "action": "confirm" }` / `{ "action": "reject" }` / `{ "action": "edit", "content": "…" }` のどれか1つ
-- **プロフィールの変更**（`updatePersona`）：変更する項目だけを送る（1つ以上）
+- **プロフィールの変更**（`updatePersona`）：変更する項目だけを送る（1つ以上）。未知の項目は受け付けない（すべてのリクエストで同じ）
+- **身近な人**（`people`）：呼び名で登録する（実名は書かない）。更新では送った一覧で置き換える（省略＝変えない、`[]`＝全員消す、既存の人は `id` を付ける、同じ `id` を2回送ったら `VALIDATION_ERROR`、その人物像に無い `id` は `CONFLICT`）。登録の変更は、作成済みの世界線には反映しない
+- **ターンを進める**（`advanceWorldNode`）：`requestId`（画面が作るUUID）を必ず送る。下の「再送と分岐」を参照
+- **ターンが返す状態**（`WorldNode.state`）：公開用の `PublicWorldState`。プレイヤーは観測者として描写された場面はすべて見られるが、内部の材料（伏線・事実の一覧・登場人物の知識・目的・記憶）は返さない
 - **日時**：ISO 8601の文字列。**ID**：1〜100文字の文字列（AIが作った選択肢のIDも、そのまま `choiceId` に使える）
 - **文字列の入力**：前後の空白を取り除いてから長さを検証する
 - **クエリパラメータ**：単一の値（文字列・数値・真偽値）だけ。配列は使わない（必要になったら表現を決めてから）
@@ -89,7 +92,8 @@ src/contracts（zod） ──生成──▶ docs/openapi.json ──表示─�
 |---|---|---|
 | VALIDATION_ERROR | 400 | リクエストが契約に合わない |
 | NOT_FOUND | 404 | 存在しない／他人のもの |
-| CONFLICT | 409 | 今の状態では実行できない（存在しない選択肢など） |
+| CONFLICT | 409 | 今の状態では実行できない（存在しない選択肢、同じ `requestId` で内容が違う など）。再試行しても直らない |
+| REQUEST_IN_PROGRESS | 409 | 同じ `requestId` の処理が進行中（`advanceWorldNode` だけ）。数秒待って同じ `requestId` で再試行してよい |
 | AI_BUSY | 429 | AIが混雑している、またはGroqの利用上限（少し待って再試行） |
 | INTERNAL_ERROR | 500 | サーバー内部のエラー |
 | AI_INVALID_OUTPUT | 502 | AIの出力を検証できなかった（再試行） |
@@ -103,16 +107,30 @@ src/contracts（zod） ──生成──▶ docs/openapi.json ──表示─�
 `text/event-stream`。本文は `data: <JSON>` と空行の繰り返しで、**本文全体は1つのJSONではない**。各 `data:` 行のJSONが `TurnStreamEvent`（OpenAPIでは `x-sse-data-schema` で参照）。
 
 ```
-queued（待ちがあるときだけ）→ simulating → event_selected → narrative_delta × n → done
+queued（待ちがあるときだけ）→ simulating → action_resolved → event_selected（世界の出来事が起きたときだけ）→ narrative_delta × n → done
 ```
 
 - ストリームは **必ず `done` か `error` で終わる**。どちらも来ずに切れたら、通信が途切れたものとして扱う（`streamApi()` は `STREAM_INTERRUPTED` を投げる）
 - リクエストの検証や存在確認の失敗は、ストリームを始めずに通常のJSONエラーで返る
 - サーバーは、クライアントが切断したらAIの処理も止める（ハンドラーは `request.signal` を `WorldLineAi` に渡す）
+- `action_resolved` の成否（`success` / `partial` / `failure`）は、プログラムが数値から抽選で決めたもの。保存されたターンでも、出来事の履歴（`eventHistory[].outcome`）から読み取れる
+- 途中のイベントは `done` が届くまで未確定として表示する（サーバーはターンを保存してから `done` を送る）
+
+### 再送と分岐（`requestId`）
+
+| 状況 | 返るもの | 画面の動き |
+|---|---|---|
+| 同じ `requestId` が保存済み（保存直後に切れて再送した、など） | **`done` だけ** のストリーム（既存のターン） | そのまま表示する |
+| 同じ `requestId` が処理中 | `REQUEST_IN_PROGRESS`（409） | 数秒待って同じ `requestId` で送り直す |
+| 同じ `requestId` で内容が違う | `CONFLICT`（409） | 新しい `requestId` で改めて行動を選ばせる |
+| 失敗（`error` イベント）・切断で保存されなかった | （記録なし） | 同じ `requestId` で再試行してよい |
+| 同じ親ターンから、新しい `requestId` で進める | 新しい子ターン | 意図的な分岐 |
 
 ```ts
 try {
-  for await (const event of streamApi(endpoints.advanceWorldNode, { params: { worldId, nodeId }, body: { action } })) {
+  const requestId = crypto.randomUUID(); // 再送するときは同じ値を使う
+  for await (const event of streamApi(endpoints.advanceWorldNode, { params: { worldId, nodeId }, body: { requestId, action } })) {
+    if (event.type === "action_resolved") showOutcome(event.action.level);
     if (event.type === "narrative_delta") setText((t) => t + event.text);
     if (event.type === "done") setNode(event.node);
     if (event.type === "error") showError(event.error.message);
@@ -125,5 +143,6 @@ try {
 ## AI出力の契約
 
 LLMに出力させるJSONの形は `src/contracts/ai.ts`（とイベント候補の `SimulationOutput`）が正本。
+ターンの仕組み（行動の結果・時間・世界の出来事）のAIの役割と、プログラムが決めることの分担は、[設計書](superpowers/specs/2026-12-03-action-driven-turn-design.md) に従う。
 AIを呼ぶ処理は `src/server/ai/port.ts` の `WorldLineAi` だけを経由する。`AI_PROVIDER=mock` にすると、同じ契約を満たす固定データが返る。
 AIの制限時間は、待ち行列に入った時点から数える（待ち・モデルの取得・生成のすべてを含む）。作り直すのは出力の形が不正だったときだけ。

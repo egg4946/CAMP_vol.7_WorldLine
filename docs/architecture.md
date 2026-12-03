@@ -56,24 +56,29 @@ docs/openapi.json       生成物（手で編集しない）
 
 ## 1ターンの流れ（advanceWorldNode）
 
+詳しくは [設計書](superpowers/specs/2026-12-03-action-driven-turn-design.md)（5章）。実装は [実装計画](superpowers/plans/2026-12-03-action-driven-turn.md) で進める（2026-12-03時点では契約だけが新しい形で、ロジックは未実装）。
+
 ```
-1. 入力の検証（契約）・世界線とターンの存在確認・選択肢の確認
-2. AI呼び出し①  proposeEvents      … 次に起こり得る出来事の候補（3〜4件）
-3. プログラム     validateCandidate … 存在しないID・知る経緯のない知識・否定された人物像を弾く
-                  selectEvent       … S = 0.35P + 0.30C + 0.20N + 0.15T（P〜Tは computeScores が候補の中身から計算。AIの自己評価は使わない）、上位から重み付きランダム
-                  applyEvent        … 許可された変更（WorldEffect）だけを状態に適用
-4. AI呼び出し②  narrateTurn        … 物語をストリーミングで描写
-5. AI呼び出し③  proposeChoices     … 次の選択肢（自分らしい／意外）
-6. 新しいターン（WorldNode）を保存して done を送る
+0. 入力の検証（契約）・持ち主・世界線と親ターン・選択肢・requestId の重複を確認（ストリームを始める前）
+1. 行動の形      選択肢 → その行動の形を検証して使う（AIを呼ばない）
+                 自由入力 → AI interpretAction（行動の形＋世界のルールに反するか）
+2. 行動の結果    プログラムが数値（主人公の数値・相手の信頼・やり方）から成功確率を出し、抽選 → action_resolved
+3. 時間の経過    timeSkip の分、日付の順に数値の小さな変化をプログラムだけで計算（AIを呼ばない）
+4. 世界の出来事  ときどき：プログラムが起こすか・タネ（カテゴリ・人物・伏線）・起きる日を決める
+                 → 起きた日の状態で AI proposeEvents（1〜2件）→ validateCandidate → selectEvent → 適用 → event_selected
+                 決断が必要なら、そこで時間を止めて pendingDecision に残す
+5. AI narrateTurn     … 行動の結果・時間の経過・世界の出来事をまとめて描写（ストリーミング）
+6. AI proposeChoices  … 次の選択肢（行動の形つき）
+7. 新しいターン（WorldNode）を保存してから done を送る（状態は公開用の PublicWorldState で返す）
 ```
 
-AIは「候補を出す」「文章にする」だけ。何が起きたかを決めるのはプログラム。
+AIは「自由入力の読み替え」「タネに沿った出来事を書く」「文章にする」「選択肢を出す」だけ。何が起きたか・成否はプログラムが決める。
 
 ## データ
 
 - `Player`：匿名（Cookie `wl_player`）。MVPでは認証なし
-- `Persona` / `PersonaFact`：現実のユーザー。本人入力（user）とAI推測（ai_inference）を区別し、否定（rejected）も残す
+- `Persona` / `PersonaFact`：現実のユーザー。本人入力（user）とAI推測（ai_inference）を区別し、否定（rejected）も残す。身近な人（`people`、呼び名だけ）も持つ
 - `World`：1つの世界線（premise）
-- `WorldNode`：1ターン。`state`（WorldStateのJSON）と `parentId` で分岐の木を作る
+- `WorldNode`：1ターン。`state`（内部の WorldState のJSON。APIでは公開用の PublicWorldState に変換して返す）と `parentId` で分岐の木を作る。`requestId` で再送を見分ける
 
 ゲーム内で主人公が大学を辞めても、Persona（現実のユーザー）は変えない。
