@@ -23,6 +23,21 @@
 - ログに、ユーザーの入力・AIに送った内容・AIの生成文を出さない（設計書 8.1）
 - コメント・エラーメッセージは日本語。`any` を使わない
 
+## 契約で済んでいること（2026-12-03、コミット e10ff07・以降）
+
+**型と契約（形）は先に入れてある。各タスクでは、下の「済み」の型を作り直さず、使ってロジックとテストを作る。** 形を変えたくなったら、先に人間に相談する（AGENTS.md §1）。
+
+| タスク | 済み（使うだけ） | 残り（このタスクで作る） |
+|---|---|---|
+| Task 2 | `Score100`・`Stat`・`Protagonist.stats`・`Character.trust`・`Character.registeredPersonId`・`Bond`・`WorldState.bonds`・`OutcomeLevel`・`EventRecord.outcome`・`PendingDecision`・`WorldState.pendingDecision`・`WorldEffect` の3種（`change_stat`・`change_trust`・`change_bond`）・`MAX_EFFECT_DELTA`・固定データと mock の値・古いコメントの削除 | `applyEffects`・`appendEvent`・数値の丸めと上限・新しい効果の `validateCandidate` と `applyEvent` での扱い（**今は新しい効果は無視されている**）とそのテスト |
+| Task 3 | `RelationKind`・`RegisteredPerson`・`UserPersona.people`・`CreatePersonaRequest.people`・`UpdatePersonaRequest.people`（IDの重複拒否・未知の項目の拒否）・`updatePersona` の `CONFLICT`・数値なしの `InitialWorldOutput`・`samplePersona()` の身近な人2人 | `relations.ts` のすべての関数・`port.ts` の `createInitialWorld` の説明（追加の人物だけを出す）とそのテスト |
+| Task 4 | `ActionKind`・`ActionApproach`・`ActionIntent`（`feasible` なし）・`ActionInterpretation` | `ActionOutcome` と `action.ts` のすべて |
+| Task 5 | なし | すべて（`TimeSkip` は `src/contracts/schemas.ts` にあるまま使ってよい。移すのは任意） |
+| Task 6 | `Choice.intent`（必須）・`EventCandidate.decisionQuestion`・`buildSimulationOutputSchema` の `decisionQuestion`・プロンプトの `decisionQuestion` の指示・`ActionInterpretationOutput`・mock の選択肢の行動の形と決断の問い | 動的なスキーマ（`buildActionIntentSchema`・`buildChoicesOutputSchema`・`buildInterpretationSchema`・タネつきの `buildSimulationOutputSchema`）・`validateCandidate` の `OUT_OF_SEED` と `DECISION_QUESTION_MISSING`・`WorldLineAi` の変更・`llm.ts`・プロンプト・`try-simulation.mts` |
+| Task 7 | `TurnStreamEvent` の `action_resolved`・`WorldNodeSummary.eventTitle` の説明・`PublicWorldState`（`WorldNode.state`）・`AdvanceRequest.requestId`・`REQUEST_IN_PROGRESS`・`docs/api.md` のストリームと再送の説明 | `runTurn` とそのテスト・`action_resolved` を含むストリームの `client.test.ts` |
+
+API実装（範囲外）のときは、内部の `WorldState` を `PublicWorldState` に変換して返すこと（設計書 11章）。
+
 ## Review Focus
 
 1. **自由入力に、世界にいない人物や曖昧な相手が出てくる**（「隣の席の人に話しかける」）→ 相手なし・種類「その他」として扱い、落ちない（Task 6）
