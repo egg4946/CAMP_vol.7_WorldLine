@@ -300,6 +300,43 @@ describe("ログにユーザーの入力やAIの生成文を出さない", () =>
     spy.restore();
   });
 
+  it("上流を呼んで失敗した試行（429・通信エラー）も、番号付きで使用量「不明」を1行出す", async () => {
+    for (const failure of [new ChatHttpError(429, 5, "x", "rate_limit_exceeded"), new TypeError("fetch failed")]) {
+      const spy = quiet();
+      const { gateway } = gatewayWith(async () => {
+        throw failure;
+      });
+      await gateway.generateStructured(prompt, Schema).catch(() => {});
+      const lines = spy.info.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("AI使用量"));
+      expect(lines, failure.message).toEqual(["AI使用量（構造化出力・1/2回目）: 不明"]);
+      spy.restore();
+    }
+  });
+
+  it("描写のストリームが上流の例外で失敗しても、使用量「不明」を1行出す", async () => {
+    const spy = quiet();
+    const { gateway } = gatewayWith(async () => ok(""), config(), streamOf(["あ"], new ChatHttpError(429, 5, "x", "rate_limit_exceeded")));
+    await (async () => {
+      for await (const _ of gateway.streamText(prompt)) void _;
+    })().catch(() => {});
+    const lines = spy.info.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("AI使用量"));
+    expect(lines).toEqual(["AI使用量（物語の描写・1/1回目）: 不明"]);
+    spy.restore();
+  });
+
+  it("待ち行列で止まり、上流を呼んでいない場合は使用量の行を出さない", async () => {
+    const spy = quiet();
+    const cfg = { ...config({ timeoutMs: 200 }), maxQueue: 1 };
+    const { gateway } = gatewayWith((req) => hanging(req.signal), cfg);
+    const a = gateway.generateStructured(prompt, Schema).catch(() => {});
+    const b = gateway.generateStructured(prompt, Schema).catch(() => {});
+    await gateway.generateStructured(prompt, Schema).catch(() => {});
+    const before = spy.info.mock.calls.filter((c) => String(c[0]).startsWith("AI使用量")).length;
+    expect(before).toBe(0);
+    await Promise.all([a, b]);
+    spy.restore();
+  });
+
   it("スキーマの列挙値（主人公の目標文など）が入った検証エラーでも、その値はログに出さず、種別と件数だけを出す", async () => {
     const spy = quiet();
     const WithGoal = z.object({ goal: z.enum([SECRET]) });

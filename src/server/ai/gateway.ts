@@ -75,6 +75,8 @@ export class AiGateway {
               lastInvalid = error;
               continue;
             }
+            // 上流を呼んで失敗した試行も、集計から抜けないよう「不明」として1行出す
+            logUsage("構造化出力", { index: attempt + 1, max: repairAttempts + 1 }, null);
             if (signal.aborted || error instanceof ChatHttpError) throw error;
             throw new AiError("AI_UNAVAILABLE", "AIの生成に失敗しました。", { cause: error });
           }
@@ -111,7 +113,14 @@ export class AiGateway {
     try {
       yield* this.#queue.runStream(async function* () {
         signal.throwIfAborted();
-        const result = yield* backend.stream({ messages, temperature, maxTokens, signal, reasoningEffort });
+        let result: ChatResult;
+        try {
+          result = yield* backend.stream({ messages, temperature, maxTokens, signal, reasoningEffort });
+        } catch (error) {
+          // 上流を呼んで失敗した試行も、集計から抜けないよう「不明」として1行出す
+          logUsage("物語の描写", { index: 1, max: 1 }, null);
+          throw error;
+        }
         signal.throwIfAborted();
         logUsage("物語の描写", { index: 1, max: 1 }, result.usage);
         if (result.finishReason === "other") throw new AiError("AI_UNAVAILABLE", "AIの生成が途中で止まりました。");
