@@ -1,0 +1,88 @@
+/**
+ * API契約の「型」を定義する。各エンドポイントはこの形で endpoints.ts に1つずつ登録する。
+ * - サーバー（src/server/http/route.ts）は、入力と出力をこの定義で必ず検証する
+ * - クライアント（src/lib/api/client.ts）は、URL・ステータス・エラーコード・応答をこの定義で検証する
+ * - OpenAPI（docs/openapi.json）はこの定義から自動生成する（手で書かない）
+ */
+import type { z } from "zod";
+import { COMMON_ERRORS, type ErrorCode } from "./errors";
+
+export type HttpMethod = "get" | "post" | "patch" | "delete";
+
+type JsonResponse = {
+  kind: "json";
+  status: 200 | 201;
+  schema: z.ZodType;
+  description: string;
+};
+
+/** Server-Sent Events。各イベントの `data:` 行が schema に従うJSONになる */
+type SseResponse = {
+  kind: "sse";
+  status: 200;
+  /** 1件のイベントの形（type で判別できる discriminated union） */
+  schema: z.ZodType;
+  /**
+   * ストリームを終える イベントの type。ストリームは必ずこのどれかで終わる。
+   * サーバーは終端イベント無しで終わらせず、クライアントは終端イベント無しの切断を失敗として扱う。
+   */
+  terminalEventTypes: readonly [string, ...string[]];
+  description: string;
+};
+
+export type EndpointDefinition = {
+  /** endpoints.ts のキーと同じ値（operationIdになる） */
+  id: string;
+  method: HttpMethod;
+  /** OpenAPI形式のパス。パスパラメータは {name}。Next.jsでは src/app/<path>/route.ts の [name] に対応 */
+  path: `/api/${string}`;
+  tag: string;
+  summary: string;
+  description?: string;
+  /**
+   * planned：契約だけ決まっていて、まだ実装されていない（route.ts があってはいけない）
+   * available：実装済み（route.ts が無ければテストが落ちる）
+   * 実装したPRで planned → available に変える。
+   */
+  availability: "planned" | "available";
+  /**
+   * プレイヤー識別Cookie（wl_player）の扱い
+   * none：使わない / issue：無ければ発行する（Set-Cookie）/
+   * required：必要。無い・不正なら「リソースを1つも持たないプレイヤー」として扱う（個別の取得・操作は NOT_FOUND、一覧は空）
+   */
+  player: "none" | "issue" | "required";
+  params?: z.ZodObject;
+  query?: z.ZodObject;
+  body?: z.ZodType;
+  response: JsonResponse | SseResponse;
+  /**
+   * 成功以外に返しうるエラー。INTERNAL_ERROR は全エンドポイントに、
+   * VALIDATION_ERROR は入力（params/query/body）があるエンドポイントに自動で追加される
+   */
+  errors: readonly ErrorCode[];
+};
+
+export function defineEndpoint<const E extends EndpointDefinition>(endpoint: E): E {
+  return endpoint;
+}
+
+/** このエンドポイントが返しうるエラーコード（共通エラーを含む）。入力がある場合だけ VALIDATION_ERROR を含む */
+export function errorCodesOf(e: EndpointDefinition): ErrorCode[] {
+  const hasInput = Boolean(e.params || e.query || e.body);
+  const common = COMMON_ERRORS.filter((c) => c !== "VALIDATION_ERROR" || hasInput);
+  return [...new Set<ErrorCode>([...common, ...e.errors])];
+}
+
+// ───── 型ヘルパー（サーバー・クライアント共通） ─────
+
+type InferOr<S, Fallback> = S extends z.ZodType ? z.infer<S> : Fallback;
+type InputOr<S, Fallback> = S extends z.ZodType ? z.input<S> : Fallback;
+
+export type EndpointParams<E extends EndpointDefinition> = InferOr<E["params"], undefined>;
+export type EndpointQuery<E extends EndpointDefinition> = InferOr<E["query"], undefined>;
+/** サーバー側で検証済みのリクエストボディ（デフォルト値が埋まった後） */
+export type EndpointBody<E extends EndpointDefinition> = InferOr<E["body"], undefined>;
+/** クライアントが送るリクエストボディ（省略可能な項目は省略できる） */
+export type EndpointBodyInput<E extends EndpointDefinition> = InputOr<E["body"], undefined>;
+export type EndpointQueryInput<E extends EndpointDefinition> = InputOr<E["query"], undefined>;
+export type EndpointResponse<E extends EndpointDefinition> = z.infer<E["response"]["schema"]>;

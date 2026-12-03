@@ -1,0 +1,296 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { defineEndpoint } from "@/contracts/endpoint";
+import { endpoints } from "@/contracts/endpoints";
+import { ApiErrorBody } from "@/contracts/errors";
+import { route, streamRoute } from "@/server/http/route";
+import { ApiClientError, buildPath, callApi, parseSseData, streamApi } from "./client";
+
+vi.mock("next/server", () => ({ connection: async () => {} }));
+vi.mock("next/navigation", () => ({ unstable_rethrow: () => {} }));
+
+afterEach(() => vi.unstubAllGlobals());
+
+function stubFetch(response: Response) {
+  const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => response);
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+/** 文字列のチャンク列から、SSEの本文を返す Response を作る */
+function sseResponse(chunks: string[], init: ResponseInit = {}) {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const encoder = new TextEncoder();
+      for (const c of chunks) controller.enqueue(encoder.encode(c));
+      controller.close();
+    },
+  });
+  return new Response(body, { headers: { "Content-Type": "text/event-stream" }, ...init });
+}
+
+async function collect<T>(it: AsyncIterable<T>): Promise<T[]> {
+  const out: T[] = [];
+  for await (const x of it) out.push(x);
+  return out;
+}
+
+const advance = (chunks: string[]) => {
+  stubFetch(sseResponse(chunks));
+  return collect(
+    streamApi(endpoints.advanceWorldNode, {
+      params: { worldId: "w1", nodeId: "n1" },
+      body: { action: { type: "free_text", text: "様子を見る" } },
+    }),
+  );
+};
+
+const persona = {
+  id: "p1",
+  occupation: "大学生",
+  interests: ["ゲーム"],
+  values: ["自由"],
+  dailyLife: "",
+  facts: [],
+  storyPreference: { realism: 70, surprise: 50, conflict: 40 },
+  createdAt: "2026-12-01T00:00:00.000Z",
+  updatedAt: "2026-12-01T00:00:00.000Z",
+};
+const health = { aiProvider: "mock", lmStudio: "NOT_USED", configuredModel: null, loadedModels: [] };
+
+describe("buildPath", () => {
+  it("パスパラメータを埋め込み、エンコードする", () => {
+    expect(buildPath("/api/worlds/{worldId}/nodes/{nodeId}", { worldId: "w 1", nodeId: "n/2" })).toBe("/api/worlds/w%201/nodes/n%2F2");
+  });
+  it("足りなければ例外", () => {
+    expect(() => buildPath("/api/worlds/{worldId}", {})).toThrow("worldId");
+  });
+});
+
+describe("callApi：成功", () => {
+  it("契約どおりのURL・メソッドで、入力そのものを送る（正規化はサーバーが1回だけ行う）", async () => {
+    const fetchMock = stubFetch(Response.json(persona, { status: 201 }));
+    const body = { occupation: "大学生", interests: ["ゲーム"], values: ["自由"] };
+    expect(await callApi(endpoints.createPersona, { body })).toEqual(persona);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/personas");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual(body);
+  });
+
+  it("成功ステータスが契約と違えば INVALID_RESPONSE（例：200のはずが201）", async () => {
+    stubFetch(Response.json(health, { status: 201 }));
+    await expect(callApi(endpoints.getHealth)).rejects.toMatchObject({ code: "INVALID_RESPONSE", status: 201 });
+  });
+
+  it("Content-Type がJSONでなければ INVALID_RESPONSE", async () => {
+    stubFetch(new Response(JSON.stringify(health), { status: 200, headers: { "Content-Type": "text/html" } }));
+    await expect(callApi(endpoints.getHealth)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+
+  it("本文が契約に合わなければ INVALID_RESPONSE", async () => {
+    stubFetch(Response.json({ unexpected: true }));
+    await expect(callApi(endpoints.getHealth)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+});
+
+describe("callApi：エラー", () => {
+  it("契約にあるコードとステータスの組なら、そのコードで失敗する", async () => {
+    stubFetch(Response.json({ error: { code: "NOT_FOUND", message: "ありません" } }, { status: 404 }));
+    await expect(callApi(endpoints.getCurrentPersona)).rejects.toMatchObject({ code: "NOT_FOUND", status: 404, message: "ありません" });
+  });
+
+  it("そのエンドポイントが返さないはずのコードは INVALID_RESPONSE（例：health が NOT_FOUND）", async () => {
+    stubFetch(Response.json({ error: { code: "NOT_FOUND", message: "x" } }, { status: 404 }));
+    await expect(callApi(endpoints.getHealth)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+
+  it("コードとステータスが食い違えば INVALID_RESPONSE（例：503 + NOT_FOUND）", async () => {
+    stubFetch(Response.json({ error: { code: "NOT_FOUND", message: "x" } }, { status: 503 }));
+    await expect(callApi(endpoints.getCurrentPersona)).rejects.toMatchObject({ code: "INVALID_RESPONSE", status: 503 });
+  });
+
+  it("エラーの本文がJSONでなければ INVALID_RESPONSE", async () => {
+    stubFetch(new Response("<html>404</html>", { status: 404, headers: { "Content-Type": "text/html" } }));
+    await expect(callApi(endpoints.getCurrentPersona)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+
+  it("接続できなければ NETWORK_ERROR", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("fetch failed"))));
+    await expect(callApi(endpoints.getHealth)).rejects.toMatchObject({ code: "NETWORK_ERROR" });
+  });
+
+  it("送る前に入力を検証する（不正なら INVALID_REQUEST で、送信しない）", async () => {
+    const fetchMock = stubFetch(Response.json({}));
+    // @ts-expect-error 必須項目が無い
+    await expect(callApi(endpoints.createPersona, { body: { occupation: "" } })).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("必須の入力があるエンドポイントは options を省略できない（型で検査）", () => {
+    stubFetch(Response.json({}));
+    // @ts-expect-error body が必須
+    void callApi(endpoints.createPersona).catch(() => {});
+    // @ts-expect-error params が必須
+    void callApi(endpoints.getWorld, {}).catch(() => {});
+  });
+});
+
+describe("parseSseData", () => {
+  async function* from(chunks: string[]) {
+    for (const c of chunks) yield c;
+  }
+
+  it("\\n・\\r\\n・\\r のどの改行でも、チャンクの境界がどこでも読める", async () => {
+    const text = 'data: {"a":1}\r\n\r\ndata: {"b":2}\n\ndata: {"c":3}\r\r';
+    // 1文字ずつに分割しても、改行の途中で分割しても同じ結果になる
+    for (const size of [1, 2, 3, 5, 100]) {
+      const chunks = text.match(new RegExp(`[\\s\\S]{1,${size}}`, "g"))!;
+      expect(await collect(parseSseData(from(chunks))), `size=${size}`).toEqual(['{"a":1}', '{"b":2}', '{"c":3}']);
+    }
+  });
+
+  it("空行で終わっていない最後のイベントは捨てる", async () => {
+    expect(await collect(parseSseData(from(['data: {"a":1}\n\n', 'data: {"b"'])))).toEqual(['{"a":1}']);
+  });
+
+  it("コメント行や他のフィールドは無視し、複数の data 行は改行でつなぐ", async () => {
+    expect(await collect(parseSseData(from([": ping\nevent: x\ndata: 1\ndata: 2\n\n"])))).toEqual(["1\n2"]);
+  });
+});
+
+describe("streamApi", () => {
+  const node = {
+    id: "n2",
+    worldId: "w1",
+    parentId: "n1",
+    turn: 1,
+    state: {
+      turn: 1,
+      currentDate: "2026-12-03T00:00:00+09:00",
+      premise: "p",
+      protagonist: { occupation: "大学生", money: null, abilities: [], currentGoals: [] },
+      rules: [],
+      facts: [],
+      characters: [],
+      eventHistory: [],
+      threads: [],
+    },
+    narrative: "…",
+    choices: [
+      { id: "c1", label: "A", kind: "persona_aligned" },
+      { id: "c2", label: "B", kind: "unexpected" },
+    ],
+    choiceTaken: { type: "free_text", text: "様子を見る" },
+    createdAt: "2026-12-01T00:00:00.000Z",
+  };
+  const done = `data: ${JSON.stringify({ type: "done", node })}\n\n`;
+
+  it("イベントを1件ずつ検証して返し、done で終わる（改行がチャンクをまたいでも読める）", async () => {
+    const got = await advance(['data: {"type":"simulating"}\r', '\n\r\ndata: {"type":"narrative_delta",', '"text":"あ"}\n\n', done]);
+    expect(got.map((e) => e.type)).toEqual(["simulating", "narrative_delta", "done"]);
+  });
+
+  it("error イベントでも正常に終わる（イベントとして受け取る）", async () => {
+    const got = await advance([`data: ${JSON.stringify({ type: "error", error: { code: "AI_TIMEOUT", message: "時間切れ" } })}\n\n`]);
+    expect(got).toEqual([{ type: "error", error: { code: "AI_TIMEOUT", message: "時間切れ" } }]);
+  });
+
+  it("終端イベントの前に切れたら STREAM_INTERRUPTED（途中のイベントは受け取れている）", async () => {
+    const got: string[] = [];
+    stubFetch(sseResponse(['data: {"type":"simulating"}\n\n']));
+    const error = await (async () => {
+      for await (const e of streamApi(endpoints.advanceWorldNode, {
+        params: { worldId: "w1", nodeId: "n1" },
+        body: { action: { type: "free_text", text: "x" } },
+      })) {
+        got.push(e.type);
+      }
+    })().catch((e) => e);
+    expect(got).toEqual(["simulating"]);
+    expect(error).toBeInstanceOf(ApiClientError);
+    expect(error.code).toBe("STREAM_INTERRUPTED");
+  });
+
+  it("JSONでないイベントは INVALID_RESPONSE", async () => {
+    await expect(advance(["data: {oops\n\n"])).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+
+  it("契約に無いイベントは INVALID_RESPONSE", async () => {
+    await expect(advance(['data: {"type":"unknown"}\n\n'])).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+
+  it("Content-Type が text/event-stream でなければ INVALID_RESPONSE", async () => {
+    stubFetch(Response.json({}));
+    await expect(
+      collect(streamApi(endpoints.advanceWorldNode, { params: { worldId: "w", nodeId: "n" }, body: { action: { type: "free_text", text: "x" } } })),
+    ).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+
+  it("ストリーム開始前のエラー（JSON）は、契約のコードで失敗する", async () => {
+    stubFetch(Response.json({ error: { code: "CONFLICT", message: "その選択肢はありません" } }, { status: 409 }));
+    await expect(
+      collect(streamApi(endpoints.advanceWorldNode, { params: { worldId: "w", nodeId: "n" }, body: { action: { type: "choice", choiceId: "x" } } })),
+    ).rejects.toMatchObject({ code: "CONFLICT", status: 409 });
+  });
+});
+
+describe("サーバーとクライアントの往復（route() / streamRoute() と接続）", () => {
+  /** fetch を、Route Handler を直接呼ぶものに置き換える */
+  function connect(handler: (req: Request, ctx: { params: Promise<Record<string, string>> }) => Promise<Response>, params = {}) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) => handler(new Request(`http://localhost${url}`, init), { params: Promise.resolve(params) })),
+    );
+  }
+
+  it("入力に変換（transform）があっても、正規化はサーバーで1回だけ行われる", async () => {
+    const ep = defineEndpoint({
+      id: "testTransform",
+      availability: "available",
+      player: "none",
+      method: "post",
+      path: "/api/test",
+      tag: "Test",
+      summary: "t",
+      body: z.object({ n: z.string().transform((s) => Number(s)) }),
+      response: { kind: "json", status: 200, schema: z.object({ doubled: z.number() }), description: "ok" },
+      errors: [],
+    });
+    connect(route(ep, async ({ body }) => ({ doubled: body.n * 2 })));
+    expect(await callApi(ep, { body: { n: "21" } })).toEqual({ doubled: 42 });
+  });
+
+  it("ストリームの往復：サーバーが送ったイベントをそのまま受け取れる", async () => {
+    const ep = defineEndpoint({
+      id: "testSse",
+      availability: "available",
+      player: "none",
+      method: "post",
+      path: "/api/test-sse",
+      tag: "Test",
+      summary: "t",
+      response: {
+        kind: "sse",
+        status: 200,
+        schema: z.discriminatedUnion("type", [
+          z.object({ type: z.literal("tick"), n: z.number() }),
+          z.object({ type: z.literal("done") }),
+          z.object({ type: z.literal("error"), error: ApiErrorBody }),
+        ]),
+        terminalEventTypes: ["done", "error"],
+        description: "ok",
+      },
+      errors: [],
+    });
+    connect(
+      streamRoute(ep, async () =>
+        (async function* () {
+          yield { type: "tick" as const, n: 1 };
+          yield { type: "done" as const };
+        })(),
+      ),
+    );
+    expect(await collect(streamApi(ep, {}))).toEqual([{ type: "tick", n: 1 }, { type: "done" }]);
+  });
+});

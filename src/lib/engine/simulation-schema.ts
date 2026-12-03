@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CandidateScores, EventCategory, type UserPersona, type WorldState } from "./schema";
+import { CandidateScores, EntityId, EventCategory, type UserPersona, type WorldState } from "./schema";
 
 /**
  * 現在の世界状態に合わせて、LLMの出力スキーマを毎ターン組み立てる。
@@ -17,12 +17,12 @@ export function buildSimulationOutputSchema(state: WorldState, persona: UserPers
   const effects: z.ZodObject[] = [
     z.object({
       type: z.literal("add_fact").describe("新しい事実を世界に追加する（秘密・発見など）"),
-      fact: z.object({ id: z.string().describe("新しい英数字ID"), content: z.string() }),
+      fact: z.object({ id: EntityId.describe("新しい英数字ID"), content: z.string() }),
       knownByProtagonist: z.boolean(),
       characterIds: listOf(characterId),
     }),
     z.object({ type: z.literal("add_goal"), goal: z.string() }),
-    z.object({ type: z.literal("open_thread"), thread: z.object({ id: z.string().describe("新しい英数字ID"), description: z.string() }) }),
+    z.object({ type: z.literal("open_thread"), thread: z.object({ id: EntityId.describe("新しい英数字ID"), description: z.string() }) }),
   ];
   if (factId && characterId) {
     effects.push(
@@ -49,7 +49,7 @@ export function buildSimulationOutputSchema(state: WorldState, persona: UserPers
     characterId && factId ? z.array(z.object({ characterId, factId })) : z.array(z.never()).max(0);
 
   const candidate = z.object({
-    id: z.string().describe("新しい英数字ID"),
+    id: EntityId.describe("新しい英数字ID"),
     title: z.string(),
     description: z.string(),
     category: EventCategory,

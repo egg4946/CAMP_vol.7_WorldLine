@@ -1,32 +1,14 @@
-import { connection } from "next/server";
-import { normalizeLocalBaseUrl } from "@/server/ai/config";
+import { endpoints } from "@/contracts/endpoints";
+import { checkLmStudio } from "@/server/ai/health";
+import { aiProvider } from "@/server/ai/provider";
+import { route } from "@/server/http/route";
 
-/** LM Studioの接続状態とロード済みモデルを返す（デモ前の確認用） */
-export async function GET(): Promise<Response> {
-  await connection();
-  const modelId = process.env.LM_STUDIO_MODEL_ID ?? null;
-  let baseUrl: string;
-  try {
-    baseUrl = normalizeLocalBaseUrl(process.env.LM_STUDIO_BASE_URL);
-  } catch (error) {
-    return Response.json({ lmStudio: "INVALID_CONFIGURATION", message: String(error) }, { status: 500 });
+/** AIの接続状態（接続とモデルのロード状態だけ。実際に生成できるかは確かめない） */
+export const GET = route(endpoints.getHealth, async () => {
+  const provider = aiProvider();
+  if (provider === "mock") {
+    return { aiProvider: provider, lmStudio: "NOT_USED" as const, configuredModel: process.env.LM_STUDIO_MODEL_ID ?? null, loadedModels: [] };
   }
-
-  try {
-    const res = await fetch(`${baseUrl}/v1/models`, {
-      signal: AbortSignal.timeout(3000),
-      cache: "no-store",
-      redirect: "error",
-    });
-    if (!res.ok) return Response.json({ lmStudio: "INVALID_RESPONSE", status: res.status }, { status: 502 });
-    const body = (await res.json()) as { data?: Array<{ id: string }> };
-    const models = body.data?.map((m) => m.id) ?? [];
-    return Response.json({
-      lmStudio: modelId && models.includes(modelId) ? "CONNECTED" : "MODEL_NOT_FOUND",
-      configuredModel: modelId,
-      availableModels: models,
-    });
-  } catch {
-    return Response.json({ lmStudio: "UNREACHABLE", configuredModel: modelId }, { status: 503 });
-  }
-}
+  const status = await checkLmStudio({ baseUrl: process.env.LM_STUDIO_BASE_URL, modelId: process.env.LM_STUDIO_MODEL_ID });
+  return { aiProvider: provider, ...status };
+});

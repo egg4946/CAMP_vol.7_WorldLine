@@ -1,27 +1,28 @@
 /**
- * LM Studioの実機で、世界シミュレーション（LLM呼び出し①）が動くかを確かめる。
- * 使い方: npm run try:simulation [-- 回数]
+ * 実機のLLMで、イベント候補の生成（呼び出し①）が使えるかを確かめる。
+ * APIと同じ経路（getWorldLineAi() → WorldLineAi.proposeEvents）を通る。AI_PROVIDER=mock なら固定データで確認する。
+ *
+ *   npm run try:simulation [-- 回数]
+ *
+ * 失敗の条件：生成に失敗した、または検証を通る候補（採用できる候補）が1件も無かった試行があること。
  */
 import "dotenv/config";
 import { samplePersona, sampleState } from "@/lib/engine/fixtures";
-import { SimulationOutput } from "@/lib/engine/schema";
-import { buildSimulationOutputSchema } from "@/lib/engine/simulation-schema";
 import { scoreCandidate, selectEvent } from "@/lib/engine/scoring";
 import { validateCandidate } from "@/lib/engine/validate";
-import { AiGateway } from "@/server/ai/gateway";
-import { buildSimulationPrompt } from "@/server/simulation/prompts";
+import { aiProvider, getWorldLineAi } from "@/server/ai/provider";
 
 const runs = Number(process.argv[2] ?? 1);
-const gateway = new AiGateway();
+const ai = getWorldLineAi();
 const state = sampleState();
 const persona = samplePersona();
-const prompt = buildSimulationPrompt(state, persona);
+console.log(`AI_PROVIDER=${aiProvider()} / ${runs}回`);
 
 let ok = 0;
 for (let i = 1; i <= runs; i++) {
   const started = Date.now();
   try {
-    const output = await gateway.generateStructured(prompt, buildSimulationOutputSchema(state, persona)).then((o) => SimulationOutput.parse(o));
+    const output = await ai.proposeEvents({ persona, state });
     const seconds = ((Date.now() - started) / 1000).toFixed(1);
     console.log(`\n=== 試行 ${i}/${runs}: ${output.candidates.length}件 / ${seconds}秒 ===`);
     const valid = [];
@@ -29,12 +30,14 @@ for (let i = 1; i <= runs; i++) {
       const issues = validateCandidate(state, persona, c);
       const score = scoreCandidate(c, state).toFixed(1);
       console.log(`- [${c.category}] ${c.title}（S=${score}）${issues.length ? " ✗ " + issues.map((x) => x.message).join(" / ") : " ✓"}`);
-      console.log(`    ${c.description}`);
-      if (c.effects.length) console.log(`    effects: ${c.effects.map((e) => e.type).join(", ")}`);
       if (issues.length === 0) valid.push(c);
     }
     const picked = selectEvent(valid, state);
-    console.log(`→ 採用: ${picked ? picked.candidate.title : "なし（有効な候補がない）"}`);
+    if (!picked) {
+      console.error("→ 失敗: 採用できる候補がありません");
+      continue;
+    }
+    console.log(`→ 採用: ${picked.candidate.title}`);
     ok++;
   } catch (error) {
     console.error(`\n=== 試行 ${i}/${runs}: 失敗 ===`, error);

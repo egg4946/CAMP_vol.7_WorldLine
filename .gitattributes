@@ -1,0 +1,4 @@
+# 改行コードをLFに統一する（Windows / Mac で差分が出ないように）
+* text=auto eol=lf
+*.ico binary
+*.png binary
