@@ -145,8 +145,9 @@ async function readJson(response: Response): Promise<unknown> {
 
 /** エラー応答を、そのエンドポイントの契約で検証して ApiClientError にする */
 async function toResponseError(endpoint: EndpointDefinition, response: Response): Promise<ApiClientError> {
-  // エラー応答も、契約どおり application/json のときだけ正規のAPIエラーとして受け取る（それ以外は本文を読まない）
-  if (mediaTypeOf(response) !== "application/json") {
+  // エラー応答も、契約どおり application/json で、契約にあるステータスのときだけ本文を読む（それ以外は本文を待たない）
+  const declaredStatuses = new Set<number>(errorCodesOf(endpoint).map((code) => ERROR_STATUS[code]));
+  if (mediaTypeOf(response) !== "application/json" || !declaredStatuses.has(response.status)) {
     discardBody(response);
     return new ApiClientError("INVALID_RESPONSE", `${endpoint.id} が契約に無いエラー応答を返しました（HTTP ${response.status}）`, response.status);
   }

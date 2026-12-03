@@ -206,6 +206,62 @@ describe("streamRoute()", () => {
     });
   });
 
+  it("done がまだ読まれずに残っている間に後始末が失敗しても、done は読める", async () => {
+    const spy = quietErrors();
+    const iterable: AsyncIterable<StreamEvent> = {
+      [Symbol.asyncIterator]() {
+        const list: StreamEvent[] = [{ type: "tick", n: 1 }, { type: "done" }];
+        return {
+          async next() {
+            const value = list.shift();
+            return value ? { value, done: false } : { value: undefined, done: true };
+          },
+          async return() {
+            throw new Error("後始末に失敗");
+          },
+        };
+      },
+    };
+    const res = await streamRoute(stream, async () => iterable)(req());
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    const first = decoder.decode((await reader.read()).value);
+    expect(first).toContain('"tick"');
+    // 読まずに待つ間に、ストリームは done を溜めて閉じ、後始末（return）が失敗する
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const second = await reader.read();
+    expect(second.done).toBe(false);
+    expect(decoder.decode(second.value)).toContain('"done"');
+    spy.mockRestore();
+  });
+
+  it("途中のエラーで終えるときも、未読の error イベントは後始末の失敗で失われない", async () => {
+    const spy = quietErrors();
+    const iterable: AsyncIterable<StreamEvent> = {
+      [Symbol.asyncIterator]() {
+        let calls = 0;
+        return {
+          async next() {
+            calls++;
+            if (calls === 1) return { value: { type: "tick", n: 1 } as StreamEvent, done: false };
+            throw new AiError("AI_TIMEOUT", "時間切れ");
+          },
+          async return() {
+            throw new Error("後始末に失敗");
+          },
+        };
+      },
+    };
+    const res = await streamRoute(stream, async () => iterable)(req());
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    await reader.read();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const second = await reader.read();
+    expect(decoder.decode(second.value)).toContain('"AI_TIMEOUT"');
+    spy.mockRestore();
+  });
+
   it("終端イベントのあとの後始末（iterator.return）が失敗しても、送った done は失われない", async () => {
     const spy = quietErrors();
     const iterable: AsyncIterable<StreamEvent> = {

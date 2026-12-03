@@ -168,6 +168,9 @@ describe("callApi：エラー", () => {
     for (const [status, type] of [
       [500, "text/html"],
       [200, "text/html"],
+      // 契約に無いステータス（getHealth は 404 を返さない）なら、JSONでも本文を待たない
+      [404, "application/json"],
+      [418, "application/json"],
     ] as const) {
       let cancelled = false;
       const endless = new ReadableStream<Uint8Array>({

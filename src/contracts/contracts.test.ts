@@ -271,6 +271,11 @@ describe("route.ts と契約の対応", () => {
     it("分割代入でエクスポートしたHTTPハンドラーも検査対象にする（契約外のルートを見落とさない）", () => {
       const got = scan({ ...health, "api/x/route.ts": "const handlers = { POST: () => 1 };\nexport const { POST } = handlers;" }).join("\n");
       expect(got).toMatch(/api\/x\/route\.ts/);
+      // 入れ子の分割代入・配列の分割代入も見落とさない
+      const nested = scan({ ...health, "api/y/route.ts": "const h = { a: { PATCH: () => 1 } };\nexport const { a: { PATCH } } = h;" }).join("\n");
+      expect(nested).toMatch(/api\/y\/route\.ts/);
+      const array = scan({ ...health, "api/z/route.ts": "const h = [() => 1];\nexport const [DELETE] = h;" }).join("\n");
+      expect(array).toMatch(/api\/z\/route\.ts/);
     });
 
     it("export * と export default は不可", () => {

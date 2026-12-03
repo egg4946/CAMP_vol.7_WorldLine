@@ -177,13 +177,14 @@ export function streamRoute<E extends SseEndpoint>(
           send(controller, event);
           if (terminal.has(event.type)) {
             controller.close();
-            await iterator.return?.();
+            // 後始末の失敗は、送り済みの終端に影響させない（閉じたストリームに error を足すと、未読の終端が捨てられる）
+            await iterator.return?.().catch((error: unknown) => console.error(`${endpoint.id} のストリームの後始末に失敗しました`, error));
           }
         } catch (error) {
           const apiError = enforceDeclaredError(endpoint, error, streamCodes);
           send(controller, { type: "error", error: apiError.toBody() });
           controller.close();
-          await iterator.return?.();
+          await iterator.return?.().catch((cleanup: unknown) => console.error(`${endpoint.id} のストリームの後始末に失敗しました`, cleanup));
         }
       },
       async cancel() {

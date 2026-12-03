@@ -102,7 +102,7 @@ export function createChatBackend(endpoint: LlmEndpoint, fetchImpl: typeof fetch
       redirect: "error",
       cache: "no-store",
     });
-    if (!response.ok) throw await toHttpError(response, endpoint.apiKey);
+    if (!response.ok) throw await toHttpError(response, endpoint.apiKey, req.signal);
     return response;
   }
 
@@ -165,8 +165,15 @@ export function createChatBackend(endpoint: LlmEndpoint, fetchImpl: typeof fetch
   };
 }
 
-async function toHttpError(response: Response, apiKey: string | null): Promise<ChatHttpError> {
-  const text = await response.text().catch(() => "");
+async function toHttpError(response: Response, apiKey: string | null, signal: AbortSignal): Promise<ChatHttpError> {
+  let text = "";
+  try {
+    text = await response.text();
+  } catch (error) {
+    // 本文を読んでいる途中の中断は、HTTPエラー（429 など）にせず中断として伝える
+    signal.throwIfAborted();
+    if (error instanceof Error && error.name === "AbortError") throw error;
+  }
   let detail = text.slice(0, 500);
   let code: string | null = null;
   try {
@@ -227,21 +234,28 @@ const OPEN = "<think>";
 const CLOSE = "</think>";
 
 /**
- * 1回の応答（構造化出力など）の先頭にある思考部分だけを取り除く。本文（JSONなど）の中身は書き換えない。
+ * 1回の応答（構造化出力など）から、本文の前にある思考部分を取り除く。本文（JSON）の中身は書き換えない。
+ * - 応答全体がそのまま有効なJSONなら、何もしない（JSONの文字列の中にある <think> や </think> を守る）
  * - 先頭が <think> なら、最初の </think> までを捨てる（閉じていなければ全体が思考）
- * - 開始タグが無く </think> だけがある（チャットテンプレートがプロンプト側で <think> を開くモデル）なら、
- *   本文が始まる前（最初の { か [ より前）にある </think> までを捨てる
+ * - 開始タグが無く </think> がある（チャットテンプレートがプロンプト側で <think> を開くモデル）なら、
+ *   最初の </think> までを捨てる。思考文の中に [ や { があってもよい
+ * 残りがJSONとして正しいかは、呼び出し側（gateway.ts）が検証する
  */
 function stripLeadingThink(text: string): string {
+  if (isJson(text)) return text;
   const trimmed = text.trimStart();
-  if (trimmed.startsWith(OPEN)) {
-    const close = trimmed.indexOf(CLOSE);
-    return close < 0 ? "" : trimmed.slice(close + CLOSE.length);
+  const close = trimmed.indexOf(CLOSE);
+  if (trimmed.startsWith(OPEN)) return close < 0 ? "" : trimmed.slice(close + CLOSE.length);
+  return close < 0 ? text : trimmed.slice(close + CLOSE.length);
+}
+
+function isJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
   }
-  const close = text.indexOf(CLOSE);
-  if (close < 0) return text;
-  const bodyStart = text.search(/[{[]/);
-  return bodyStart >= 0 && bodyStart < close ? text : text.slice(close + CLOSE.length);
 }
 
 /**

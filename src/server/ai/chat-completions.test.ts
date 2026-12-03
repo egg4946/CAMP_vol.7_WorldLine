@@ -157,6 +157,29 @@ describe("complete", () => {
     expect(error).toMatchObject({ name: "AbortError" });
   });
 
+  it("エラー応答（429など）の本文を読んでいる途中に中断されたら、HTTPエラーではなく中断として失敗する", async () => {
+    const controller = new AbortController();
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) {
+        controller.abort();
+        c.error(new DOMException("中断", "AbortError"));
+      },
+    });
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(body, { status: 429, headers: { "retry-after": "5" } }));
+    const error = await createChatBackend(groq, fetchMock)
+      .complete({ ...base(), signal: controller.signal })
+      .catch((e: unknown) => e);
+    expect(error).not.toBeInstanceOf(ChatHttpError);
+    expect(error).toMatchObject({ name: "AbortError" });
+  });
+
+  it("開始タグの無い思考文に [ や { があっても、</think> の後ろの JSON を読む", async () => {
+    for (const raw of ['候補[1]を検討\n</think>\n{"a":1}', '{たぶん} こうする\n</think>{"a":1}']) {
+      const fetchMock = jsonFetch(completion(raw));
+      expect((await createChatBackend(local, fetchMock).complete(base())).content, raw).toBe('{"a":1}');
+    }
+  });
+
   it("JSONの文字列の中にある <think>…</think> や </think> は書き換えない（取り除くのはJSONの外側の思考だけ）", async () => {
     for (const json of ['{"title":"<think>秘密</think>本文"}', '{"a":"</think>b"}', '{"a":"x","b":"<think>"}']) {
       const fetchMock = jsonFetch(completion(json));

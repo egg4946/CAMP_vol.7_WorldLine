@@ -67,6 +67,12 @@ function contractCall(node: ts.Expression | undefined): { helper: "route" | "str
   return { helper, endpointId: first.name.text };
 }
 
+/** 宣言で束縛される名前をすべて返す（分割代入の入れ子・配列もたどる） */
+function boundNames(name: ts.BindingName): string[] {
+  if (ts.isIdentifier(name)) return [name.text];
+  return name.elements.flatMap((el) => (ts.isBindingElement(el) ? boundNames(el.name) : []));
+}
+
 function hasExportModifier(node: ts.Node): boolean {
   return ts.canHaveModifiers(node) && (ts.getModifiers(node) ?? []).some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
 }
@@ -82,11 +88,9 @@ function scanFile(source: string, file: string, routePath: string | null, proble
       for (const decl of stmt.declarationList.declarations) {
         if (ts.isIdentifier(decl.name) && HTTP_METHODS.has(decl.name.text)) {
           push(decl.name.text, contractCall(decl.initializer));
-        } else if (ts.isObjectBindingPattern(decl.name) || ts.isArrayBindingPattern(decl.name)) {
-          // export const { POST } = handlers; のような分割代入も、HTTPメソッドなら契約外の公開として扱う
-          for (const el of decl.name.elements) {
-            if (ts.isBindingElement(el) && ts.isIdentifier(el.name) && HTTP_METHODS.has(el.name.text)) push(el.name.text, null);
-          }
+        } else {
+          // export const { POST } = handlers; のような分割代入（入れ子・配列を含む）も、HTTPメソッドなら契約外の公開として扱う
+          for (const name of boundNames(decl.name)) if (HTTP_METHODS.has(name)) push(name, null);
         }
       }
     } else if (ts.isFunctionDeclaration(stmt) && hasExportModifier(stmt)) {
