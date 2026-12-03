@@ -25,7 +25,7 @@ export function buildSimulationPrompt(state: WorldState, persona: UserPersona, c
 - 未解決の伏線（threads）や過去の出来事を原因に使う場合は、causeEventIdsに履歴のIDを書く
 - 主人公の人物像（personaFacts）が関係する場合は、relatedPersonaFactIdsにIDを書く。本人が否定した内容は使わない
 - 候補ごとにカテゴリを散らす。直近に多いカテゴリは避ける
-- 主人公の重要な決断を勝手に決めない。決断が必要な場面はrequiresPlayerDecision=trueにする
+- 主人公の重要な決断を勝手に決めない。決断が必要な場面はrequiresPlayerDecision=trueにし、decisionQuestionに主人公への問いをひとことで書く（それ以外はnull）
 - effectsには、この出来事で世界の状態がどう変わるかを、許可された種類だけで書く。新しい事実・伏線のIDは英数字で一意にする
 - 候補の評価・選択はプログラムが行う。関係する履歴・伏線・人物像・登場人物のIDは、評価に使うので漏れなく正確に書く
 - 文章は日本語`;

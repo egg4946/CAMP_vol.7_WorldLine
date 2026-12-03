@@ -280,6 +280,14 @@ describe("scoring", () => {
 });
 
 describe("buildSimulationOutputSchema", () => {
+  it("AIの出力には決断の問い（decisionQuestion）の欄があり、検証を通った出力は SimulationOutput を満たす", async () => {
+    const { buildSimulationOutputSchema } = await import("./simulation-schema");
+    const schema = buildSimulationOutputSchema(sampleState(), samplePersona());
+    const output = schema.parse({ candidates: [candidate({ decisionQuestion: "時間停止を使う？" })] });
+    expect(output.candidates[0].decisionQuestion).toBe("時間停止を使う？");
+    expect(SimulationOutput.safeParse(output).success).toBe(true);
+  });
+
   it("AIに自己採点（scores）を出力させない（採点はプログラムが computeScores で行う）", async () => {
     const { buildSimulationOutputSchema } = await import("./simulation-schema");
     const { z } = await import("zod");

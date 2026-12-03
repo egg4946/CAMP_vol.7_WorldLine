@@ -59,6 +59,7 @@ export function buildSimulationOutputSchema(state: WorldState, persona: UserPers
     requiredKnowledge,
     effects: z.array(z.discriminatedUnion("type", effects as [z.ZodObject, ...z.ZodObject[]])),
     requiresPlayerDecision: z.boolean(),
+    decisionQuestion: z.string().min(1).max(200).nullable().describe("決断が必要な候補だけ、ひとことの問い。それ以外は null"),
   });
 
   return z.object({ candidates: z.array(candidate).min(1).max(maxCandidates) });
