@@ -88,6 +88,14 @@ describe("callApi：成功", () => {
     await expect(callApi(endpoints.getHealth)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
   });
 
+  it("エラー応答も Content-Type が application/json でなければ INVALID_RESPONSE（本文・コード・ステータスが合っていても）", async () => {
+    const body = JSON.stringify({ error: { code: "INTERNAL_ERROR", message: "失敗" } });
+    stubFetch(new Response(body, { status: 500, headers: { "Content-Type": "text/plain" } }));
+    await expect(callApi(endpoints.getHealth)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+    stubFetch(new Response(body, { status: 500, headers: { "Content-Type": "application/json; charset=utf-8" } }));
+    await expect(callApi(endpoints.getHealth)).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+  });
+
   it("Content-Type はメディアタイプが完全に一致するときだけ受け付ける（部分一致では通さない。charset などの付加は可）", async () => {
     stubFetch(new Response(JSON.stringify(health), { status: 200, headers: { "Content-Type": "text/plain; note=application/json" } }));
     await expect(callApi(endpoints.getHealth)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
@@ -253,6 +261,14 @@ describe("streamApi", () => {
 
   it("Content-Type が text/event-stream でなければ INVALID_RESPONSE", async () => {
     stubFetch(Response.json({}));
+    await expect(
+      collect(streamApi(endpoints.advanceWorldNode, { params: { worldId: "w", nodeId: "n" }, body: { action: { type: "free_text", text: "x" } } })),
+    ).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+
+  it("ストリーム開始前のエラーも、Content-Type が application/json でなければ INVALID_RESPONSE", async () => {
+    const body = JSON.stringify({ error: { code: "CONFLICT", message: "その選択肢はありません" } });
+    stubFetch(new Response(body, { status: 409, headers: { "Content-Type": "text/plain" } }));
     await expect(
       collect(streamApi(endpoints.advanceWorldNode, { params: { worldId: "w", nodeId: "n" }, body: { action: { type: "free_text", text: "x" } } })),
     ).rejects.toMatchObject({ code: "INVALID_RESPONSE" });

@@ -112,11 +112,17 @@ async function send(url: string, init: RequestInit): Promise<Response> {
   }
 }
 
+/** Content-Type のメディアタイプ（charset などの付加は除き、小文字にしたもの） */
+function mediaTypeOf(response: Response): string {
+  return (response.headers.get("Content-Type") ?? "").split(";")[0].trim().toLowerCase();
+}
+
 /** エラー応答を、そのエンドポイントの契約で検証して ApiClientError にする */
 async function toResponseError(endpoint: EndpointDefinition, response: Response): Promise<ApiClientError> {
   const body = await response.json().catch(() => undefined);
   const parsed = ErrorResponse.safeParse(body);
-  if (parsed.success) {
+  // エラー応答も、契約どおり application/json のときだけ正規のAPIエラーとして受け取る
+  if (parsed.success && mediaTypeOf(response) === "application/json") {
     const { code, message, details } = parsed.data.error;
     if (errorCodesOf(endpoint).includes(code) && ERROR_STATUS[code] === response.status) {
       return new ApiClientError(code, message, response.status, details);
@@ -132,9 +138,7 @@ async function toResponseError(endpoint: EndpointDefinition, response: Response)
 
 function expectSuccess(endpoint: EndpointDefinition, response: Response, mediaType: string): void {
   const contentType = response.headers.get("Content-Type") ?? "";
-  // charset などの付加は許し、メディアタイプそのものは完全一致で比べる
-  const actualMediaType = contentType.split(";")[0].trim().toLowerCase();
-  if (response.status !== endpoint.response.status || actualMediaType !== mediaType) {
+  if (response.status !== endpoint.response.status || mediaTypeOf(response) !== mediaType) {
     throw new ApiClientError(
       "INVALID_RESPONSE",
       `${endpoint.id} の応答が契約と違います（HTTP ${response.status}、${contentType || "Content-Typeなし"}）`,
