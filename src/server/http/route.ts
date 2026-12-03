@@ -127,6 +127,20 @@ export function route<E extends JsonEndpoint>(
  * - 終端イベントを送らずに終わったら、契約違反として `error` イベントで終了する
  * クライアントの切断は request.signal で分かる。ハンドラーはAI呼び出しなどにこれを渡すこと。
  */
+/**
+ * ストリームの生成側を止める（後始末）。失敗しても、送り済みの終端には影響させない
+ * （閉じたストリームに error を足そうとすると、まだ読まれていない終端が捨てられるため）。
+ * return() がその場で例外を投げる場合も、Promise が拒否される場合も、ここで受け止める。
+ * ログには例外オブジェクトを渡さない（原因に、上流の説明＝入力や生成文が入りうるため。設計書 8.1）
+ */
+async function closeIterator(endpoint: EndpointDefinition, iterator: AsyncIterator<unknown>): Promise<void> {
+  try {
+    await iterator.return?.();
+  } catch {
+    console.error(`${endpoint.id} のストリームの後始末に失敗しました`);
+  }
+}
+
 export function streamRoute<E extends SseEndpoint>(
   endpoint: E,
   handler: (input: RouteInput<E>) => Promise<AsyncIterable<EndpointResponse<E>>>,
@@ -177,19 +191,18 @@ export function streamRoute<E extends SseEndpoint>(
           send(controller, event);
           if (terminal.has(event.type)) {
             controller.close();
-            // 後始末の失敗は、送り済みの終端に影響させない（閉じたストリームに error を足すと、未読の終端が捨てられる）
-            await iterator.return?.().catch((error: unknown) => console.error(`${endpoint.id} のストリームの後始末に失敗しました`, error));
+            await closeIterator(endpoint, iterator);
           }
         } catch (error) {
           const apiError = enforceDeclaredError(endpoint, error, streamCodes);
           send(controller, { type: "error", error: apiError.toBody() });
           controller.close();
-          await iterator.return?.().catch((cleanup: unknown) => console.error(`${endpoint.id} のストリームの後始末に失敗しました`, cleanup));
+          await closeIterator(endpoint, iterator);
         }
       },
       async cancel() {
         // クライアントが切断したら、生成側（AI呼び出しなど）も止める
-        await iterator.return?.();
+        await closeIterator(endpoint, iterator);
       },
     });
 

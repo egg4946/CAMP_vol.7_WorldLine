@@ -235,6 +235,62 @@ describe("streamRoute()", () => {
     spy.mockRestore();
   });
 
+  describe("後始末（iterator.return）がその場で例外を投げる・ログ", () => {
+    const SECRET = "上流の説明（入力を含みうる）";
+    /** list を順に返し、終わったら failure を投げる。return はその場で（Promise を返さずに）例外を投げる */
+    const syncThrowingReturn = (list: StreamEvent[], failure?: Error): AsyncIterable<StreamEvent> => ({
+      [Symbol.asyncIterator]() {
+        return {
+          async next() {
+            const value = list.shift();
+            if (value) return { value, done: false };
+            if (failure) throw failure;
+            return { value: undefined, done: true };
+          },
+          return(): Promise<IteratorResult<StreamEvent>> {
+            throw new Error("後始末に失敗", { cause: new Error(SECRET) });
+          },
+        };
+      },
+    });
+
+    async function readSecondAfterWait(res: Response) {
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      await reader.read();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const second = await reader.read();
+      return decoder.decode(second.value);
+    }
+
+    it("done のあとで return がその場で例外を投げても、未読の done は読める", async () => {
+      const spy = quietErrors();
+      const res = await streamRoute(stream, async () => syncThrowingReturn([{ type: "tick", n: 1 }, { type: "done" }]))(req());
+      expect(await readSecondAfterWait(res)).toContain('"done"');
+      spy.mockRestore();
+    });
+
+    it("途中のエラーで終えるときに return がその場で例外を投げても、未読の error は読める", async () => {
+      const spy = quietErrors();
+      const res = await streamRoute(stream, async () => syncThrowingReturn([{ type: "tick", n: 1 }], new AiError("AI_TIMEOUT", "時間切れ")))(req());
+      expect(await readSecondAfterWait(res)).toContain('"AI_TIMEOUT"');
+      spy.mockRestore();
+    });
+
+    it("後始末の失敗のログには、例外オブジェクト（原因に入力を含みうる）を渡さず、固定のメッセージだけを出す", async () => {
+      const spy = quietErrors();
+      const res = await streamRoute(stream, async () => syncThrowingReturn([{ type: "tick", n: 1 }, { type: "done" }]))(req());
+      await readSecondAfterWait(res);
+      const args = spy.mock.calls.flat();
+      expect(args.length).toBeGreaterThan(0);
+      for (const arg of args) {
+        expect(arg).not.toBeInstanceOf(Error);
+        expect(String(arg)).not.toContain(SECRET);
+      }
+      spy.mockRestore();
+    });
+  });
+
   it("途中のエラーで終えるときも、未読の error イベントは後始末の失敗で失われない", async () => {
     const spy = quietErrors();
     const iterable: AsyncIterable<StreamEvent> = {
