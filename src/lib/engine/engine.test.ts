@@ -32,6 +32,11 @@ describe("validateCandidate", () => {
     const issues = validateCandidate(sampleState(), samplePersona(), candidate({ requiresPlayerDecision: true, decisionQuestion: null }));
     expect(issues.map((i) => i.code)).toEqual(["DECISION_QUESTION_MISSING"]);
     expect(validateCandidate(sampleState(), samplePersona(), candidate({ requiresPlayerDecision: false, decisionQuestion: null }))).toEqual([]);
+    // 空白だけの問いも、問いが無いのと同じ
+    for (const blank of [" ", "　\n\t"]) {
+      const blankIssues = validateCandidate(sampleState(), samplePersona(), candidate({ requiresPlayerDecision: true, decisionQuestion: blank }));
+      expect(blankIssues.map((i) => i.code), JSON.stringify(blank)).toEqual(["DECISION_QUESTION_MISSING"]);
+    }
   });
 
   it("知る経緯のない事実を前提にした候補を弾く（研究機関が能力を知っている等）", () => {

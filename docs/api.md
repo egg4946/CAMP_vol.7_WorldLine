@@ -112,14 +112,14 @@ queued（待ちがあるときだけ）→ simulating → action_resolved → ev
 ```
 
 - ストリームは **必ず `done` か `error` で終わる**。どちらも来ずに切れたら、通信が途切れたものとして扱う（`streamApi()` は `STREAM_INTERRUPTED` を投げる）
-- リクエストの検証や存在確認の失敗は、ストリームを始めずに通常のJSONエラーで返る
+- リクエストの検証や存在確認の失敗（`VALIDATION_ERROR`・`NOT_FOUND`・`CONFLICT`・`REQUEST_IN_PROGRESS`）は、ストリームを始めずに通常のJSONエラーで返る。**ストリームの途中の `error` イベントは、AIのエラー（`AI_BUSY` など）と `INTERNAL_ERROR` だけ**（それ以外のコードが届いたら、画面は `INVALID_RESPONSE`）
 - サーバーは、クライアントが切断したらAIの処理も止める（ハンドラーは `request.signal` を `WorldLineAi` に渡す）
 - `action_resolved` の成否（`success` / `partial` / `failure`）は、プログラムが数値から抽選で決めたもの（例外：世界のルールに反する自由入力は、抽選せずに `failure`）。保存されたターンでも、出来事の履歴（`eventHistory[].outcome`）から読み取れる
 - 途中のイベントは `done` が届くまで未確定として表示する（サーバーはターンを保存してから `done` を送る）
 
 ### 再送と分岐（`requestId`）
 
-照合のキーは **「世界線・進める元のターン・`requestId`」の組**。「内容が同じ」とは、`action` と `timeSkip` が同じこと（`timeSkip` の省略は `"day"` と同じとみなす）。`REQUEST_IN_PROGRESS` はストリームを始める前の409だけで返り、ストリームの `error` イベントには出ない（出たら画面は `INVALID_RESPONSE`）。
+照合のキーは **「世界線・進める元のターン・`requestId`」の組**。「内容が同じ」とは、`action` と `timeSkip` が同じこと（`timeSkip` の省略は `"day"` と同じとみなす）。`REQUEST_IN_PROGRESS` と `CONFLICT` は、ストリームを始める前の409だけで返る。
 
 | 状況 | 返るもの | 画面の動き |
 |---|---|---|

@@ -34,7 +34,7 @@
 | Task 4 | `ActionKind`・`ActionApproach`・`ActionIntent`（`feasible` なし）・`ActionInterpretation` | `ActionOutcome` と `action.ts` のすべて |
 | Task 5 | なし | すべて（`TimeSkip` は `src/contracts/schemas.ts` にあるまま使ってよい。移すのは任意） |
 | Task 6 | `Choice.intent`（必須）・`EventCandidate.decisionQuestion`・`buildSimulationOutputSchema` の `decisionQuestion`・プロンプトの `decisionQuestion` の指示・`ActionInterpretationOutput`・mock の選択肢の行動の形と決断の問い | 動的なスキーマ（`buildActionIntentSchema`・`buildChoicesOutputSchema`・`buildInterpretationSchema`・タネつきの `buildSimulationOutputSchema`）・`validateCandidate` の `OUT_OF_SEED`（`DECISION_QUESTION_MISSING` は済み）・`WorldLineAi` の変更・`llm.ts`・プロンプト・`try-simulation.mts` |
-| Task 7 | `TurnStreamEvent` の `action_resolved`・`WorldNodeSummary.eventTitle` の説明・`PublicWorldState`（`WorldNode.state`）・公開用の選択肢（`WorldNode.choices` は `intent` なし）・`AdvanceRequest.requestId`・`REQUEST_IN_PROGRESS`（ストリームを始める前の409だけ。`preStreamOnlyErrors`）・`docs/api.md` のストリームと再送の説明 | `runTurn` とそのテスト・`action_resolved` を含むストリームの `client.test.ts` |
+| Task 7 | `TurnStreamEvent` の `action_resolved`・`WorldNodeSummary.eventTitle` の説明・`PublicWorldState`（`WorldNode.state`）・公開用の選択肢（`WorldNode.choices` は `intent` なし）・`AdvanceRequest.requestId`・開始前にだけ返すエラー（`VALIDATION_ERROR`・`NOT_FOUND`・`CONFLICT`・`REQUEST_IN_PROGRESS`。`preStreamOnlyErrors`。ストリームの途中はAIのエラーと `INTERNAL_ERROR` だけ）・空白だけの決断の問いを落とす検証・`docs/api.md` のストリームと再送の説明 | `runTurn` とそのテスト・`action_resolved` を含むストリームの `client.test.ts` |
 
 API実装（範囲外）のときは、内部の `WorldState` を `PublicWorldState` に、内部の選択肢（`intent` つき）を公開用の選択肢に変換して返すこと。`intent` つきの選択肢はサーバー（DB）に保存し、`choiceId` から引いて `runTurn` に渡す（設計書 11章）。
 

@@ -167,6 +167,21 @@ describe("行動で未来が変わるターンの契約（設計書 2026-12-03�
     expect(TurnStreamEvent.safeParse({ type: "error", error: { code: "AI_BUSY", message: "x" } }).success).toBe(true);
   });
 
+  it("入力不正・対象なし・選択肢不在・再送の内容不一致（VALIDATION_ERROR・NOT_FOUND・CONFLICT）も開始前だけ。ストリームの途中はAIのエラーと内部エラーだけ", () => {
+    expect([...streamErrorCodesOf(endpoints.advanceWorldNode)].sort()).toEqual(
+      ["AI_BUSY", "AI_INVALID_OUTPUT", "AI_TIMEOUT", "AI_UNAVAILABLE", "INTERNAL_ERROR"].sort(),
+    );
+    for (const code of ["VALIDATION_ERROR", "NOT_FOUND", "CONFLICT"]) {
+      expect(errorCodesOf(endpoints.advanceWorldNode), code).toContain(code);
+      expect(TurnStreamEvent.safeParse({ type: "error", error: { code, message: "x" } }).success, code).toBe(false);
+    }
+  });
+
+  it("ストリームの error イベントのコードの一覧（Swagger）は、streamErrorCodesOf と一致する", () => {
+    const doc = JSON.parse(serializeOpenApiDocument()) as { components: { schemas: Record<string, { properties: { code: { enum: string[] } } }> } };
+    expect([...doc.components.schemas.StreamErrorBody.properties.code.enum].sort()).toEqual([...streamErrorCodesOf(endpoints.advanceWorldNode)].sort());
+  });
+
   it("ストリームに行動の結果（action_resolved）が届く", () => {
     expect(TurnStreamEvent.safeParse({ type: "action_resolved", action: { summary: "打ち明けた", level: "partial" } }).success).toBe(true);
     expect(TurnStreamEvent.safeParse({ type: "action_resolved", action: { summary: "打ち明けた", level: "great" } }).success).toBe(false);

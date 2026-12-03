@@ -40,7 +40,8 @@ export function validateCandidate(
   const personaFacts = new Map(persona.facts.map((f) => [f.id, f]));
 
   // 決断が必要な出来事で時間を止めるとき、何への決断かを残すため（設計書 6.6）
-  if (candidate.requiresPlayerDecision && candidate.decisionQuestion === null) {
+  // 空白だけの問いも、問いが無いのと同じに扱う
+  if (candidate.requiresPlayerDecision && !candidate.decisionQuestion?.trim()) {
     issues.push({ code: "DECISION_QUESTION_MISSING", message: "決断が必要な出来事に、主人公への問いが無い" });
   }
 

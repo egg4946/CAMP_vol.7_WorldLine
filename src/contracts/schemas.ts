@@ -347,18 +347,24 @@ export const TurnStreamEvent = z
     z.object({ type: z.literal("simulating") }),
     z.object({
       type: z.literal("action_resolved"),
-      action: z.object({ summary: z.string(), level: OutcomeLevel }).meta({ description: "プレイヤーの行動の結果（成否はプログラムが数値から抽選で決める）" }),
+      action: z.object({ summary: z.string(), level: OutcomeLevel }).meta({
+        description: "プレイヤーの行動の結果。成否はプログラムが数値から抽選で決める（例外：世界のルールに反する自由入力は、抽選せずに failure）",
+      }),
     }),
     z.object({
       type: z.literal("event_selected"),
       event: z.object({ id: Id, title: z.string(), category: EventCategory }),
     }),
     z.object({ type: z.literal("narrative_delta"), text: z.string().meta({ description: "物語の続き（順に連結して表示する）" }) }),
-    z.object({ type: z.literal("done"), node: WorldNode.meta({ description: "新しく作られたターン" }) }),
+    z.object({ type: z.literal("done"), node: WorldNode.meta({ description: "このリクエストのターン。通常は新しく作ったターン。保存済みの requestId の再送では、既存のターン" }) }),
     z.object({
       type: z.literal("error"),
-      // REQUEST_IN_PROGRESS はストリームを始める前の409だけで返す（再送処理に入れるように）。ストリームの途中では使わない
-      error: ApiErrorBody.extend({ code: ErrorCode.exclude(["REQUEST_IN_PROGRESS"]) }).meta({ id: "StreamErrorBody" }),
+      // 入力不正・対象なし・選択肢不在・再送の内容不一致・処理中は、ストリームを始める前のJSONでだけ返す
+      // （endpoints.advanceWorldNode の preStreamOnlyErrors と同じ一覧。テストで一致を確かめる）
+      error: ApiErrorBody.extend({ code: ErrorCode.exclude(["VALIDATION_ERROR", "NOT_FOUND", "CONFLICT", "REQUEST_IN_PROGRESS"]) }).meta({
+        id: "StreamErrorBody",
+        description: "ストリームの途中のエラー。AIのエラー（AI_BUSY など）と INTERNAL_ERROR だけ",
+      }),
     }),
   ])
   .meta({

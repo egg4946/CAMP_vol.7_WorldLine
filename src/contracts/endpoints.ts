@@ -215,7 +215,8 @@ export const endpoints = {
       status: 200,
       schema: TurnStreamEvent,
       terminalEventTypes: ["done", "error"],
-      preStreamOnlyErrors: ["REQUEST_IN_PROGRESS"],
+      // 入力不正・対象なし・選択肢不在・再送の内容不一致・処理中は、ストリームを始める前のJSONでだけ返す
+      preStreamOnlyErrors: ["VALIDATION_ERROR", "NOT_FOUND", "CONFLICT", "REQUEST_IN_PROGRESS"],
       description: "text/event-stream。各 data: 行が TurnStreamEvent のJSON。必ず done か error で終わる",
     },
     errors: ["NOT_FOUND", "CONFLICT", "REQUEST_IN_PROGRESS", ...AI_ERRORS],

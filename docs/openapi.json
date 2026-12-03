@@ -3378,9 +3378,6 @@
           "code": {
             "type": "string",
             "enum": [
-              "VALIDATION_ERROR",
-              "NOT_FOUND",
-              "CONFLICT",
               "AI_BUSY",
               "INTERNAL_ERROR",
               "AI_INVALID_OUTPUT",
@@ -3396,7 +3393,8 @@
         "required": [
           "code",
           "message"
-        ]
+        ],
+        "description": "ストリームの途中のエラー。AIのエラー（AI_BUSY など）と INTERNAL_ERROR だけ"
       },
       "Persona": {
         "type": "object",
@@ -4393,9 +4391,6 @@
           "code": {
             "type": "string",
             "enum": [
-              "VALIDATION_ERROR",
-              "NOT_FOUND",
-              "CONFLICT",
               "AI_BUSY",
               "INTERNAL_ERROR",
               "AI_INVALID_OUTPUT",
@@ -4412,7 +4407,8 @@
           "code",
           "message"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "description": "ストリームの途中のエラー。AIのエラー（AI_BUSY など）と INTERNAL_ERROR だけ"
       },
       "TurnStreamEvent": {
         "oneOf": [
@@ -4471,7 +4467,7 @@
                   "level"
                 ],
                 "additionalProperties": false,
-                "description": "プレイヤーの行動の結果（成否はプログラムが数値から抽選で決める）"
+                "description": "プレイヤーの行動の結果。成否はプログラムが数値から抽選で決める（例外：世界のルールに反する自由入力は、抽選せずに failure）"
               }
             },
             "required": [
@@ -4551,7 +4547,7 @@
                 "const": "done"
               },
               "node": {
-                "description": "新しく作られたターン",
+                "description": "このリクエストのターン。通常は新しく作ったターン。保存済みの requestId の再送では、既存のターン",
                 "$ref": "#/components/schemas/WorldNodeOutput"
               }
             },
