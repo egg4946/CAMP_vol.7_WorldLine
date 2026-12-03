@@ -87,7 +87,7 @@ export const endpoints = {
     params: PersonaPath,
     body: UpdatePersonaRequest,
     response: { kind: "json", status: 200, schema: Persona, description: "変更後の人物像" },
-    errors: ["NOT_FOUND"],
+    errors: ["NOT_FOUND", "CONFLICT"],
   }),
   inferPersonaFacts: defineEndpoint({
     id: "inferPersonaFacts",
@@ -217,7 +217,7 @@ export const endpoints = {
       terminalEventTypes: ["done", "error"],
       description: "text/event-stream。各 data: 行が TurnStreamEvent のJSON。必ず done か error で終わる",
     },
-    errors: ["NOT_FOUND", "CONFLICT", ...AI_ERRORS],
+    errors: ["NOT_FOUND", "CONFLICT", "REQUEST_IN_PROGRESS", ...AI_ERRORS],
   }),
 } as const;
 

@@ -6,14 +6,26 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { ChoicesOutput, InitialWorldOutput } from "./ai";
+import { ActionInterpretationOutput, ChoicesOutput, InitialWorldOutput } from "./ai";
 import type { EndpointDefinition } from "./endpoint";
 import { endpoints } from "./endpoints";
 import { serializeOpenApiDocument } from "./openapi";
 import { findRouteContractViolations, scanRouteExports } from "./route-scan";
-import { AdvanceRequest, Id, UpdatePersonaRequest } from "./schemas";
+import { ERROR_STATUS } from "./errors";
+import { errorCodesOf } from "./endpoint";
+import {
+  AdvanceRequest,
+  CreatePersonaRequest,
+  Id,
+  PublicWorldState,
+  TurnStreamEvent,
+  UpdatePersonaRequest,
+  WorldNode,
+} from "./schemas";
 
 const root = path.resolve(import.meta.dirname, "../..");
+const REQUEST_ID = "6f1c2b9e-3c1a-4c55-9a3e-2f6d8b7a1c40";
+const intent = { kind: "talk", targetCharacterId: null, factId: null, approach: "normal", summary: "話しかける" } as const;
 const all = Object.entries(endpoints as Record<string, EndpointDefinition>);
 
 describe("endpoints（契約の登録内容）", () => {
@@ -75,25 +87,92 @@ describe("AIの出力とAPIの入力がつながる", () => {
     const outputs = [
       ChoicesOutput.parse({
         choices: [
-          { id: "a", label: "A", kind: "persona_aligned" },
-          { id: "x".repeat(100), label: "B", kind: "unexpected" },
+          { id: "a", label: "A", kind: "persona_aligned", intent },
+          { id: "x".repeat(100), label: "B", kind: "unexpected", intent },
         ],
       }).choices,
     ];
     for (const choices of outputs) {
-      for (const c of choices) expect(AdvanceRequest.safeParse({ action: { type: "choice", choiceId: c.id } }).success, c.id).toBe(true);
+      for (const c of choices) expect(AdvanceRequest.safeParse({ requestId: REQUEST_ID, action: { type: "choice", choiceId: c.id } }).success, c.id).toBe(true);
     }
   });
 
   it("空のID・重複したIDの選択肢はAI出力の時点で拒否する", () => {
     const bad = [
-      [{ id: "", label: "A", kind: "persona_aligned" }, { id: "b", label: "B", kind: "unexpected" }],
-      [{ id: "same", label: "A", kind: "persona_aligned" }, { id: "same", label: "B", kind: "unexpected" }],
+      [{ id: "", label: "A", kind: "persona_aligned", intent }, { id: "b", label: "B", kind: "unexpected", intent }],
+      [{ id: "same", label: "A", kind: "persona_aligned", intent }, { id: "same", label: "B", kind: "unexpected", intent }],
     ];
     for (const choices of bad) {
       expect(ChoicesOutput.safeParse({ choices }).success).toBe(false);
       expect(InitialWorldOutput.shape.choices.safeParse(choices).success).toBe(false);
     }
+  });
+});
+
+describe("行動で未来が変わるターンの契約（設計書 2026-12-03）", () => {
+  it("選択肢は行動の形（intent）を必ず持つ。feasible は選択肢には無い", () => {
+    const choices = [
+      { id: "a", label: "A", kind: "persona_aligned" },
+      { id: "b", label: "B", kind: "unexpected" },
+    ];
+    expect(ChoicesOutput.safeParse({ choices }).success).toBe(false);
+    const withIntent = choices.map((c) => ({ ...c, intent: { ...intent, feasible: false } }));
+    const parsed = ChoicesOutput.parse({ choices: withIntent });
+    expect(parsed.choices[0].intent).not.toHaveProperty("feasible");
+  });
+
+  it("自由入力の読み替えの出力は { intent, feasible }", () => {
+    expect(ActionInterpretationOutput.safeParse({ intent, feasible: true }).success).toBe(true);
+    expect(ActionInterpretationOutput.safeParse({ ...intent, feasible: true }).success).toBe(false);
+  });
+
+  it("初期世界のAI出力には数値を含めない（登場人物の信頼・主人公の数値はプログラムが決める）", () => {
+    const character = InitialWorldOutput.shape.characters.element;
+    expect(Object.keys(character.shape)).not.toContain("trust");
+    expect(Object.keys(character.shape)).not.toContain("registeredPersonId");
+    expect(Object.keys(InitialWorldOutput.shape.protagonist.shape)).not.toContain("stats");
+  });
+
+  it("身近な人：呼び名は20文字まで、省略すると []、更新で同じIDが2回・未知の項目があれば拒否", () => {
+    const base = { occupation: "大学生", interests: ["ゲーム"], values: ["自由"] };
+    expect(CreatePersonaRequest.parse(base).people).toEqual([]);
+    const person = { nickname: "タク", relation: "friend", note: "お調子者" };
+    expect(CreatePersonaRequest.safeParse({ ...base, people: [person] }).success).toBe(true);
+    expect(CreatePersonaRequest.safeParse({ ...base, people: [{ ...person, nickname: "あ".repeat(21) }] }).success).toBe(false);
+    expect(CreatePersonaRequest.safeParse({ ...base, people: [{ ...person, realName: "山田太郎" }] }).success).toBe(false);
+    expect(UpdatePersonaRequest.safeParse({ people: [] }).success).toBe(true);
+    expect(UpdatePersonaRequest.safeParse({ people: [{ ...person, id: "p-1" }, { ...person, id: "p-1" }] }).success).toBe(false);
+    expect(UpdatePersonaRequest.safeParse({ people: [{ ...person, id: "x".repeat(91) }] }).success).toBe(false);
+  });
+
+  it("ターンを進めるリクエストは requestId（UUID）を必ず持つ", () => {
+    const action = { type: "free_text", text: "様子を見る" };
+    expect(AdvanceRequest.safeParse({ action }).success).toBe(false);
+    expect(AdvanceRequest.safeParse({ requestId: "abc", action }).success).toBe(false);
+    expect(AdvanceRequest.safeParse({ requestId: REQUEST_ID, action }).success).toBe(true);
+  });
+
+  it("再送のエラー：REQUEST_IN_PROGRESS（409・再試行してよい）はターンのAPIだけ、CONFLICT は人物像の更新でも返る", () => {
+    expect(ERROR_STATUS.REQUEST_IN_PROGRESS).toBe(409);
+    expect(errorCodesOf(endpoints.advanceWorldNode)).toEqual(expect.arrayContaining(["REQUEST_IN_PROGRESS", "CONFLICT"]));
+    expect(errorCodesOf(endpoints.createPersona)).not.toContain("REQUEST_IN_PROGRESS");
+    expect(errorCodesOf(endpoints.updatePersona)).toContain("CONFLICT");
+  });
+
+  it("ストリームに行動の結果（action_resolved）が届く", () => {
+    expect(TurnStreamEvent.safeParse({ type: "action_resolved", action: { summary: "打ち明けた", level: "partial" } }).success).toBe(true);
+    expect(TurnStreamEvent.safeParse({ type: "action_resolved", action: { summary: "打ち明けた", level: "great" } }).success).toBe(false);
+  });
+
+  it("ターンが返す状態は公開用（観測者に見せない内部の材料を含まない）", () => {
+    expect(WorldNode.shape.state).toBe(PublicWorldState);
+    const keys = Object.keys(PublicWorldState.shape);
+    for (const hidden of ["threads", "facts"]) expect(keys, hidden).not.toContain(hidden);
+    for (const shown of ["protagonist", "characters", "bonds", "eventHistory", "pendingDecision", "currentDate"]) expect(keys, shown).toContain(shown);
+    const characterKeys = Object.keys(PublicWorldState.shape.characters.element.shape);
+    for (const hidden of ["knownFactIds", "goals", "memories"]) expect(characterKeys, hidden).not.toContain(hidden);
+    expect(characterKeys).toContain("trust");
+    expect(Object.keys(PublicWorldState.shape.protagonist.shape)).toContain("stats");
   });
 });
 

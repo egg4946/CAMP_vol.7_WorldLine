@@ -14,9 +14,17 @@ import {
   EventCategory,
   PersonaFact as DomainPersonaFact,
   PersonaFactCategory,
+  RelationKind as DomainRelationKind,
+  RegisteredPerson as DomainRegisteredPerson,
   StoryPreference as DomainStoryPreference,
   UserPersona,
   WorldState as DomainWorldState,
+  Character as DomainCharacter,
+  Protagonist as DomainProtagonist,
+  PendingDecision as DomainPendingDecision,
+  Bond as DomainBond,
+  EventRecord as DomainEventRecord,
+  OutcomeLevel as DomainOutcomeLevel,
 } from "@/lib/engine/schema";
 import { ApiErrorBody } from "./errors";
 
@@ -79,12 +87,45 @@ export const Persona = z
   })
   .meta({ id: "Persona", description: "現実のユーザー。ゲーム内の主人公の変化はここに書き戻さない" });
 
+export const RelationKind = DomainRelationKind.meta({
+  id: "RelationKind",
+  description: "主人公との関係の区分：friend（友人）/ school_work（同じ学校や職場）/ family（家族）/ partner（恋人）/ senior_junior（先輩後輩）/ other（その他）",
+});
+
+export const RegisteredPerson = DomainRegisteredPerson.meta({
+  id: "RegisteredPerson",
+  description: "自分で登録した身近な人。実名ではなく呼び名で登録する。登録の変更は、作成済みの世界線には反映しない",
+});
+
+/** 身近な人の入力（作成・更新共通）。呼び名とひとことは前後の空白を除いてから検証する */
+const PersonInputFields = {
+  nickname: z.string().trim().min(1).max(20).meta({ description: "呼び名（あだ名や「友人A」など。実名は書かない）", example: "タク" }),
+  relation: RelationKind,
+  note: z.string().trim().max(100).default("").meta({ description: "ひとこと特徴", example: "お調子者" }),
+};
+
+/** IDが重複していないこと（身近な人の更新で、同じ人を2回指定しない） */
+function hasUniquePersonIds(people: ReadonlyArray<{ id?: string }>): boolean {
+  const ids = people.flatMap((p) => (p.id === undefined ? [] : [p.id]));
+  return new Set(ids).size === ids.length;
+}
+
 const PersonaProfileFields = {
   occupation: z.string().trim().min(1).max(50).meta({ example: "大学生" }),
   interests: z.array(z.string().trim().min(1).max(30)).min(1).max(10).meta({ example: ["ゲーム", "プログラミング"] }),
   values: z.array(z.string().trim().min(1).max(30)).min(1).max(5).meta({ example: ["自由", "仲間"] }),
   dailyLife: z.string().trim().max(500).meta({ example: "授業とチーム開発の課題に追われている" }),
   storyPreference: StoryPreference,
+  people: z
+    .array(
+      z.strictObject({
+        id: DomainRegisteredPerson.shape.id.optional().meta({ description: "既存の人を更新するときだけ付ける（無ければ新規）。その人物像に無いIDは CONFLICT" }),
+        ...PersonInputFields,
+      }),
+    )
+    .max(8)
+    .refine(hasUniquePersonIds, { message: "同じ人（id）が2回指定されています" })
+    .meta({ description: "身近な人の一覧（最大8人）。送った一覧で置き換える：省略すると変えない、[] なら全員消す" }),
 };
 
 export const CreatePersonaRequest = z
@@ -92,6 +133,11 @@ export const CreatePersonaRequest = z
     ...PersonaProfileFields,
     dailyLife: PersonaProfileFields.dailyLife.default(""),
     storyPreference: PersonaProfileFields.storyPreference.default({ realism: 70, surprise: 50, conflict: 40 }),
+    people: z
+      .array(z.strictObject(PersonInputFields))
+      .max(8)
+      .default([])
+      .meta({ description: "身近な人（最大8人）。呼び名で登録する（実名は書かない）" }),
   })
   .meta({ id: "CreatePersonaRequest" });
 
@@ -171,10 +217,32 @@ export const CreateWorldRequest = z
 
 // ───── 世界線とターン ─────
 
-export const WorldState = DomainWorldState.meta({
-  id: "WorldState",
-  description: "その時点の世界の状態のスナップショット（ゲーム内の主人公・登場人物・事実・出来事の履歴・伏線）",
-});
+/** 内部の世界の状態（サーバーとDBの中だけで使う。APIでは返さない） */
+export const WorldState = DomainWorldState;
+
+export const OutcomeLevel = DomainOutcomeLevel.meta({ id: "OutcomeLevel", description: "行動の結果：success（成功）/ partial（一部成功）/ failure（失敗）" });
+
+/**
+ * プレイヤーに返す世界の状態（設計書 11章）。プレイヤーは「観測者」として、描写された場面はすべて見られる。
+ * 隠すのは、まだ描写されていない内部の材料だけ：伏線（threads）・事実の一覧（facts）・登場人物が知っている事実のID・目的・記憶。
+ */
+export const PublicWorldState = z
+  .object({
+    turn: DomainWorldState.shape.turn,
+    currentDate: DomainWorldState.shape.currentDate,
+    premise: DomainWorldState.shape.premise,
+    protagonist: DomainProtagonist,
+    rules: DomainWorldState.shape.rules,
+    characters: z.array(DomainCharacter.omit({ knownFactIds: true, goals: true, memories: true })),
+    bonds: z.array(DomainBond),
+    eventHistory: z.array(DomainEventRecord.extend({ outcome: OutcomeLevel.nullable() })),
+    pendingDecision: DomainPendingDecision.nullable().meta({ description: "決断が必要な出来事で時間が止まったとき、何への決断か。次の選択肢はこれに答える" }),
+  })
+  .meta({
+    id: "PublicWorldState",
+    description:
+      "プレイヤーに見せる世界の状態（主人公の数値・登場人物と信頼・親しさ・出来事の履歴と成否・保留中の決断）。内部の材料（伏線・事実の一覧・登場人物の知識・目的・記憶）は含まない",
+  });
 
 export const Choice = DomainChoice.meta({
   id: "Choice",
@@ -202,7 +270,7 @@ export const WorldNode = z
     worldId: Id,
     parentId: Id.nullable().meta({ description: "最初のターンはnull" }),
     turn: z.number().int().min(0),
-    state: WorldState,
+    state: PublicWorldState,
     narrative: z.string().meta({ description: "このターンの物語（最初のターンは導入文）" }),
     choices: ChoiceList.meta({ description: "次の行動の選択肢（2〜4件、IDは重複しない）" }),
     choiceTaken: ChoiceTaken.nullable(),
@@ -216,7 +284,7 @@ export const WorldNodeSummary = z
     parentId: Id.nullable(),
     turn: z.number().int().min(0),
     currentDate: z.string().meta({ description: "ゲーム内の日時（ISO 8601）" }),
-    eventTitle: z.string().nullable().meta({ description: "このターンで起きた出来事。最初のターンはnull" }),
+    eventTitle: z.string().nullable().meta({ description: "このターンで起きた世界の出来事のタイトル。無ければ行動の要約。最初のターンはnull" }),
     choiceTaken: ChoiceTaken.nullable(),
     createdAt: DateTime,
   })
@@ -251,6 +319,10 @@ export const WorldDetail = z
 
 export const AdvanceRequest = z
   .strictObject({
+    requestId: z.uuid().meta({
+      description:
+        "画面が作る一意なID（UUID）。同じ requestId の再送は、保存済みなら既存のターンを done だけのストリームで返し、処理中なら REQUEST_IN_PROGRESS、内容が違えば CONFLICT。失敗・切断で保存されなかった場合は同じ requestId で再試行してよい。分岐させるときは新しい requestId を使う",
+    }),
     action: z.discriminatedUnion("type", [
       z.strictObject({ type: z.literal("choice"), choiceId: Id.meta({ description: "進める元のターンの choices に含まれるID" }) }),
       z.strictObject({ type: z.literal("free_text"), text: z.string().trim().min(1).max(200) }),
@@ -264,6 +336,10 @@ export const TurnStreamEvent = z
     z.object({ type: z.literal("queued"), position: z.number().int().min(1).meta({ description: "自分の前に待っている数+1" }) }),
     z.object({ type: z.literal("simulating") }),
     z.object({
+      type: z.literal("action_resolved"),
+      action: z.object({ summary: z.string(), level: OutcomeLevel }).meta({ description: "プレイヤーの行動の結果（成否はプログラムが数値から抽選で決める）" }),
+    }),
+    z.object({
       type: z.literal("event_selected"),
       event: z.object({ id: Id, title: z.string(), category: EventCategory }),
     }),
@@ -275,7 +351,8 @@ export const TurnStreamEvent = z
     id: "TurnStreamEvent",
     description: [
       "Server-Sent Eventsの各 `data:` 行のJSON（本文全体ではなく、1イベント分）。届く順序：",
-      "queued（待ちがある場合のみ）→ simulating → event_selected → narrative_delta（複数回）→ done",
+      "queued（待ちがある場合のみ）→ simulating → action_resolved → event_selected（世界の出来事が起きたときだけ）→ narrative_delta（複数回）→ done",
+      "保存済みの requestId の再送では、ほかのイベントは無く done だけが届く。",
       "ストリームは必ず done か error で終わる。どちらも届かずに切れた場合は通信が途切れたものとして扱う。",
     ].join("\n"),
   });

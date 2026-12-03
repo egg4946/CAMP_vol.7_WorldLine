@@ -5,6 +5,24 @@ import { SimulationOutput, WorldState, type EventCategory } from "./schema";
 import { computeScores, scoreCandidate, seededRng, selectEvent } from "./scoring";
 import { validateCandidate } from "./validate";
 
+describe("WorldState の形（行動で未来が変わるターン）", () => {
+  it("主人公の数値・信頼・親しさ・保留中の決断・記録の成否を持ち、数値は0〜100の整数", () => {
+    const state = WorldState.parse(sampleState());
+    expect(Object.keys(state.protagonist.stats).sort()).toEqual(["mastery", "morale", "reputation", "stamina"]);
+    expect(state.pendingDecision).toBeNull();
+    expect(state.eventHistory.every((e) => e.outcome === null)).toBe(true);
+    const broken = sampleState();
+    broken.protagonist.stats.stamina = 101;
+    expect(WorldState.safeParse(broken).success).toBe(false);
+    broken.protagonist.stats.stamina = 50.5;
+    expect(WorldState.safeParse(broken).success).toBe(false);
+  });
+
+  it("イベント候補は決断の問い（decisionQuestion）を持てる", () => {
+    expect(SimulationOutput.safeParse({ candidates: [candidate({ requiresPlayerDecision: true, decisionQuestion: "友人Aに話すか？" })] }).success).toBe(true);
+  });
+});
+
 describe("validateCandidate", () => {
   it("整合した候補は問題なし", () => {
     expect(validateCandidate(sampleState(), samplePersona(), candidate())).toEqual([]);
@@ -122,6 +140,7 @@ describe("computeScores（候補の中身から採点する。AIの自己評価�
     summary: id,
     category,
     causeEventIds: [],
+    outcome: null,
   });
 
   describe("主人公らしさ（P）", () => {

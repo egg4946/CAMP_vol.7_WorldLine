@@ -40,7 +40,7 @@ const advance = (chunks: string[]) => {
   return collect(
     streamApi(endpoints.advanceWorldNode, {
       params: { worldId: "w1", nodeId: "n1" },
-      body: { action: { type: "free_text", text: "様子を見る" } },
+      body: { requestId: "6f1c2b9e-3c1a-4c55-9a3e-2f6d8b7a1c40", action: { type: "free_text", text: "様子を見る" } },
     }),
   );
 };
@@ -53,6 +53,7 @@ const persona = {
   dailyLife: "",
   facts: [],
   storyPreference: { realism: 70, surprise: 50, conflict: 40 },
+  people: [],
   createdAt: "2026-12-01T00:00:00.000Z",
   updatedAt: "2026-12-01T00:00:00.000Z",
 };
@@ -184,17 +185,23 @@ describe("streamApi", () => {
       turn: 1,
       currentDate: "2026-12-03T00:00:00+09:00",
       premise: "p",
-      protagonist: { occupation: "大学生", money: null, abilities: [], currentGoals: [] },
+      protagonist: {
+        occupation: "大学生",
+        money: null,
+        abilities: [],
+        currentGoals: [],
+        stats: { stamina: 50, morale: 50, reputation: 50, mastery: 50 },
+      },
       rules: [],
-      facts: [],
       characters: [],
+      bonds: [],
       eventHistory: [],
-      threads: [],
+      pendingDecision: null,
     },
     narrative: "…",
     choices: [
-      { id: "c1", label: "A", kind: "persona_aligned" },
-      { id: "c2", label: "B", kind: "unexpected" },
+      { id: "c1", label: "A", kind: "persona_aligned", intent: { kind: "rest", targetCharacterId: null, factId: null, approach: "careful", summary: "休む" } },
+      { id: "c2", label: "B", kind: "unexpected", intent: { kind: "other", targetCharacterId: null, factId: null, approach: "bold", summary: "動く" } },
     ],
     choiceTaken: { type: "free_text", text: "様子を見る" },
     createdAt: "2026-12-01T00:00:00.000Z",
@@ -217,7 +224,7 @@ describe("streamApi", () => {
     const error = await (async () => {
       for await (const e of streamApi(endpoints.advanceWorldNode, {
         params: { worldId: "w1", nodeId: "n1" },
-        body: { action: { type: "free_text", text: "x" } },
+        body: { requestId: "6f1c2b9e-3c1a-4c55-9a3e-2f6d8b7a1c40", action: { type: "free_text", text: "x" } },
       })) {
         got.push(e.type);
       }
@@ -262,7 +269,7 @@ describe("streamApi", () => {
   it("Content-Type が text/event-stream でなければ INVALID_RESPONSE", async () => {
     stubFetch(Response.json({}));
     await expect(
-      collect(streamApi(endpoints.advanceWorldNode, { params: { worldId: "w", nodeId: "n" }, body: { action: { type: "free_text", text: "x" } } })),
+      collect(streamApi(endpoints.advanceWorldNode, { params: { worldId: "w", nodeId: "n" }, body: { requestId: "6f1c2b9e-3c1a-4c55-9a3e-2f6d8b7a1c40", action: { type: "free_text", text: "x" } } })),
     ).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
   });
 
@@ -270,14 +277,14 @@ describe("streamApi", () => {
     const body = JSON.stringify({ error: { code: "CONFLICT", message: "その選択肢はありません" } });
     stubFetch(new Response(body, { status: 409, headers: { "Content-Type": "text/plain" } }));
     await expect(
-      collect(streamApi(endpoints.advanceWorldNode, { params: { worldId: "w", nodeId: "n" }, body: { action: { type: "free_text", text: "x" } } })),
+      collect(streamApi(endpoints.advanceWorldNode, { params: { worldId: "w", nodeId: "n" }, body: { requestId: "6f1c2b9e-3c1a-4c55-9a3e-2f6d8b7a1c40", action: { type: "free_text", text: "x" } } })),
     ).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
   });
 
   it("ストリーム開始前のエラー（JSON）は、契約のコードで失敗する", async () => {
     stubFetch(Response.json({ error: { code: "CONFLICT", message: "その選択肢はありません" } }, { status: 409 }));
     await expect(
-      collect(streamApi(endpoints.advanceWorldNode, { params: { worldId: "w", nodeId: "n" }, body: { action: { type: "choice", choiceId: "x" } } })),
+      collect(streamApi(endpoints.advanceWorldNode, { params: { worldId: "w", nodeId: "n" }, body: { requestId: "6f1c2b9e-3c1a-4c55-9a3e-2f6d8b7a1c40", action: { type: "choice", choiceId: "x" } } })),
     ).rejects.toMatchObject({ code: "CONFLICT", status: 409 });
   });
 });

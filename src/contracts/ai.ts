@@ -7,7 +7,7 @@
  * 実際にLLMへ渡すときは buildSimulationOutputSchema() でID欄を実在IDに絞ったものを使う。
  */
 import { z } from "zod";
-import { Character, ChoiceList, PersonaFactCategory, Protagonist, WorldFact } from "@/lib/engine/schema";
+import { ActionInterpretation, Character, ChoiceList, PersonaFactCategory, Protagonist, WorldFact } from "@/lib/engine/schema";
 
 /** 人物像の推測（「AIが理解したあなた」）。新しく推測できることが無ければ空でよい */
 export const PersonaInferenceOutput = z.object({
@@ -41,8 +41,10 @@ export type WorldSetupOutput = z.infer<typeof WorldSetupOutput>;
 
 /** 世界線の初期状態（主人公・登場人物・事実・導入文・最初の選択肢） */
 export const InitialWorldOutput = z.object({
-  protagonist: Protagonist,
-  characters: z.array(Character).min(1).max(5),
+  /** 主人公の数値（stats）はプログラムが決めるので、AIには出させない */
+  protagonist: Protagonist.omit({ stats: true }),
+  /** 身近な人以外の、追加の登場人物。信頼などの数値はプログラムが決めるので、AIには出させない */
+  characters: z.array(Character.omit({ trust: true, registeredPersonId: true })).min(1).max(5),
   facts: z.array(WorldFact).max(10),
   openingNarrative: z.string().min(1).max(2000),
   choices: ChoiceList,
@@ -54,3 +56,7 @@ export const ChoicesOutput = z.object({
   choices: ChoiceList,
 });
 export type ChoicesOutput = z.infer<typeof ChoicesOutput>;
+
+/** 自由入力の読み替え（行動の形と、世界のルールに反するか）。実際に生成するときは、ID欄を実在IDに絞ったスキーマを使う */
+export const ActionInterpretationOutput = ActionInterpretation;
+export type ActionInterpretationOutput = z.infer<typeof ActionInterpretationOutput>;

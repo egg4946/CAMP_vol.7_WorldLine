@@ -262,6 +262,42 @@
               }
             }
           },
+          "409": {
+            "description": "CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CONFLICT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
           "500": {
             "description": "INTERNAL_ERROR",
             "content": {
@@ -2165,7 +2201,7 @@
             }
           },
           "409": {
-            "description": "CONFLICT",
+            "description": "CONFLICT / REQUEST_IN_PROGRESS",
             "content": {
               "application/json": {
                 "schema": {
@@ -2177,7 +2213,8 @@
                         "code": {
                           "type": "string",
                           "enum": [
-                            "CONFLICT"
+                            "CONFLICT",
+                            "REQUEST_IN_PROGRESS"
                           ]
                         },
                         "message": {
@@ -2436,6 +2473,39 @@
               "conflict": 40
             },
             "$ref": "#/components/schemas/StoryPreference"
+          },
+          "people": {
+            "default": [],
+            "description": "身近な人（最大8人）。呼び名で登録する（実名は書かない）",
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "nickname": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 20,
+                  "description": "呼び名（あだ名や「友人A」など。実名は書かない）",
+                  "example": "タク"
+                },
+                "relation": {
+                  "$ref": "#/components/schemas/RelationKind"
+                },
+                "note": {
+                  "default": "",
+                  "description": "ひとこと特徴",
+                  "example": "お調子者",
+                  "type": "string",
+                  "maxLength": 100
+                }
+              },
+              "required": [
+                "nickname",
+                "relation"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -2470,6 +2540,18 @@
           "conflict"
         ],
         "description": "物語の雰囲気（各0〜100）。realism=リアリティ、surprise=意外性、conflict=困難や葛藤の多さ"
+      },
+      "RelationKind": {
+        "type": "string",
+        "enum": [
+          "friend",
+          "school_work",
+          "family",
+          "partner",
+          "senior_junior",
+          "other"
+        ],
+        "description": "主人公との関係の区分：friend（友人）/ school_work（同じ学校や職場）/ family（家族）/ partner（恋人）/ senior_junior（先輩後輩）/ other（その他）"
       },
       "UpdatePersonaRequest": {
         "type": "object",
@@ -2515,6 +2597,44 @@
           },
           "storyPreference": {
             "$ref": "#/components/schemas/StoryPreference"
+          },
+          "people": {
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "description": "既存の人を更新するときだけ付ける（無ければ新規）。その人物像に無いIDは CONFLICT",
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 90
+                },
+                "nickname": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 20,
+                  "description": "呼び名（あだ名や「友人A」など。実名は書かない）",
+                  "example": "タク"
+                },
+                "relation": {
+                  "$ref": "#/components/schemas/RelationKind"
+                },
+                "note": {
+                  "default": "",
+                  "description": "ひとこと特徴",
+                  "example": "お調子者",
+                  "type": "string",
+                  "maxLength": 100
+                }
+              },
+              "required": [
+                "nickname",
+                "relation"
+              ],
+              "additionalProperties": false
+            },
+            "description": "身近な人の一覧（最大8人）。送った一覧で置き換える：省略すると変えない、[] なら全員消す"
           }
         },
         "additionalProperties": false,
@@ -2707,6 +2827,12 @@
       "AdvanceRequest": {
         "type": "object",
         "properties": {
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "description": "画面が作る一意なID（UUID）。同じ requestId の再送は、保存済みなら既存のターンを done だけのストリームで返し、処理中なら REQUEST_IN_PROGRESS、内容が違えば CONFLICT。失敗・切断で保存されなかった場合は同じ requestId で再試行してよい。分岐させるときは新しい requestId を使う"
+          },
           "action": {
             "oneOf": [
               {
@@ -2757,6 +2883,7 @@
           }
         },
         "required": [
+          "requestId",
           "action"
         ],
         "additionalProperties": false
@@ -2772,7 +2899,16 @@
         ],
         "description": "次のターンまでに進める時間の目安。重要な決断が必要になったら途中で止まる"
       },
-      "WorldState": {
+      "OutcomeLevel": {
+        "type": "string",
+        "enum": [
+          "success",
+          "partial",
+          "failure"
+        ],
+        "description": "行動の結果：success（成功）/ partial（一部成功）/ failure（失敗）"
+      },
+      "PublicWorldState": {
         "type": "object",
         "properties": {
           "turn": {
@@ -2809,13 +2945,45 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "stats": {
+                "type": "object",
+                "properties": {
+                  "stamina": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "morale": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "reputation": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "mastery": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  }
+                },
+                "required": [
+                  "stamina",
+                  "morale",
+                  "reputation",
+                  "mastery"
+                ]
               }
             },
             "required": [
               "occupation",
               "money",
               "abilities",
-              "currentGoals"
+              "currentGoals",
+              "stats"
             ]
           },
           "rules": {
@@ -2838,30 +3006,6 @@
               ]
             }
           },
-          "facts": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100
-                },
-                "content": {
-                  "type": "string"
-                },
-                "knownByProtagonist": {
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "id",
-                "content",
-                "knownByProtagonist"
-              ]
-            }
-          },
           "characters": {
             "type": "array",
             "items": {
@@ -2877,26 +3021,6 @@
                 },
                 "role": {
                   "type": "string"
-                },
-                "goals": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                },
-                "knownFactIds": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 100
-                  }
-                },
-                "memories": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
                 },
                 "relationship": {
                   "type": "object",
@@ -2915,16 +3039,67 @@
                     "description",
                     "recentChanges"
                   ]
+                },
+                "trust": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "registeredPersonId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
                 "id",
                 "name",
                 "role",
-                "goals",
-                "knownFactIds",
-                "memories",
-                "relationship"
+                "relationship",
+                "trust",
+                "registeredPersonId"
+              ]
+            }
+          },
+          "bonds": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "characterIds": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    },
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    }
+                  ],
+                  "items": false,
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "closeness": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100
+                }
+              },
+              "required": [
+                "characterIds",
+                "closeness"
               ]
             }
           },
@@ -2971,6 +3146,16 @@
                     "minLength": 1,
                     "maxLength": 100
                   }
+                },
+                "outcome": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OutcomeLevel"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -2980,39 +3165,37 @@
                 "title",
                 "summary",
                 "category",
-                "causeEventIds"
+                "causeEventIds",
+                "outcome"
               ]
             }
           },
-          "threads": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100
+          "pendingDecision": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "eventId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "question": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
                 },
-                "description": {
-                  "type": "string"
-                },
-                "originEventId": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100
-                },
-                "resolved": {
-                  "type": "boolean"
-                }
+                "required": [
+                  "eventId",
+                  "question"
+                ]
               },
-              "required": [
-                "id",
-                "description",
-                "originEventId",
-                "resolved"
-              ]
-            }
+              {
+                "type": "null"
+              }
+            ],
+            "description": "決断が必要な出来事で時間が止まったとき、何への決断か。次の選択肢はこれに答える"
           }
         },
         "required": [
@@ -3021,12 +3204,12 @@
           "premise",
           "protagonist",
           "rules",
-          "facts",
           "characters",
+          "bonds",
           "eventHistory",
-          "threads"
+          "pendingDecision"
         ],
-        "description": "その時点の世界の状態のスナップショット（ゲーム内の主人公・登場人物・事実・出来事の履歴・伏線）"
+        "description": "プレイヤーに見せる世界の状態（主人公の数値・登場人物と信頼・親しさ・出来事の履歴と成否・保留中の決断）。内部の材料（伏線・事実の一覧・登場人物の知識・目的・記憶）は含まない"
       },
       "ChoiceTaken": {
         "oneOf": [
@@ -3105,7 +3288,7 @@
             "maximum": 9007199254740991
           },
           "state": {
-            "$ref": "#/components/schemas/WorldState"
+            "$ref": "#/components/schemas/PublicWorldState"
           },
           "narrative": {
             "type": "string",
@@ -3134,12 +3317,75 @@
                     "persona_aligned",
                     "unexpected"
                   ]
+                },
+                "intent": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "talk",
+                        "reveal",
+                        "help",
+                        "confront",
+                        "use_ability",
+                        "work",
+                        "rest",
+                        "other"
+                      ]
+                    },
+                    "targetCharacterId": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "factId": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "approach": {
+                      "type": "string",
+                      "enum": [
+                        "careful",
+                        "normal",
+                        "bold"
+                      ]
+                    },
+                    "summary": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "targetCharacterId",
+                    "factId",
+                    "approach",
+                    "summary"
+                  ]
                 }
               },
               "required": [
                 "id",
                 "label",
-                "kind"
+                "kind",
+                "intent"
               ]
             },
             "description": "次の行動の選択肢（2〜4件、IDは重複しない）"
@@ -3197,13 +3443,14 @@
           "VALIDATION_ERROR",
           "NOT_FOUND",
           "CONFLICT",
+          "REQUEST_IN_PROGRESS",
           "AI_BUSY",
           "INTERNAL_ERROR",
           "AI_INVALID_OUTPUT",
           "AI_UNAVAILABLE",
           "AI_TIMEOUT"
         ],
-        "description": "VALIDATION_ERROR(400): リクエストが契約に合わない\nNOT_FOUND(404): リソースが存在しない、または他のプレイヤーのもの\nCONFLICT(409): 現在の状態では実行できない（例：存在しない選択肢を選んだ）\nAI_BUSY(429): AIの待ち行列が満杯、またはAIサービスの利用上限に達した\nINTERNAL_ERROR(500): サーバー内部のエラー\nAI_INVALID_OUTPUT(502): AIの出力を検証できなかった\nAI_UNAVAILABLE(503): LLMに接続できない・認証に失敗した・モデルを使えない\nAI_TIMEOUT(504): AI処理が制限時間を超えた"
+        "description": "VALIDATION_ERROR(400): リクエストが契約に合わない\nNOT_FOUND(404): リソースが存在しない、または他のプレイヤーのもの\nCONFLICT(409): 現在の状態では実行できない（例：存在しない選択肢を選んだ、同じ requestId で内容が違う）。再試行しても直らない\nREQUEST_IN_PROGRESS(409): 同じ requestId の処理が進行中。数秒待って同じ requestId で再試行してよい\nAI_BUSY(429): AIの待ち行列が満杯、またはAIサービスの利用上限に達した\nINTERNAL_ERROR(500): サーバー内部のエラー\nAI_INVALID_OUTPUT(502): AIの出力を検証できなかった\nAI_UNAVAILABLE(503): LLMに接続できない・認証に失敗した・モデルを使えない\nAI_TIMEOUT(504): AI処理が制限時間を超えた"
       },
       "Persona": {
         "type": "object",
@@ -3240,6 +3487,47 @@
           "storyPreference": {
             "$ref": "#/components/schemas/StoryPreferenceOutput"
           },
+          "people": {
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 90
+                },
+                "nickname": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 20
+                },
+                "relation": {
+                  "type": "string",
+                  "enum": [
+                    "friend",
+                    "school_work",
+                    "family",
+                    "partner",
+                    "senior_junior",
+                    "other"
+                  ]
+                },
+                "note": {
+                  "type": "string",
+                  "maxLength": 100
+                }
+              },
+              "required": [
+                "id",
+                "nickname",
+                "relation",
+                "note"
+              ],
+              "additionalProperties": false
+            }
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -3263,6 +3551,7 @@
           "dailyLife",
           "facts",
           "storyPreference",
+          "people",
           "createdAt",
           "updatedAt"
         ],
@@ -3596,7 +3885,7 @@
             "description": "ゲーム内の日時（ISO 8601）"
           },
           "eventTitle": {
-            "description": "このターンで起きた出来事。最初のターンはnull",
+            "description": "このターンで起きた世界の出来事のタイトル。無ければ行動の要約。最初のターンはnull",
             "type": [
               "string",
               "null"
@@ -3754,7 +4043,7 @@
             "maximum": 9007199254740991
           },
           "state": {
-            "$ref": "#/components/schemas/WorldStateOutput"
+            "$ref": "#/components/schemas/PublicWorldStateOutput"
           },
           "narrative": {
             "type": "string",
@@ -3783,12 +4072,76 @@
                     "persona_aligned",
                     "unexpected"
                   ]
+                },
+                "intent": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "talk",
+                        "reveal",
+                        "help",
+                        "confront",
+                        "use_ability",
+                        "work",
+                        "rest",
+                        "other"
+                      ]
+                    },
+                    "targetCharacterId": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "factId": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "approach": {
+                      "type": "string",
+                      "enum": [
+                        "careful",
+                        "normal",
+                        "bold"
+                      ]
+                    },
+                    "summary": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "targetCharacterId",
+                    "factId",
+                    "approach",
+                    "summary"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
                 "id",
                 "label",
-                "kind"
+                "kind",
+                "intent"
               ],
               "additionalProperties": false
             },
@@ -3826,7 +4179,7 @@
         "additionalProperties": false,
         "description": "世界線の1ターン。parentIdをたどると分岐の木になる。古いターンから進めると別の世界線に分岐する"
       },
-      "WorldStateOutput": {
+      "PublicWorldStateOutput": {
         "type": "object",
         "properties": {
           "turn": {
@@ -3863,13 +4216,46 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "stats": {
+                "type": "object",
+                "properties": {
+                  "stamina": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "morale": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "reputation": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "mastery": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  }
+                },
+                "required": [
+                  "stamina",
+                  "morale",
+                  "reputation",
+                  "mastery"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
               "occupation",
               "money",
               "abilities",
-              "currentGoals"
+              "currentGoals",
+              "stats"
             ],
             "additionalProperties": false
           },
@@ -3894,31 +4280,6 @@
               "additionalProperties": false
             }
           },
-          "facts": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100
-                },
-                "content": {
-                  "type": "string"
-                },
-                "knownByProtagonist": {
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "id",
-                "content",
-                "knownByProtagonist"
-              ],
-              "additionalProperties": false
-            }
-          },
           "characters": {
             "type": "array",
             "items": {
@@ -3934,26 +4295,6 @@
                 },
                 "role": {
                   "type": "string"
-                },
-                "goals": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                },
-                "knownFactIds": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 100
-                  }
-                },
-                "memories": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
                 },
                 "relationship": {
                   "type": "object",
@@ -3973,16 +4314,68 @@
                     "recentChanges"
                   ],
                   "additionalProperties": false
+                },
+                "trust": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "registeredPersonId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
                 "id",
                 "name",
                 "role",
-                "goals",
-                "knownFactIds",
-                "memories",
-                "relationship"
+                "relationship",
+                "trust",
+                "registeredPersonId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "bonds": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "characterIds": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    },
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    }
+                  ],
+                  "items": false,
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "closeness": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100
+                }
+              },
+              "required": [
+                "characterIds",
+                "closeness"
               ],
               "additionalProperties": false
             }
@@ -4030,6 +4423,16 @@
                     "minLength": 1,
                     "maxLength": 100
                   }
+                },
+                "outcome": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OutcomeLevel"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -4039,41 +4442,39 @@
                 "title",
                 "summary",
                 "category",
-                "causeEventIds"
+                "causeEventIds",
+                "outcome"
               ],
               "additionalProperties": false
             }
           },
-          "threads": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100
+          "pendingDecision": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "eventId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "question": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
                 },
-                "description": {
-                  "type": "string"
-                },
-                "originEventId": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100
-                },
-                "resolved": {
-                  "type": "boolean"
-                }
+                "required": [
+                  "eventId",
+                  "question"
+                ],
+                "additionalProperties": false
               },
-              "required": [
-                "id",
-                "description",
-                "originEventId",
-                "resolved"
-              ],
-              "additionalProperties": false
-            }
+              {
+                "type": "null"
+              }
+            ],
+            "description": "決断が必要な出来事で時間が止まったとき、何への決断か。次の選択肢はこれに答える"
           }
         },
         "required": [
@@ -4082,13 +4483,13 @@
           "premise",
           "protagonist",
           "rules",
-          "facts",
           "characters",
+          "bonds",
           "eventHistory",
-          "threads"
+          "pendingDecision"
         ],
         "additionalProperties": false,
-        "description": "その時点の世界の状態のスナップショット（ゲーム内の主人公・登場人物・事実・出来事の履歴・伏線）"
+        "description": "プレイヤーに見せる世界の状態（主人公の数値・登場人物と信頼・親しさ・出来事の履歴と成否・保留中の決断）。内部の材料（伏線・事実の一覧・登場人物の知識・目的・記憶）は含まない"
       },
       "ApiErrorBodyOutput": {
         "type": "object",
@@ -4139,6 +4540,37 @@
             },
             "required": [
               "type"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "action_resolved"
+              },
+              "action": {
+                "type": "object",
+                "properties": {
+                  "summary": {
+                    "type": "string"
+                  },
+                  "level": {
+                    "$ref": "#/components/schemas/OutcomeLevel"
+                  }
+                },
+                "required": [
+                  "summary",
+                  "level"
+                ],
+                "additionalProperties": false,
+                "description": "プレイヤーの行動の結果（成否はプログラムが数値から抽選で決める）"
+              }
+            },
+            "required": [
+              "type",
+              "action"
             ],
             "additionalProperties": false
           },
@@ -4241,7 +4673,7 @@
             "additionalProperties": false
           }
         ],
-        "description": "Server-Sent Eventsの各 `data:` 行のJSON（本文全体ではなく、1イベント分）。届く順序：\nqueued（待ちがある場合のみ）→ simulating → event_selected → narrative_delta（複数回）→ done\nストリームは必ず done か error で終わる。どちらも届かずに切れた場合は通信が途切れたものとして扱う。",
+        "description": "Server-Sent Eventsの各 `data:` 行のJSON（本文全体ではなく、1イベント分）。届く順序：\nqueued（待ちがある場合のみ）→ simulating → action_resolved → event_selected（世界の出来事が起きたときだけ）→ narrative_delta（複数回）→ done\n保存済みの requestId の再送では、ほかのイベントは無く done だけが届く。\nストリームは必ず done か error で終わる。どちらも届かずに切れた場合は通信が途切れたものとして扱う。",
         "type": "object"
       }
     },
