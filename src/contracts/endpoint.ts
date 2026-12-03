@@ -27,6 +27,16 @@ type SseResponse = {
    * サーバーは終端イベント無しで終わらせず、クライアントは終端イベント無しの切断を失敗として扱う。
    */
   terminalEventTypes: readonly [string, ...string[]];
+  /**
+   * ストリームを始める前（JSONのエラー応答）にだけ返すコード。ストリームの error イベントでは使わない
+   * （例：REQUEST_IN_PROGRESS は 409 で返し、画面が再送処理に入れるようにする）
+   */
+  preStreamOnlyErrors?: readonly ErrorCode[];
+  /**
+   * 成功の終端（success）の前に、必ず届くイベントの type。終端だけのストリーム（保存済みの再送など）は例外として通す。
+   * サーバーは違反したら終端を送らず INTERNAL_ERROR にし、クライアントは INVALID_RESPONSE にする
+   */
+  requiredBeforeSuccess?: { success: string; eventTypes: readonly string[] };
   description: string;
 };
 
@@ -71,6 +81,23 @@ export function errorCodesOf(e: EndpointDefinition): ErrorCode[] {
   const hasInput = Boolean(e.params || e.query || e.body);
   const common = COMMON_ERRORS.filter((c) => c !== "VALIDATION_ERROR" || hasInput);
   return [...new Set<ErrorCode>([...common, ...e.errors])];
+}
+
+/**
+ * 成功の終端が届いた時点で、足りない必須イベントの type を返す（問題なければ空）。
+ * seen はそれまでに届いたイベントの type。終端が最初のイベントなら（保存済みの再送など）何も求めない
+ */
+export function missingBeforeSuccess(e: EndpointDefinition, seen: readonly string[], terminalType: string): string[] {
+  if (e.response.kind !== "sse" || !e.response.requiredBeforeSuccess) return [];
+  const { success, eventTypes } = e.response.requiredBeforeSuccess;
+  if (terminalType !== success || seen.length === 0) return [];
+  return eventTypes.filter((t) => !seen.includes(t));
+}
+
+/** ストリームの error イベントで返しうるエラーコード（開始前にだけ返すコードを除く）。JSONのエンドポイントは errorCodesOf と同じ */
+export function streamErrorCodesOf(e: EndpointDefinition): ErrorCode[] {
+  const preStreamOnly = e.response.kind === "sse" ? (e.response.preStreamOnlyErrors ?? []) : [];
+  return errorCodesOf(e).filter((code) => !preStreamOnly.includes(code));
 }
 
 // ───── 型ヘルパー（サーバー・クライアント共通） ─────

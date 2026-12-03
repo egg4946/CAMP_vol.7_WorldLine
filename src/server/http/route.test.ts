@@ -163,6 +163,182 @@ describe("streamRoute()", () => {
     expect(res.headers.get("Content-Type")).toContain("application/json");
   });
 
+  describe("成功の終端の前に必須のイベント（requiredBeforeSuccess）", () => {
+    const ordered = defineEndpoint({
+      id: "testOrdered",
+      availability: "available",
+      player: "none",
+      method: "post",
+      path: "/api/ordered",
+      tag: "Test",
+      summary: "test",
+      response: {
+        kind: "sse",
+        status: 200,
+        schema: StreamEvent,
+        terminalEventTypes: ["done", "error"],
+        requiredBeforeSuccess: { success: "done", eventTypes: ["tick"] },
+        description: "ok",
+      },
+      errors: [],
+    });
+
+    it("必須のイベントがあれば通常どおり done で終わる", async () => {
+      const got = await readSse(await streamRoute(ordered, async () => events([{ type: "tick", n: 1 }, { type: "done" }]))(req()));
+      expect(got.map((e) => e.type)).toEqual(["tick", "done"]);
+    });
+
+    it("ほかのイベントのあとで必須のイベントが無いまま done になったら、done を送らず INTERNAL_ERROR", async () => {
+      const spy = quietErrors();
+      const missing = defineEndpoint({
+        ...ordered,
+        response: { ...ordered.response, requiredBeforeSuccess: { success: "done", eventTypes: ["missing"] } },
+      });
+      const got = await readSse(await streamRoute(missing, async () => events([{ type: "tick", n: 1 }, { type: "done" }]))(req()));
+      expect(got.map((e) => e.type)).toEqual(["tick", "error"]);
+      expect(got[1].error?.code).toBe("INTERNAL_ERROR");
+      spy.mockRestore();
+    });
+
+    it("done だけのストリーム（保存済みの再送）は通す", async () => {
+      const got = await readSse(await streamRoute(ordered, async () => events([{ type: "done" }]))(req()));
+      expect(got.map((e) => e.type)).toEqual(["done"]);
+    });
+  });
+
+  it("done がまだ読まれずに残っている間に後始末が失敗しても、done は読める", async () => {
+    const spy = quietErrors();
+    const iterable: AsyncIterable<StreamEvent> = {
+      [Symbol.asyncIterator]() {
+        const list: StreamEvent[] = [{ type: "tick", n: 1 }, { type: "done" }];
+        return {
+          async next() {
+            const value = list.shift();
+            return value ? { value, done: false } : { value: undefined, done: true };
+          },
+          async return() {
+            throw new Error("後始末に失敗");
+          },
+        };
+      },
+    };
+    const res = await streamRoute(stream, async () => iterable)(req());
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    const first = decoder.decode((await reader.read()).value);
+    expect(first).toContain('"tick"');
+    // 読まずに待つ間に、ストリームは done を溜めて閉じ、後始末（return）が失敗する
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const second = await reader.read();
+    expect(second.done).toBe(false);
+    expect(decoder.decode(second.value)).toContain('"done"');
+    spy.mockRestore();
+  });
+
+  describe("後始末（iterator.return）がその場で例外を投げる・ログ", () => {
+    const SECRET = "上流の説明（入力を含みうる）";
+    /** list を順に返し、終わったら failure を投げる。return はその場で（Promise を返さずに）例外を投げる */
+    const syncThrowingReturn = (list: StreamEvent[], failure?: Error): AsyncIterable<StreamEvent> => ({
+      [Symbol.asyncIterator]() {
+        return {
+          async next() {
+            const value = list.shift();
+            if (value) return { value, done: false };
+            if (failure) throw failure;
+            return { value: undefined, done: true };
+          },
+          return(): Promise<IteratorResult<StreamEvent>> {
+            throw new Error("後始末に失敗", { cause: new Error(SECRET) });
+          },
+        };
+      },
+    });
+
+    async function readSecondAfterWait(res: Response) {
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      await reader.read();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const second = await reader.read();
+      return decoder.decode(second.value);
+    }
+
+    it("done のあとで return がその場で例外を投げても、未読の done は読める", async () => {
+      const spy = quietErrors();
+      const res = await streamRoute(stream, async () => syncThrowingReturn([{ type: "tick", n: 1 }, { type: "done" }]))(req());
+      expect(await readSecondAfterWait(res)).toContain('"done"');
+      spy.mockRestore();
+    });
+
+    it("途中のエラーで終えるときに return がその場で例外を投げても、未読の error は読める", async () => {
+      const spy = quietErrors();
+      const res = await streamRoute(stream, async () => syncThrowingReturn([{ type: "tick", n: 1 }], new AiError("AI_TIMEOUT", "時間切れ")))(req());
+      expect(await readSecondAfterWait(res)).toContain('"AI_TIMEOUT"');
+      spy.mockRestore();
+    });
+
+    it("後始末の失敗のログには、例外オブジェクト（原因に入力を含みうる）を渡さず、固定のメッセージだけを出す", async () => {
+      const spy = quietErrors();
+      const res = await streamRoute(stream, async () => syncThrowingReturn([{ type: "tick", n: 1 }, { type: "done" }]))(req());
+      await readSecondAfterWait(res);
+      const args = spy.mock.calls.flat();
+      expect(args.length).toBeGreaterThan(0);
+      for (const arg of args) {
+        expect(arg).not.toBeInstanceOf(Error);
+        expect(String(arg)).not.toContain(SECRET);
+      }
+      spy.mockRestore();
+    });
+  });
+
+  it("途中のエラーで終えるときも、未読の error イベントは後始末の失敗で失われない", async () => {
+    const spy = quietErrors();
+    const iterable: AsyncIterable<StreamEvent> = {
+      [Symbol.asyncIterator]() {
+        let calls = 0;
+        return {
+          async next() {
+            calls++;
+            if (calls === 1) return { value: { type: "tick", n: 1 } as StreamEvent, done: false };
+            throw new AiError("AI_TIMEOUT", "時間切れ");
+          },
+          async return() {
+            throw new Error("後始末に失敗");
+          },
+        };
+      },
+    };
+    const res = await streamRoute(stream, async () => iterable)(req());
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    await reader.read();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const second = await reader.read();
+    expect(decoder.decode(second.value)).toContain('"AI_TIMEOUT"');
+    spy.mockRestore();
+  });
+
+  it("終端イベントのあとの後始末（iterator.return）が失敗しても、送った done は失われない", async () => {
+    const spy = quietErrors();
+    const iterable: AsyncIterable<StreamEvent> = {
+      [Symbol.asyncIterator]() {
+        const list: StreamEvent[] = [{ type: "tick", n: 1 }, { type: "done" }];
+        return {
+          async next() {
+            const value = list.shift();
+            return value ? { value, done: false } : { value: undefined, done: true };
+          },
+          async return() {
+            throw new Error("後始末に失敗");
+          },
+        };
+      },
+    };
+    const got = await readSse(await streamRoute(stream, async () => iterable)(req()));
+    expect(got.map((e) => e.type)).toEqual(["tick", "done"]);
+    spy.mockRestore();
+  });
+
   it("ストリーム途中のエラーは error イベントを送って終わる", async () => {
     const res = await streamRoute(stream, async () =>
       events([{ type: "tick", n: 1 }], () => {
@@ -184,6 +360,56 @@ describe("streamRoute()", () => {
     expect(got).toHaveLength(1);
     expect(got[0].error?.code).toBe("INTERNAL_ERROR");
     spy.mockRestore();
+  });
+
+  describe("ストリームを始める前にだけ返すコード（preStreamOnlyErrors）", () => {
+    const resend = defineEndpoint({
+      id: "testResend",
+      availability: "available",
+      player: "none",
+      method: "post",
+      path: "/api/resend",
+      tag: "Test",
+      summary: "test",
+      response: {
+        kind: "sse",
+        status: 200,
+        schema: StreamEvent,
+        terminalEventTypes: ["done", "error"],
+        preStreamOnlyErrors: ["REQUEST_IN_PROGRESS"],
+        description: "ok",
+      },
+      errors: ["REQUEST_IN_PROGRESS", "AI_TIMEOUT"],
+    });
+
+    it("開始前なら 409 のJSONで返す", async () => {
+      const res = await streamRoute(resend, async () => {
+        throw new ApiError("REQUEST_IN_PROGRESS", "処理中です");
+      })(req());
+      expect(res.status).toBe(409);
+      expect((await res.json()).error.code).toBe("REQUEST_IN_PROGRESS");
+    });
+
+    it("ストリームの途中で投げても error イベントにはせず INTERNAL_ERROR にする", async () => {
+      const spy = quietErrors();
+      const res = await streamRoute(resend, async () =>
+        events([{ type: "tick", n: 1 }], () => {
+          throw new ApiError("REQUEST_IN_PROGRESS", "処理中です");
+        }),
+      )(req());
+      const got = await readSse(res);
+      expect(got.at(-1)?.error?.code).toBe("INTERNAL_ERROR");
+      spy.mockRestore();
+    });
+
+    it("ハンドラーが error イベントとして送っても INTERNAL_ERROR にする", async () => {
+      const spy = quietErrors();
+      const got = await readSse(
+        await streamRoute(resend, async () => events([{ type: "error", error: { code: "REQUEST_IN_PROGRESS", message: "x" } }]))(req()),
+      );
+      expect(got[0].error?.code).toBe("INTERNAL_ERROR");
+      spy.mockRestore();
+    });
   });
 
   it("ハンドラーが送る error イベントも、契約に無いコードなら INTERNAL_ERROR にする", async () => {

@@ -23,7 +23,7 @@ npm test
 ```
 
 すべて通ること。画面を変えたら、実際にブラウザで動かして確認すること。
-AIの出力に関わる変更は、`AI_PROVIDER=lmstudio` で実機でも確認すること（`npm run try:simulation` など）。
+AIの出力に関わる変更は、`AI_PROVIDER=groq` で実機でも確認すること（`npm run try:simulation` など）。展示の前には `AI_PROVIDER=lmstudio` でも確認する（[setup.md](setup.md)）。
 
 ## AIツールを使うとき
 

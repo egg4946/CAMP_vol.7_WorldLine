@@ -11,7 +11,7 @@
  * - ストリーム：各イベントが契約に合い、終端イベント（done / error など）で終わること
  */
 import type { z } from "zod";
-import { errorCodesOf, type EndpointDefinition, type EndpointResponse } from "@/contracts/endpoint";
+import { errorCodesOf, missingBeforeSuccess, streamErrorCodesOf, type EndpointDefinition, type EndpointResponse } from "@/contracts/endpoint";
 import { ERROR_STATUS, ErrorResponse, type ErrorCode } from "@/contracts/errors";
 
 type JsonEndpoint = EndpointDefinition & { response: { kind: "json" } };
@@ -112,9 +112,46 @@ async function send(url: string, init: RequestInit): Promise<Response> {
   }
 }
 
+/** Content-Type のメディアタイプ（charset などの付加は除き、小文字にしたもの） */
+function mediaTypeOf(response: Response): string {
+  return (response.headers.get("Content-Type") ?? "").split(";")[0].trim().toLowerCase();
+}
+
+/** 本文を読まずに捨てる（ヘッダーだけで契約違反と分かったとき、本文の終わりを待たない） */
+function discardBody(response: Response): void {
+  response.body?.cancel().catch(() => {});
+}
+
+const NOT_JSON = Symbol("not json");
+
+/**
+ * JSONの本文を読む。中断（AbortError）はそのまま投げ、読み取り中の通信障害は NETWORK_ERROR にする。
+ * JSONとして読めなければ NOT_JSON を返す（契約違反かどうかは呼び出し側が決める）
+ */
+async function readJson(response: Response): Promise<unknown> {
+  let text: string;
+  try {
+    text = await response.text();
+  } catch (error) {
+    if (isAbort(error)) throw error;
+    throw new ApiClientError("NETWORK_ERROR", "通信が途中で切れました。", response.status, error);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return NOT_JSON;
+  }
+}
+
 /** エラー応答を、そのエンドポイントの契約で検証して ApiClientError にする */
 async function toResponseError(endpoint: EndpointDefinition, response: Response): Promise<ApiClientError> {
-  const body = await response.json().catch(() => undefined);
+  // エラー応答も、契約どおり application/json で、契約にあるステータスのときだけ本文を読む（それ以外は本文を待たない）
+  const declaredStatuses = new Set<number>(errorCodesOf(endpoint).map((code) => ERROR_STATUS[code]));
+  if (mediaTypeOf(response) !== "application/json" || !declaredStatuses.has(response.status)) {
+    discardBody(response);
+    return new ApiClientError("INVALID_RESPONSE", `${endpoint.id} が契約に無いエラー応答を返しました（HTTP ${response.status}）`, response.status);
+  }
+  const body = await readJson(response);
   const parsed = ErrorResponse.safeParse(body);
   if (parsed.success) {
     const { code, message, details } = parsed.data.error;
@@ -126,13 +163,14 @@ async function toResponseError(endpoint: EndpointDefinition, response: Response)
     "INVALID_RESPONSE",
     `${endpoint.id} が契約に無いエラー応答を返しました（HTTP ${response.status}）`,
     response.status,
-    body,
+    body === NOT_JSON ? undefined : body,
   );
 }
 
 function expectSuccess(endpoint: EndpointDefinition, response: Response, mediaType: string): void {
   const contentType = response.headers.get("Content-Type") ?? "";
-  if (response.status !== endpoint.response.status || !contentType.toLowerCase().includes(mediaType)) {
+  if (response.status !== endpoint.response.status || mediaTypeOf(response) !== mediaType) {
+    discardBody(response);
     throw new ApiClientError(
       "INVALID_RESPONSE",
       `${endpoint.id} の応答が契約と違います（HTTP ${response.status}、${contentType || "Content-Typeなし"}）`,
@@ -151,10 +189,8 @@ export async function callApi<E extends JsonEndpoint>(
   if (!response.ok) throw await toResponseError(endpoint, response);
   expectSuccess(endpoint, response, "application/json");
 
-  let json: unknown;
-  try {
-    json = await response.json();
-  } catch {
+  const json = await readJson(response);
+  if (json === NOT_JSON) {
     throw new ApiClientError("INVALID_RESPONSE", `${endpoint.id} の応答がJSONではありません`, response.status);
   }
   const parsed = endpoint.response.schema.safeParse(json);
@@ -214,6 +250,7 @@ export async function* streamApi<E extends SseEndpoint>(
   if (!response.body) throw new ApiClientError("INVALID_RESPONSE", "ストリームが空です", response.status);
 
   const terminal = new Set<string>(endpoint.response.terminalEventTypes);
+  const seen: string[] = [];
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   async function* chunks(): AsyncGenerator<string> {
     while (true) {
@@ -222,7 +259,8 @@ export async function* streamApi<E extends SseEndpoint>(
         result = await reader.read();
       } catch (error) {
         if (isAbort(error)) throw error;
-        throw new ApiClientError("NETWORK_ERROR", "通信が途中で切れました。", response.status, error);
+        // 終端イベントの前に切れたものとして扱う（docs/api.md：done / error の前に切れたら STREAM_INTERRUPTED）
+        throw new ApiClientError("STREAM_INTERRUPTED", "通信が途中で切れました。もう一度お試しください。", response.status, error);
       }
       if (result.done) return;
       yield result.value;
@@ -241,8 +279,20 @@ export async function* streamApi<E extends SseEndpoint>(
       if (!parsed.success) {
         throw new ApiClientError("INVALID_RESPONSE", `${endpoint.id} のイベントが契約に合いません`, response.status, parsed.error.issues);
       }
+      const event = parsed.data as { type?: string; error?: { code?: ErrorCode } };
+      // error イベントのコードも、そのエンドポイントの契約で確かめる（JSONのエラー応答と同じ扱い）
+      // ストリームを始める前にだけ返すコード（REQUEST_IN_PROGRESS など）は、error イベントでは契約違反
+      if (event.type === "error" && event.error?.code && !streamErrorCodesOf(endpoint).includes(event.error.code)) {
+        throw new ApiClientError("INVALID_RESPONSE", `${endpoint.id} が契約に無いエラーコードを返しました（${event.error.code}）`, response.status, json);
+      }
+      // 通常のターンで、成功の終端の前に必須のイベント（action_resolved など）が無ければ契約違反
+      const missing = missingBeforeSuccess(endpoint, seen, event.type ?? "");
+      if (missing.length > 0) {
+        throw new ApiClientError("INVALID_RESPONSE", `${endpoint.id} が ${missing.join("/")} を送らずに終わりました`, response.status, json);
+      }
+      seen.push(event.type ?? "");
       yield parsed.data as EndpointResponse<E>;
-      if (terminal.has((parsed.data as { type?: string }).type ?? "")) return;
+      if (terminal.has(event.type ?? "")) return;
     }
     throw new ApiClientError("STREAM_INTERRUPTED", "通信が途中で切れました。もう一度お試しください。", response.status);
   } finally {

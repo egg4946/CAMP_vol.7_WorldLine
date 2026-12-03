@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { CandidateScores, EntityId, EventCategory, type UserPersona, type WorldState } from "./schema";
+import { EntityId, EventCategory, type UserPersona, type WorldState } from "./schema";
 
 /**
  * 現在の世界状態に合わせて、LLMの出力スキーマを毎ターン組み立てる。
- * ID欄を「実在するIDの列挙（enum）」に絞ることで、LM Studioの文法制約により
+ * ID欄を「実在するIDの列挙（enum）」に絞ることで、スキーマを強制する生成（Groqのstrict・LM Studioの文法制約）により
  * 存在しない人物・事実・伏線を参照する出力そのものを生成させない。
  * （型としては SimulationOutput と互換。最終的な整合性は validateCandidate でも再検査する）
  */
@@ -59,7 +59,7 @@ export function buildSimulationOutputSchema(state: WorldState, persona: UserPers
     requiredKnowledge,
     effects: z.array(z.discriminatedUnion("type", effects as [z.ZodObject, ...z.ZodObject[]])),
     requiresPlayerDecision: z.boolean(),
-    scores: CandidateScores,
+    decisionQuestion: z.string().min(1).max(200).nullable().describe("決断が必要な候補だけ、ひとことの問い。それ以外は null"),
   });
 
   return z.object({ candidates: z.array(candidate).min(1).max(maxCandidates) });

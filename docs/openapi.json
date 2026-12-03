@@ -262,6 +262,42 @@
               }
             }
           },
+          "409": {
+            "description": "CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CONFLICT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
           "500": {
             "description": "INTERNAL_ERROR",
             "content": {
@@ -1026,7 +1062,7 @@
           "System"
         ],
         "summary": "AIの接続状態を確認する",
-        "description": "デモ前の確認用。LM Studioに接続できなくても200で状態を返す。",
+        "description": "デモ前の確認用。LLMに接続できなくても200で状態を返す。",
         "security": [],
         "x-availability": "available",
         "responses": {
@@ -2165,7 +2201,7 @@
             }
           },
           "409": {
-            "description": "CONFLICT",
+            "description": "CONFLICT / REQUEST_IN_PROGRESS",
             "content": {
               "application/json": {
                 "schema": {
@@ -2177,7 +2213,8 @@
                         "code": {
                           "type": "string",
                           "enum": [
-                            "CONFLICT"
+                            "CONFLICT",
+                            "REQUEST_IN_PROGRESS"
                           ]
                         },
                         "message": {
@@ -2436,13 +2473,47 @@
               "conflict": 40
             },
             "$ref": "#/components/schemas/StoryPreference"
+          },
+          "people": {
+            "default": [],
+            "description": "身近な人（最大8人）。呼び名で登録する（実名は書かない）",
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "nickname": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 20,
+                  "description": "呼び名（あだ名や「友人A」など。実名は書かない）",
+                  "example": "タク"
+                },
+                "relation": {
+                  "$ref": "#/components/schemas/RelationKind"
+                },
+                "note": {
+                  "default": "",
+                  "description": "ひとこと特徴",
+                  "example": "お調子者",
+                  "type": "string",
+                  "maxLength": 100
+                }
+              },
+              "required": [
+                "nickname",
+                "relation"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
           "occupation",
           "interests",
           "values"
-        ]
+        ],
+        "additionalProperties": false
       },
       "StoryPreference": {
         "type": "object",
@@ -2469,6 +2540,18 @@
           "conflict"
         ],
         "description": "物語の雰囲気（各0〜100）。realism=リアリティ、surprise=意外性、conflict=困難や葛藤の多さ"
+      },
+      "RelationKind": {
+        "type": "string",
+        "enum": [
+          "friend",
+          "school_work",
+          "family",
+          "partner",
+          "senior_junior",
+          "other"
+        ],
+        "description": "主人公との関係の区分：friend（友人）/ school_work（同じ学校や職場）/ family（家族）/ partner（恋人）/ senior_junior（先輩後輩）/ other（その他）"
       },
       "UpdatePersonaRequest": {
         "type": "object",
@@ -2514,8 +2597,47 @@
           },
           "storyPreference": {
             "$ref": "#/components/schemas/StoryPreference"
+          },
+          "people": {
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "description": "既存の人を更新するときだけ付ける（無ければ新規）。その人物像に無いIDは CONFLICT",
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 90
+                },
+                "nickname": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 20,
+                  "description": "呼び名（あだ名や「友人A」など。実名は書かない）",
+                  "example": "タク"
+                },
+                "relation": {
+                  "$ref": "#/components/schemas/RelationKind"
+                },
+                "note": {
+                  "default": "",
+                  "description": "ひとこと特徴",
+                  "example": "お調子者",
+                  "type": "string",
+                  "maxLength": 100
+                }
+              },
+              "required": [
+                "nickname",
+                "relation"
+              ],
+              "additionalProperties": false
+            },
+            "description": "身近な人の一覧（最大8人）。送った一覧で置き換える：省略すると変えない、[] なら全員消す。同じ id を2回送ると VALIDATION_ERROR、その人物像に無い id は CONFLICT"
           }
         },
+        "additionalProperties": false,
         "description": "変更する項目だけを送る（1つ以上）",
         "minProperties": 1
       },
@@ -2543,6 +2665,7 @@
           "category",
           "content"
         ],
+        "additionalProperties": false,
         "description": "本人が追加する項目（source=user, status=confirmed で保存される）"
       },
       "UpdatePersonaFactRequest": {
@@ -2558,7 +2681,8 @@
             },
             "required": [
               "action"
-            ]
+            ],
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -2571,7 +2695,8 @@
             },
             "required": [
               "action"
-            ]
+            ],
+            "additionalProperties": false
           },
           {
             "type": "object",
@@ -2590,7 +2715,8 @@
             "required": [
               "action",
               "content"
-            ]
+            ],
+            "additionalProperties": false
           }
         ],
         "description": "人物像の項目に対する操作。1回に1つだけ",
@@ -2614,7 +2740,8 @@
         "required": [
           "personaId",
           "premise"
-        ]
+        ],
+        "additionalProperties": false
       },
       "CreateWorldRequest": {
         "type": "object",
@@ -2658,6 +2785,7 @@
           "premise",
           "rules"
         ],
+        "additionalProperties": false,
         "description": "ルールは作成後に変更できない（AIも途中で変えられない）"
       },
       "WorldRuleDraft": {
@@ -2699,6 +2827,12 @@
       "AdvanceRequest": {
         "type": "object",
         "properties": {
+          "requestId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "description": "画面が作る一意なID（UUID）。照合のキーは「世界線・進める元のターン・requestId」の組。同じ組の再送は、(1) 処理中なら 409 REQUEST_IN_PROGRESS（再試行してよい）、(2) 保存済みで内容（action と timeSkip。timeSkip の省略は \"day\" と同じとみなす）も同じなら、既存のターンを done だけのストリームで返す、(3) 保存済みで内容が違えば 409 CONFLICT。失敗・切断で保存されなかった場合は、同じ requestId で再試行してよい。分岐させるときは新しい requestId を使う"
+          },
           "action": {
             "oneOf": [
               {
@@ -2718,7 +2852,8 @@
                 "required": [
                   "type",
                   "choiceId"
-                ]
+                ],
+                "additionalProperties": false
               },
               {
                 "type": "object",
@@ -2736,7 +2871,8 @@
                 "required": [
                   "type",
                   "text"
-                ]
+                ],
+                "additionalProperties": false
               }
             ],
             "type": "object"
@@ -2747,8 +2883,10 @@
           }
         },
         "required": [
+          "requestId",
           "action"
-        ]
+        ],
+        "additionalProperties": false
       },
       "TimeSkip": {
         "type": "string",
@@ -2761,7 +2899,16 @@
         ],
         "description": "次のターンまでに進める時間の目安。重要な決断が必要になったら途中で止まる"
       },
-      "WorldState": {
+      "OutcomeLevel": {
+        "type": "string",
+        "enum": [
+          "success",
+          "partial",
+          "failure"
+        ],
+        "description": "行動の結果：success（成功）/ partial（一部成功）/ failure（失敗）"
+      },
+      "PublicWorldState": {
         "type": "object",
         "properties": {
           "turn": {
@@ -2798,13 +2945,45 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "stats": {
+                "type": "object",
+                "properties": {
+                  "stamina": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "morale": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "reputation": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "mastery": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  }
+                },
+                "required": [
+                  "stamina",
+                  "morale",
+                  "reputation",
+                  "mastery"
+                ]
               }
             },
             "required": [
               "occupation",
               "money",
               "abilities",
-              "currentGoals"
+              "currentGoals",
+              "stats"
             ]
           },
           "rules": {
@@ -2827,30 +3006,6 @@
               ]
             }
           },
-          "facts": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100
-                },
-                "content": {
-                  "type": "string"
-                },
-                "knownByProtagonist": {
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "id",
-                "content",
-                "knownByProtagonist"
-              ]
-            }
-          },
           "characters": {
             "type": "array",
             "items": {
@@ -2866,26 +3021,6 @@
                 },
                 "role": {
                   "type": "string"
-                },
-                "goals": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                },
-                "knownFactIds": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 100
-                  }
-                },
-                "memories": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
                 },
                 "relationship": {
                   "type": "object",
@@ -2904,18 +3039,79 @@
                     "description",
                     "recentChanges"
                   ]
+                },
+                "trust": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "registeredPersonId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
                 "id",
                 "name",
                 "role",
-                "goals",
-                "knownFactIds",
-                "memories",
-                "relationship"
+                "relationship",
+                "trust",
+                "registeredPersonId"
               ]
             }
+          },
+          "bonds": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "characterIds": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    },
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    }
+                  ],
+                  "items": false,
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "closeness": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100
+                }
+              },
+              "required": [
+                "characterIds",
+                "closeness"
+              ]
+            },
+            "description": "登場人物どうしの親しさ（characterIds は実在する2人のID。辞書順で小さい方が先）",
+            "example": [
+              {
+                "characterIds": [
+                  "npc-a",
+                  "p-p-1"
+                ],
+                "closeness": 60
+              }
+            ]
           },
           "eventHistory": {
             "type": "array",
@@ -2960,6 +3156,16 @@
                     "minLength": 1,
                     "maxLength": 100
                   }
+                },
+                "outcome": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OutcomeLevel"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -2969,39 +3175,37 @@
                 "title",
                 "summary",
                 "category",
-                "causeEventIds"
+                "causeEventIds",
+                "outcome"
               ]
             }
           },
-          "threads": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100
+          "pendingDecision": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "eventId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "question": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
                 },
-                "description": {
-                  "type": "string"
-                },
-                "originEventId": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100
-                },
-                "resolved": {
-                  "type": "boolean"
-                }
+                "required": [
+                  "eventId",
+                  "question"
+                ]
               },
-              "required": [
-                "id",
-                "description",
-                "originEventId",
-                "resolved"
-              ]
-            }
+              {
+                "type": "null"
+              }
+            ],
+            "description": "決断が必要な出来事で時間が止まったとき、何への決断か。次の選択肢はこれに答える"
           }
         },
         "required": [
@@ -3010,12 +3214,40 @@
           "premise",
           "protagonist",
           "rules",
-          "facts",
           "characters",
+          "bonds",
           "eventHistory",
-          "threads"
+          "pendingDecision"
         ],
-        "description": "その時点の世界の状態のスナップショット（ゲーム内の主人公・登場人物・事実・出来事の履歴・伏線）"
+        "description": "プレイヤーに見せる世界の状態（主人公の数値・登場人物と信頼・親しさ・出来事の履歴と成否・保留中の決断）。内部の材料（伏線・事実の一覧・登場人物の知識・目的・記憶）は含まない"
+      },
+      "Choice": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "persona_aligned",
+              "unexpected"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "kind"
+        ],
+        "description": "次の行動の選択肢。id は AdvanceRequest.action.choiceId にそのまま渡せる。kind=persona_aligned（自分らしい）/unexpected（意外）"
       },
       "ChoiceTaken": {
         "oneOf": [
@@ -3093,7 +3325,7 @@
             "maximum": 9007199254740991
           },
           "state": {
-            "$ref": "#/components/schemas/WorldState"
+            "$ref": "#/components/schemas/PublicWorldState"
           },
           "narrative": {
             "type": "string",
@@ -3104,31 +3336,7 @@
             "maxItems": 4,
             "type": "array",
             "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100
-                },
-                "label": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100
-                },
-                "kind": {
-                  "type": "string",
-                  "enum": [
-                    "persona_aligned",
-                    "unexpected"
-                  ]
-                }
-              },
-              "required": [
-                "id",
-                "label",
-                "kind"
-              ]
+              "$ref": "#/components/schemas/Choice"
             },
             "description": "次の行動の選択肢（2〜4件、IDは重複しない）"
           },
@@ -3163,11 +3371,18 @@
         ],
         "description": "世界線の1ターン。parentIdをたどると分岐の木になる。古いターンから進めると別の世界線に分岐する"
       },
-      "ApiErrorBody": {
+      "StreamErrorBody": {
         "type": "object",
         "properties": {
           "code": {
-            "$ref": "#/components/schemas/ErrorCode"
+            "type": "string",
+            "enum": [
+              "AI_BUSY",
+              "INTERNAL_ERROR",
+              "AI_INVALID_OUTPUT",
+              "AI_UNAVAILABLE",
+              "AI_TIMEOUT"
+            ]
           },
           "message": {
             "type": "string"
@@ -3177,21 +3392,8 @@
         "required": [
           "code",
           "message"
-        ]
-      },
-      "ErrorCode": {
-        "type": "string",
-        "enum": [
-          "VALIDATION_ERROR",
-          "NOT_FOUND",
-          "CONFLICT",
-          "AI_BUSY",
-          "INTERNAL_ERROR",
-          "AI_INVALID_OUTPUT",
-          "AI_UNAVAILABLE",
-          "AI_TIMEOUT"
         ],
-        "description": "VALIDATION_ERROR(400): リクエストが契約に合わない\nNOT_FOUND(404): リソースが存在しない、または他のプレイヤーのもの\nCONFLICT(409): 現在の状態では実行できない（例：存在しない選択肢を選んだ）\nAI_BUSY(429): AIの待ち行列が満杯\nINTERNAL_ERROR(500): サーバー内部のエラー\nAI_INVALID_OUTPUT(502): AIの出力を検証できなかった\nAI_UNAVAILABLE(503): LM Studioに接続できない、またはモデル未ロード\nAI_TIMEOUT(504): AI処理が制限時間を超えた"
+        "description": "ストリームの途中のエラー。AIのエラー（AI_BUSY など）と INTERNAL_ERROR だけ"
       },
       "Persona": {
         "type": "object",
@@ -3228,6 +3430,13 @@
           "storyPreference": {
             "$ref": "#/components/schemas/StoryPreferenceOutput"
           },
+          "people": {
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegisteredPerson"
+            }
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -3251,6 +3460,7 @@
           "dailyLife",
           "facts",
           "storyPreference",
+          "people",
           "createdAt",
           "updatedAt"
         ],
@@ -3305,29 +3515,69 @@
         "additionalProperties": false,
         "description": "人物像の1項目。source=user（本人入力）/ai_inference（AIの推測）。status=rejected の項目は本人が否定したもので、物語には使わない"
       },
+      "RegisteredPerson": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 90
+          },
+          "nickname": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "relation": {
+            "type": "string",
+            "enum": [
+              "friend",
+              "school_work",
+              "family",
+              "partner",
+              "senior_junior",
+              "other"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "id",
+          "nickname",
+          "relation",
+          "note"
+        ],
+        "additionalProperties": false,
+        "description": "自分で登録した身近な人。実名ではなく呼び名で登録する。登録の変更は、作成済みの世界線には反映しない"
+      },
       "HealthResponse": {
         "type": "object",
         "properties": {
           "aiProvider": {
             "type": "string",
             "enum": [
+              "groq",
               "lmstudio",
               "mock"
             ],
             "description": "AI_PROVIDERの設定値"
           },
-          "lmStudio": {
+          "llm": {
             "type": "string",
             "enum": [
-              "MODEL_LOADED",
+              "READY",
               "MODEL_NOT_LOADED",
               "MODEL_NOT_FOUND",
+              "UNAUTHORIZED",
               "UNREACHABLE",
               "INVALID_RESPONSE",
               "INVALID_CONFIGURATION",
               "NOT_USED"
             ],
-            "description": "LM Studioの状態（接続とモデルのロード状態だけを見る。実際に生成できることは保証しない）\nMODEL_LOADED: 設定したモデルがロード済み / MODEL_NOT_LOADED: モデルはあるが未ロード / MODEL_NOT_FOUND: モデルが無い\nUNREACHABLE: 接続できない / INVALID_RESPONSE: 応答の形が想定外 / INVALID_CONFIGURATION: 接続先の設定が不正\nNOT_USED: aiProviderがmock"
+            "description": "LLMの状態（接続とモデルを使えるかだけを見る。実際に生成できることは保証しない）\nREADY: 設定したモデルを使える / MODEL_NOT_LOADED: モデルはあるが未ロード（lmstudioのみ） / MODEL_NOT_FOUND: モデルが無い\nUNAUTHORIZED: APIキーが無効（groqのみ） / UNREACHABLE: 接続できない / INVALID_RESPONSE: 応答の形が想定外\nINVALID_CONFIGURATION: 接続先・APIキー・モデルの設定が不正 / NOT_USED: aiProviderがmock"
           },
           "configuredModel": {
             "type": [
@@ -3335,19 +3585,19 @@
               "null"
             ]
           },
-          "loadedModels": {
+          "availableModels": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "ロード済みのモデルID"
+            "description": "使えるモデルID（groqはモデル一覧、lmstudioはロード済みのモデル）"
           }
         },
         "required": [
           "aiProvider",
-          "lmStudio",
+          "llm",
           "configuredModel",
-          "loadedModels"
+          "availableModels"
         ],
         "additionalProperties": false
       },
@@ -3582,7 +3832,7 @@
             "description": "ゲーム内の日時（ISO 8601）"
           },
           "eventTitle": {
-            "description": "このターンで起きた出来事。最初のターンはnull",
+            "description": "このターンで起きた世界の出来事のタイトル。無ければ行動の要約。最初のターンはnull",
             "type": [
               "string",
               "null"
@@ -3740,7 +3990,7 @@
             "maximum": 9007199254740991
           },
           "state": {
-            "$ref": "#/components/schemas/WorldStateOutput"
+            "$ref": "#/components/schemas/PublicWorldStateOutput"
           },
           "narrative": {
             "type": "string",
@@ -3751,32 +4001,7 @@
             "maxItems": 4,
             "type": "array",
             "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100
-                },
-                "label": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100
-                },
-                "kind": {
-                  "type": "string",
-                  "enum": [
-                    "persona_aligned",
-                    "unexpected"
-                  ]
-                }
-              },
-              "required": [
-                "id",
-                "label",
-                "kind"
-              ],
-              "additionalProperties": false
+              "$ref": "#/components/schemas/ChoiceOutput"
             },
             "description": "次の行動の選択肢（2〜4件、IDは重複しない）"
           },
@@ -3812,7 +4037,7 @@
         "additionalProperties": false,
         "description": "世界線の1ターン。parentIdをたどると分岐の木になる。古いターンから進めると別の世界線に分岐する"
       },
-      "WorldStateOutput": {
+      "PublicWorldStateOutput": {
         "type": "object",
         "properties": {
           "turn": {
@@ -3849,13 +4074,46 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "stats": {
+                "type": "object",
+                "properties": {
+                  "stamina": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "morale": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "reputation": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "mastery": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  }
+                },
+                "required": [
+                  "stamina",
+                  "morale",
+                  "reputation",
+                  "mastery"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
               "occupation",
               "money",
               "abilities",
-              "currentGoals"
+              "currentGoals",
+              "stats"
             ],
             "additionalProperties": false
           },
@@ -3880,31 +4138,6 @@
               "additionalProperties": false
             }
           },
-          "facts": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100
-                },
-                "content": {
-                  "type": "string"
-                },
-                "knownByProtagonist": {
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "id",
-                "content",
-                "knownByProtagonist"
-              ],
-              "additionalProperties": false
-            }
-          },
           "characters": {
             "type": "array",
             "items": {
@@ -3920,26 +4153,6 @@
                 },
                 "role": {
                   "type": "string"
-                },
-                "goals": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                },
-                "knownFactIds": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 100
-                  }
-                },
-                "memories": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
                 },
                 "relationship": {
                   "type": "object",
@@ -3959,19 +4172,81 @@
                     "recentChanges"
                   ],
                   "additionalProperties": false
+                },
+                "trust": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "registeredPersonId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
                 "id",
                 "name",
                 "role",
-                "goals",
-                "knownFactIds",
-                "memories",
-                "relationship"
+                "relationship",
+                "trust",
+                "registeredPersonId"
               ],
               "additionalProperties": false
             }
+          },
+          "bonds": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "characterIds": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    },
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    }
+                  ],
+                  "items": false,
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "closeness": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100
+                }
+              },
+              "required": [
+                "characterIds",
+                "closeness"
+              ],
+              "additionalProperties": false
+            },
+            "description": "登場人物どうしの親しさ（characterIds は実在する2人のID。辞書順で小さい方が先）",
+            "example": [
+              {
+                "characterIds": [
+                  "npc-a",
+                  "p-p-1"
+                ],
+                "closeness": 60
+              }
+            ]
           },
           "eventHistory": {
             "type": "array",
@@ -4016,6 +4291,16 @@
                     "minLength": 1,
                     "maxLength": 100
                   }
+                },
+                "outcome": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/OutcomeLevel"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -4025,41 +4310,39 @@
                 "title",
                 "summary",
                 "category",
-                "causeEventIds"
+                "causeEventIds",
+                "outcome"
               ],
               "additionalProperties": false
             }
           },
-          "threads": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100
+          "pendingDecision": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "eventId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "question": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
                 },
-                "description": {
-                  "type": "string"
-                },
-                "originEventId": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100
-                },
-                "resolved": {
-                  "type": "boolean"
-                }
+                "required": [
+                  "eventId",
+                  "question"
+                ],
+                "additionalProperties": false
               },
-              "required": [
-                "id",
-                "description",
-                "originEventId",
-                "resolved"
-              ],
-              "additionalProperties": false
-            }
+              {
+                "type": "null"
+              }
+            ],
+            "description": "決断が必要な出来事で時間が止まったとき、何への決断か。次の選択肢はこれに答える"
           }
         },
         "required": [
@@ -4068,19 +4351,55 @@
           "premise",
           "protagonist",
           "rules",
-          "facts",
           "characters",
+          "bonds",
           "eventHistory",
-          "threads"
+          "pendingDecision"
         ],
         "additionalProperties": false,
-        "description": "その時点の世界の状態のスナップショット（ゲーム内の主人公・登場人物・事実・出来事の履歴・伏線）"
+        "description": "プレイヤーに見せる世界の状態（主人公の数値・登場人物と信頼・親しさ・出来事の履歴と成否・保留中の決断）。内部の材料（伏線・事実の一覧・登場人物の知識・目的・記憶）は含まない"
       },
-      "ApiErrorBodyOutput": {
+      "ChoiceOutput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "persona_aligned",
+              "unexpected"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "kind"
+        ],
+        "additionalProperties": false,
+        "description": "次の行動の選択肢。id は AdvanceRequest.action.choiceId にそのまま渡せる。kind=persona_aligned（自分らしい）/unexpected（意外）"
+      },
+      "StreamErrorBodyOutput": {
         "type": "object",
         "properties": {
           "code": {
-            "$ref": "#/components/schemas/ErrorCode"
+            "type": "string",
+            "enum": [
+              "AI_BUSY",
+              "INTERNAL_ERROR",
+              "AI_INVALID_OUTPUT",
+              "AI_UNAVAILABLE",
+              "AI_TIMEOUT"
+            ]
           },
           "message": {
             "type": "string"
@@ -4091,7 +4410,8 @@
           "code",
           "message"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "description": "ストリームの途中のエラー。AIのエラー（AI_BUSY など）と INTERNAL_ERROR だけ"
       },
       "TurnStreamEvent": {
         "oneOf": [
@@ -4125,6 +4445,37 @@
             },
             "required": [
               "type"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "action_resolved"
+              },
+              "action": {
+                "type": "object",
+                "properties": {
+                  "summary": {
+                    "type": "string"
+                  },
+                  "level": {
+                    "$ref": "#/components/schemas/OutcomeLevel"
+                  }
+                },
+                "required": [
+                  "summary",
+                  "level"
+                ],
+                "additionalProperties": false,
+                "description": "プレイヤーの行動の結果。成否はプログラムが数値から抽選で決める（例外：世界のルールに反する自由入力は、抽選せずに failure）"
+              }
+            },
+            "required": [
+              "type",
+              "action"
             ],
             "additionalProperties": false
           },
@@ -4199,7 +4550,7 @@
                 "const": "done"
               },
               "node": {
-                "description": "新しく作られたターン",
+                "description": "このリクエストのターン。通常は新しく作ったターン。保存済みの requestId の再送では、既存のターン",
                 "$ref": "#/components/schemas/WorldNodeOutput"
               }
             },
@@ -4217,7 +4568,7 @@
                 "const": "error"
               },
               "error": {
-                "$ref": "#/components/schemas/ApiErrorBodyOutput"
+                "$ref": "#/components/schemas/StreamErrorBodyOutput"
               }
             },
             "required": [
@@ -4227,7 +4578,7 @@
             "additionalProperties": false
           }
         ],
-        "description": "Server-Sent Eventsの各 `data:` 行のJSON（本文全体ではなく、1イベント分）。届く順序：\nqueued（待ちがある場合のみ）→ simulating → event_selected → narrative_delta（複数回）→ done\nストリームは必ず done か error で終わる。どちらも届かずに切れた場合は通信が途切れたものとして扱う。",
+        "description": "Server-Sent Eventsの各 `data:` 行のJSON（本文全体ではなく、1イベント分）。届く順序：\nqueued（待ちがある場合のみ）→ simulating → action_resolved → event_selected（世界の出来事が起きたときだけ）→ narrative_delta（複数回）→ done\n保存済みの requestId の再送では、ほかのイベントは無く done だけが届く。\nストリームは必ず done か error で終わる。どちらも届かずに切れた場合は通信が途切れたものとして扱う。",
         "type": "object"
       }
     },

@@ -58,7 +58,7 @@ describe("MockWorldLineAi は AI出力の契約を満たす", () => {
         startDate: "2026-12-02T08:00:00+09:00",
       }),
     );
-    for (const c of out.choices) AdvanceRequest.parse({ action: { type: "choice", choiceId: c.id } });
+    for (const c of out.choices) AdvanceRequest.parse({ requestId: crypto.randomUUID(), action: { type: "choice", choiceId: c.id } });
   });
 
   it("proposeEvents：契約・ターンごとのスキーマ・検証をすべて通る", async () => {
@@ -75,7 +75,7 @@ describe("MockWorldLineAi は AI出力の契約を満たす", () => {
       const { candidates } = await ai.proposeEvents({ persona, state: s });
       buildSimulationOutputSchema(s, persona).parse({ candidates });
       for (const c of candidates) expect(validateCandidate(s, persona, c), `turn ${s.turn} ${c.id}`).toEqual([]);
-      const picked = selectEvent(candidates, s, { rng })!;
+      const picked = selectEvent(candidates, s, persona, { rng })!;
       s = applyEvent(s, picked.candidate, s.currentDate);
     }
     expect(s.turn).toBe(state.turn + 10);
@@ -93,6 +93,6 @@ describe("MockWorldLineAi は AI出力の契約を満たす", () => {
 
   it("proposeChoices：IDは重複せず、そのまま次のターンに渡せる", async () => {
     const { choices } = ChoicesOutput.parse(await ai.proposeChoices({ persona, state, narrative: "..." }));
-    for (const c of choices) AdvanceRequest.parse({ action: { type: "choice", choiceId: c.id } });
+    for (const c of choices) AdvanceRequest.parse({ requestId: crypto.randomUUID(), action: { type: "choice", choiceId: c.id } });
   });
 });

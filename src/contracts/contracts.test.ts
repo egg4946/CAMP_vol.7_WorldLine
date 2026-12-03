@@ -6,14 +6,27 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { ChoicesOutput, InitialWorldOutput } from "./ai";
+import { ActionInterpretationOutput, ChoicesOutput, InitialWorldOutput } from "./ai";
 import type { EndpointDefinition } from "./endpoint";
 import { endpoints } from "./endpoints";
 import { serializeOpenApiDocument } from "./openapi";
 import { findRouteContractViolations, scanRouteExports } from "./route-scan";
-import { AdvanceRequest, Id } from "./schemas";
+import { ERROR_STATUS } from "./errors";
+import { errorCodesOf, streamErrorCodesOf } from "./endpoint";
+import {
+  AdvanceRequest,
+  ChoiceTaken,
+  CreatePersonaRequest,
+  Id,
+  PublicWorldState,
+  TurnStreamEvent,
+  UpdatePersonaRequest,
+  WorldNode,
+} from "./schemas";
 
 const root = path.resolve(import.meta.dirname, "../..");
+const REQUEST_ID = "6f1c2b9e-3c1a-4c55-9a3e-2f6d8b7a1c40";
+const intent = { kind: "talk", targetCharacterId: null, factId: null, approach: "normal", summary: "話しかける" } as const;
 const all = Object.entries(endpoints as Record<string, EndpointDefinition>);
 
 describe("endpoints（契約の登録内容）", () => {
@@ -75,25 +88,136 @@ describe("AIの出力とAPIの入力がつながる", () => {
     const outputs = [
       ChoicesOutput.parse({
         choices: [
-          { id: "a", label: "A", kind: "persona_aligned" },
-          { id: "x".repeat(100), label: "B", kind: "unexpected" },
+          { id: "a", label: "A", kind: "persona_aligned", intent },
+          { id: "x".repeat(100), label: "B", kind: "unexpected", intent },
         ],
       }).choices,
     ];
     for (const choices of outputs) {
-      for (const c of choices) expect(AdvanceRequest.safeParse({ action: { type: "choice", choiceId: c.id } }).success, c.id).toBe(true);
+      for (const c of choices) expect(AdvanceRequest.safeParse({ requestId: REQUEST_ID, action: { type: "choice", choiceId: c.id } }).success, c.id).toBe(true);
     }
   });
 
   it("空のID・重複したIDの選択肢はAI出力の時点で拒否する", () => {
     const bad = [
-      [{ id: "", label: "A", kind: "persona_aligned" }, { id: "b", label: "B", kind: "unexpected" }],
-      [{ id: "same", label: "A", kind: "persona_aligned" }, { id: "same", label: "B", kind: "unexpected" }],
+      [{ id: "", label: "A", kind: "persona_aligned", intent }, { id: "b", label: "B", kind: "unexpected", intent }],
+      [{ id: "same", label: "A", kind: "persona_aligned", intent }, { id: "same", label: "B", kind: "unexpected", intent }],
     ];
     for (const choices of bad) {
       expect(ChoicesOutput.safeParse({ choices }).success).toBe(false);
       expect(InitialWorldOutput.shape.choices.safeParse(choices).success).toBe(false);
     }
+  });
+});
+
+describe("行動で未来が変わるターンの契約（設計書 2026-12-03）", () => {
+  it("選択肢は行動の形（intent）を必ず持つ。feasible は選択肢には無い", () => {
+    const choices = [
+      { id: "a", label: "A", kind: "persona_aligned" },
+      { id: "b", label: "B", kind: "unexpected" },
+    ];
+    expect(ChoicesOutput.safeParse({ choices }).success).toBe(false);
+    const withIntent = choices.map((c) => ({ ...c, intent: { ...intent, feasible: false } }));
+    const parsed = ChoicesOutput.parse({ choices: withIntent });
+    expect(parsed.choices[0].intent).not.toHaveProperty("feasible");
+  });
+
+  it("自由入力の読み替えの出力は { intent, feasible }", () => {
+    expect(ActionInterpretationOutput.safeParse({ intent, feasible: true }).success).toBe(true);
+    expect(ActionInterpretationOutput.safeParse({ ...intent, feasible: true }).success).toBe(false);
+  });
+
+  it("初期世界のAI出力には数値を含めない（登場人物の信頼・主人公の数値はプログラムが決める）", () => {
+    const character = InitialWorldOutput.shape.characters.element;
+    expect(Object.keys(character.shape)).not.toContain("trust");
+    expect(Object.keys(character.shape)).not.toContain("registeredPersonId");
+    expect(Object.keys(InitialWorldOutput.shape.protagonist.shape)).not.toContain("stats");
+  });
+
+  it("身近な人：呼び名は20文字まで、省略すると []、更新で同じIDが2回・未知の項目があれば拒否", () => {
+    const base = { occupation: "大学生", interests: ["ゲーム"], values: ["自由"] };
+    expect(CreatePersonaRequest.parse(base).people).toEqual([]);
+    const person = { nickname: "タク", relation: "friend", note: "お調子者" };
+    expect(CreatePersonaRequest.safeParse({ ...base, people: [person] }).success).toBe(true);
+    expect(CreatePersonaRequest.safeParse({ ...base, people: [{ ...person, nickname: "あ".repeat(21) }] }).success).toBe(false);
+    expect(CreatePersonaRequest.safeParse({ ...base, people: [{ ...person, realName: "山田太郎" }] }).success).toBe(false);
+    expect(UpdatePersonaRequest.safeParse({ people: [] }).success).toBe(true);
+    expect(UpdatePersonaRequest.safeParse({ people: [{ ...person, id: "p-1" }, { ...person, id: "p-1" }] }).success).toBe(false);
+    expect(UpdatePersonaRequest.safeParse({ people: [{ ...person, id: "x".repeat(91) }] }).success).toBe(false);
+  });
+
+  it("ターンを進めるリクエストは requestId（UUID）を必ず持つ", () => {
+    const action = { type: "free_text", text: "様子を見る" };
+    expect(AdvanceRequest.safeParse({ action }).success).toBe(false);
+    expect(AdvanceRequest.safeParse({ requestId: "abc", action }).success).toBe(false);
+    expect(AdvanceRequest.safeParse({ requestId: REQUEST_ID, action }).success).toBe(true);
+  });
+
+  it("再送のエラー：REQUEST_IN_PROGRESS（409・再試行してよい）はターンのAPIだけ、CONFLICT は人物像の更新でも返る", () => {
+    expect(ERROR_STATUS.REQUEST_IN_PROGRESS).toBe(409);
+    expect(errorCodesOf(endpoints.advanceWorldNode)).toEqual(expect.arrayContaining(["REQUEST_IN_PROGRESS", "CONFLICT"]));
+    expect(errorCodesOf(endpoints.createPersona)).not.toContain("REQUEST_IN_PROGRESS");
+    expect(errorCodesOf(endpoints.updatePersona)).toContain("CONFLICT");
+  });
+
+  it("REQUEST_IN_PROGRESS はストリームを始める前の409だけ。ストリームの error イベントでは使えない", () => {
+    expect(errorCodesOf(endpoints.advanceWorldNode)).toContain("REQUEST_IN_PROGRESS");
+    expect(streamErrorCodesOf(endpoints.advanceWorldNode)).not.toContain("REQUEST_IN_PROGRESS");
+    expect(streamErrorCodesOf(endpoints.advanceWorldNode)).toEqual(expect.arrayContaining(["AI_BUSY", "AI_TIMEOUT", "INTERNAL_ERROR"]));
+    expect(TurnStreamEvent.safeParse({ type: "error", error: { code: "REQUEST_IN_PROGRESS", message: "x" } }).success).toBe(false);
+    expect(TurnStreamEvent.safeParse({ type: "error", error: { code: "AI_BUSY", message: "x" } }).success).toBe(true);
+  });
+
+  it("入力不正・対象なし・選択肢不在・再送の内容不一致（VALIDATION_ERROR・NOT_FOUND・CONFLICT）も開始前だけ。ストリームの途中はAIのエラーと内部エラーだけ", () => {
+    expect([...streamErrorCodesOf(endpoints.advanceWorldNode)].sort()).toEqual(
+      ["AI_BUSY", "AI_INVALID_OUTPUT", "AI_TIMEOUT", "AI_UNAVAILABLE", "INTERNAL_ERROR"].sort(),
+    );
+    for (const code of ["VALIDATION_ERROR", "NOT_FOUND", "CONFLICT"]) {
+      expect(errorCodesOf(endpoints.advanceWorldNode), code).toContain(code);
+      expect(TurnStreamEvent.safeParse({ type: "error", error: { code, message: "x" } }).success, code).toBe(false);
+    }
+  });
+
+  it("ストリームの error イベントのコードの一覧（Swagger）は、streamErrorCodesOf と一致する", () => {
+    const doc = JSON.parse(serializeOpenApiDocument()) as { components: { schemas: Record<string, { properties: { code: { enum: string[] } } }> } };
+    expect([...doc.components.schemas.StreamErrorBody.properties.code.enum].sort()).toEqual([...streamErrorCodesOf(endpoints.advanceWorldNode)].sort());
+  });
+
+  it("通常のターンでは、done の前に action_resolved が必ず届く（done だけの再送は例外）", () => {
+    const response = endpoints.advanceWorldNode.response;
+    expect(response.kind === "sse" && response.requiredBeforeSuccess).toEqual({ success: "done", eventTypes: ["action_resolved"] });
+  });
+
+  it("ストリームに行動の結果（action_resolved）が届く", () => {
+    expect(TurnStreamEvent.safeParse({ type: "action_resolved", action: { summary: "打ち明けた", level: "partial" } }).success).toBe(true);
+    expect(TurnStreamEvent.safeParse({ type: "action_resolved", action: { summary: "打ち明けた", level: "great" } }).success).toBe(false);
+  });
+
+  it("応答の ChoiceTaken は、余分な項目（保存してある intent など）を取り除いて受け付ける（応答はリクエストと違い厳格にしない）", () => {
+    const stored = { type: "choice", choiceId: "c1", label: "A", kind: "persona_aligned", intent };
+    expect(ChoiceTaken.parse(stored)).toEqual({ type: "choice", choiceId: "c1", label: "A" });
+    expect(ChoiceTaken.safeParse({ type: "free_text", text: "x", extra: 1 }).success).toBe(true);
+  });
+
+  it("Persona の people は、Swagger で RegisteredPerson として参照される", () => {
+    const doc = JSON.parse(serializeOpenApiDocument()) as { components: { schemas: Record<string, { properties?: Record<string, { items?: { $ref?: string } }> }> } };
+    expect(doc.components.schemas.Persona.properties?.people?.items?.$ref).toBe("#/components/schemas/RegisteredPerson");
+  });
+
+  it("ターンが返す選択肢は id・label・kind だけ（行動の形 intent はサーバーの中だけで使う）", () => {
+    const element = WorldNode.shape.choices.element;
+    expect(Object.keys(element.shape).sort()).toEqual(["id", "kind", "label"]);
+  });
+
+  it("ターンが返す状態は公開用（観測者に見せない内部の材料を含まない）", () => {
+    expect(WorldNode.shape.state).toBe(PublicWorldState);
+    const keys = Object.keys(PublicWorldState.shape);
+    for (const hidden of ["threads", "facts"]) expect(keys, hidden).not.toContain(hidden);
+    for (const shown of ["protagonist", "characters", "bonds", "eventHistory", "pendingDecision", "currentDate"]) expect(keys, shown).toContain(shown);
+    const characterKeys = Object.keys(PublicWorldState.shape.characters.element.shape);
+    for (const hidden of ["knownFactIds", "goals", "memories"]) expect(characterKeys, hidden).not.toContain(hidden);
+    expect(characterKeys).toContain("trust");
+    expect(Object.keys(PublicWorldState.shape.protagonist.shape)).toContain("stats");
   });
 });
 
@@ -144,6 +268,16 @@ describe("route.ts と契約の対応", () => {
       expect(got).toMatch(/api\/c\/route\.ts の POST .*形で書いて/);
     });
 
+    it("分割代入でエクスポートしたHTTPハンドラーも検査対象にする（契約外のルートを見落とさない）", () => {
+      const got = scan({ ...health, "api/x/route.ts": "const handlers = { POST: () => 1 };\nexport const { POST } = handlers;" }).join("\n");
+      expect(got).toMatch(/api\/x\/route\.ts/);
+      // 入れ子の分割代入・配列の分割代入も見落とさない
+      const nested = scan({ ...health, "api/y/route.ts": "const h = { a: { PATCH: () => 1 } };\nexport const { a: { PATCH } } = h;" }).join("\n");
+      expect(nested).toMatch(/api\/y\/route\.ts/);
+      const array = scan({ ...health, "api/z/route.ts": "const h = [() => 1];\nexport const [DELETE] = h;" }).join("\n");
+      expect(array).toMatch(/api\/z\/route\.ts/);
+    });
+
     it("export * と export default は不可", () => {
       const got = scan({ ...health, "api/a/route.ts": 'export * from "./impl";', "api/b/route.ts": "export default {};" }).join("\n");
       expect(got).toMatch(/export \*/);
@@ -189,5 +323,25 @@ describe("docs/openapi.json", () => {
   it("契約から生成した内容と一致する（古ければ npm run openapi）", () => {
     const current = readFileSync(path.join(root, "docs", "openapi.json"), "utf8").replace(/\r\n/g, "\n");
     expect(current === serializeOpenApiDocument(), "docs/openapi.json が古いです。npm run openapi を実行してください").toBe(true);
+  });
+
+  it("リクエストの形は、OpenAPIでも未知の項目を受け付けない（実行時の検証と受理範囲をそろえる）", () => {
+    type Schema = { type?: string; additionalProperties?: unknown; oneOf?: Schema[]; anyOf?: Schema[] };
+    const doc = JSON.parse(serializeOpenApiDocument()) as { components: { schemas: Record<string, Schema> } };
+    const requests = Object.entries(doc.components.schemas).filter(([name]) => name.endsWith("Request"));
+    expect(requests.length).toBeGreaterThan(3);
+    for (const [name, schema] of requests) {
+      // 選択肢型（oneOf / anyOf）は、各選択肢が未知の項目を受け付けないこと
+      const objects = schema.oneOf ?? schema.anyOf ?? [schema];
+      for (const object of objects) expect(object.additionalProperties, name).toBe(false);
+    }
+  });
+
+  it("UpdatePersonaRequest：未知の項目だけ・空のリクエストは、実行時も受け付けない", () => {
+    expect(UpdatePersonaRequest.safeParse({ unknown: 1 }).success).toBe(false);
+    expect(UpdatePersonaRequest.safeParse({ occupation: "大学生", unknown: 1 }).success).toBe(false);
+    expect(UpdatePersonaRequest.safeParse({}).success).toBe(false);
+    // 値が undefined の項目は、JSONにすると消えるので「変更なし」と同じ（送る前の検証とサーバーの判定をそろえる）
+    expect(UpdatePersonaRequest.safeParse({ occupation: undefined }).success).toBe(false);
   });
 });

@@ -14,6 +14,8 @@ import { connection } from "next/server";
 import { z } from "zod";
 import {
   errorCodesOf,
+  missingBeforeSuccess,
+  streamErrorCodesOf,
   type EndpointBody,
   type EndpointDefinition,
   type EndpointParams,
@@ -76,10 +78,13 @@ async function parseInput<E extends EndpointDefinition>(
   return { params, query, body, request } as RouteInput<E>;
 }
 
-/** 契約に書かれていないエラーコードは INTERNAL_ERROR に置き換える */
-function enforceDeclaredError(endpoint: EndpointDefinition, error: unknown): ApiError {
+/**
+ * 契約に書かれていないエラーコードは INTERNAL_ERROR に置き換える。
+ * allowed を渡すと、その一覧で判定する（ストリームの途中では、開始前にだけ返すコードを除いた一覧を使う）
+ */
+function enforceDeclaredError(endpoint: EndpointDefinition, error: unknown, allowed: readonly ErrorCode[] = errorCodesOf(endpoint)): ApiError {
   const apiError = toApiError(error);
-  if (errorCodesOf(endpoint).includes(apiError.code)) return apiError;
+  if (allowed.includes(apiError.code)) return apiError;
   console.error(`契約違反: ${endpoint.id} は ${apiError.code} を返せません（endpoints.ts の errors に追加するか、別のコードにする）`);
   return new ApiError("INTERNAL_ERROR", "サーバーでエラーが発生しました。", { undeclaredCode: apiError.code });
 }
@@ -122,6 +127,20 @@ export function route<E extends JsonEndpoint>(
  * - 終端イベントを送らずに終わったら、契約違反として `error` イベントで終了する
  * クライアントの切断は request.signal で分かる。ハンドラーはAI呼び出しなどにこれを渡すこと。
  */
+/**
+ * ストリームの生成側を止める（後始末）。失敗しても、送り済みの終端には影響させない
+ * （閉じたストリームに error を足そうとすると、まだ読まれていない終端が捨てられるため）。
+ * return() がその場で例外を投げる場合も、Promise が拒否される場合も、ここで受け止める。
+ * ログには例外オブジェクトを渡さない（原因に、上流の説明＝入力や生成文が入りうるため。設計書 8.1）
+ */
+async function closeIterator(endpoint: EndpointDefinition, iterator: AsyncIterator<unknown>): Promise<void> {
+  try {
+    await iterator.return?.();
+  } catch {
+    console.error(`${endpoint.id} のストリームの後始末に失敗しました`);
+  }
+}
+
 export function streamRoute<E extends SseEndpoint>(
   endpoint: E,
   handler: (input: RouteInput<E>) => Promise<AsyncIterable<EndpointResponse<E>>>,
@@ -139,6 +158,8 @@ export function streamRoute<E extends SseEndpoint>(
 
     const encoder = new TextEncoder();
     const terminal = new Set<string>(endpoint.response.terminalEventTypes);
+    const streamCodes = streamErrorCodesOf(endpoint);
+    const seen: string[] = [];
     const iterator = events[Symbol.asyncIterator]();
     const send = (controller: ReadableStreamDefaultController<Uint8Array>, event: unknown) =>
       controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
@@ -158,24 +179,30 @@ export function streamRoute<E extends SseEndpoint>(
             throw new ApiError("INTERNAL_ERROR", "サーバーの応答が契約に違反しました。");
           }
           const event = parsed.data as { type: string; error?: { code: ErrorCode } };
-          if (event.type === "error" && event.error && !errorCodesOf(endpoint).includes(event.error.code)) {
+          if (event.type === "error" && event.error && !streamCodes.includes(event.error.code)) {
             throw new ApiError(event.error.code, "契約に無いエラーコード");
           }
+          const missing = missingBeforeSuccess(endpoint, seen, event.type);
+          if (missing.length > 0) {
+            console.error(`契約違反: ${endpoint.id} のストリームが ${missing.join("/")} を送らずに ${event.type} で終わろうとしました`);
+            throw new ApiError("INTERNAL_ERROR", "サーバーの処理が途中で終わりました。");
+          }
+          seen.push(event.type);
           send(controller, event);
           if (terminal.has(event.type)) {
             controller.close();
-            await iterator.return?.();
+            await closeIterator(endpoint, iterator);
           }
         } catch (error) {
-          const apiError = enforceDeclaredError(endpoint, error);
+          const apiError = enforceDeclaredError(endpoint, error, streamCodes);
           send(controller, { type: "error", error: apiError.toBody() });
           controller.close();
-          await iterator.return?.();
+          await closeIterator(endpoint, iterator);
         }
       },
       async cancel() {
         // クライアントが切断したら、生成側（AI呼び出しなど）も止める
-        await iterator.return?.();
+        await closeIterator(endpoint, iterator);
       },
     });
 

@@ -14,7 +14,8 @@ export type ValidationIssue = {
     | "UNKNOWN_THREAD"
     | "THREAD_ALREADY_RESOLVED"
     | "MONEY_NOT_TRACKED"
-    | "NEGATIVE_MONEY";
+    | "NEGATIVE_MONEY"
+    | "DECISION_QUESTION_MISSING";
   message: string;
 };
 
@@ -37,6 +38,12 @@ export function validateCandidate(
   const factIds = new Set(state.facts.map((f) => f.id));
   const threads = new Map(state.threads.map((t) => [t.id, { resolved: t.resolved }]));
   const personaFacts = new Map(persona.facts.map((f) => [f.id, f]));
+
+  // 決断が必要な出来事で時間を止めるとき、何への決断かを残すため（設計書 6.6）
+  // 空白だけの問いも、問いが無いのと同じに扱う
+  if (candidate.requiresPlayerDecision && !candidate.decisionQuestion?.trim()) {
+    issues.push({ code: "DECISION_QUESTION_MISSING", message: "決断が必要な出来事に、主人公への問いが無い" });
+  }
 
   if (eventIds.has(candidate.id)) {
     issues.push({ code: "DUPLICATE_EVENT_ID", message: `イベントID ${candidate.id} はすでに履歴にある` });

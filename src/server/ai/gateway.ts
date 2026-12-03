@@ -1,92 +1,43 @@
 import "server-only";
-import { Chat, LMStudioClient } from "@lmstudio/sdk";
 import { z } from "zod";
-import { loadAiConfig, type AiConfig } from "./config";
+import { ChatHttpError, createChatBackend, type ChatBackend, type ChatMessage, type ChatResult } from "./chat-completions";
+import { loadAiConfig, type AiConfig, type LlmProvider } from "./config";
 import { AiError } from "./errors";
+import { toGenerationJsonSchema } from "./json-schema";
 import { ConcurrencyQueue, QueueFullError } from "./queue";
 
 export { AiError, type AiErrorCode } from "./errors";
 
 export type Prompt = { system: string; user: string };
 
-// ───── LM Studio SDK のうち、使う部分だけの型（テストで差し替えられるように） ─────
-
-type StopReason = string;
-type PredictionResultLike = { nonReasoningContent: string; stats: { stopReason: StopReason } };
-type FragmentLike = { content: string; reasoningType: string };
-type PredictionLike = PromiseLike<PredictionResultLike> & AsyncIterable<FragmentLike>;
-type RespondOptions = {
-  structured?: { type: "json"; jsonSchema: Record<string, unknown> };
-  temperature: number;
-  maxTokens: number;
-  enableThinking: boolean;
-  signal: AbortSignal;
-};
-export interface LlmModelLike {
-  respond(chat: Chat, opts: RespondOptions): PredictionLike;
-}
-export interface LlmClientLike {
-  llm: { model(modelKey: string, opts?: { signal?: AbortSignal }): Promise<LlmModelLike> };
-}
-
-/** 失敗とみなす停止理由（出力が途中で切れた・中断された・モデルが落ちた） */
-const FAILED_STOP: ReadonlySet<StopReason> = new Set(["userStopped", "modelUnloaded", "failed"]);
-const TRUNCATED_STOP: ReadonlySet<StopReason> = new Set(["maxPredictedTokensReached", "contextLengthReached"]);
-
 /** 出力の形が不正だった（もう一度生成し直せば直る可能性がある） */
 class InvalidOutputError extends Error {}
 
-/**
- * LLMの生成を縛るためのJSON Schema。文字列の maxLength だけは外す。
- * LM Studio（llama.cpp）は maxLength を文法の繰り返し回数に展開するので、IDなどの多くの欄に付けると文法が大きくなる。
- * 実機で速度を確認した（1回22〜28秒）のは maxLength の無いスキーマなので、生成時の文法はそれと同じに保つ（速度への影響は未計測）。
- * 長さは生成後の zod の検証で必ず確かめ、違反していれば作り直す。
- */
-export function toGenerationJsonSchema(schema: z.ZodType): Record<string, unknown> {
-  const strip = (node: unknown): unknown => {
-    if (Array.isArray(node)) return node.map(strip);
-    if (node === null || typeof node !== "object") return node;
-    return Object.fromEntries(
-      Object.entries(node as Record<string, unknown>)
-        .filter(([key]) => key !== "maxLength")
-        .map(([key, value]) => [key, strip(value)]),
-    );
-  };
-  return strip(z.toJSONSchema(schema)) as Record<string, unknown>;
-}
+const REPAIR_INSTRUCTION = "直前の出力は検証に失敗しました。入力を見直し、JSON Schemaに適合するJSONオブジェクトだけを再出力してください。";
 
 /**
- * LM Studioとの接続はこのクラスに閉じ込める。
- * - 制限時間は「待ち行列に入った時点」から数える（待ち・モデルの取得・生成のすべてを含む）
- * - 呼び出し側の signal（クライアントの切断など）で、待ち・モデルの取得・生成のどこでも中断できる
+ * LLM（Groq / LM Studio）との通信はこのクラスに閉じ込める。通信そのものは ChatBackend（OpenAI互換API）が行う。
+ * - 制限時間は「待ち行列に入った時点」から数える（待ち・生成のすべてを含む）
+ * - 呼び出し側の signal（クライアントの切断など）で、待ち・生成のどこでも中断できる
  * - 構造化出力：zodスキーマ → JSON Schemaで形式を強制し、zodで再検証する。
- *   作り直すのは「JSONやスキーマが不正」「途中で切れた」ときだけ。接続の失敗はすぐに AI_UNAVAILABLE
- * - 物語の描写：ストリーミングで返し、最後に停止理由を確認する
+ *   作り直すのは「JSONやスキーマが不正」「途中で切れた」ときだけ。接続やHTTPの失敗はすぐにエラーにする
+ * - 物語の描写：ストリーミングで返し、最後に終わった理由を確認する
+ * - 利用上限（HTTP 429）は AI_BUSY。自動ではリトライしない
  */
 export class AiGateway {
-  readonly #client: LlmClientLike;
+  readonly #backend: ChatBackend;
   readonly #queue: ConcurrencyQueue;
 
   constructor(
     readonly config: AiConfig = loadAiConfig(),
-    client?: LlmClientLike,
+    backend?: ChatBackend,
   ) {
-    this.#client = client ?? new LMStudioClient({ baseUrl: config.baseUrl.replace(/^http/, "ws") });
+    this.#backend = backend ?? createChatBackend(config.endpoint);
     this.#queue = new ConcurrencyQueue(config.maxConcurrency, config.maxQueue);
   }
 
   get queueStatus() {
     return { running: this.#queue.running, waiting: this.#queue.waiting };
-  }
-
-  async #model(signal: AbortSignal): Promise<LlmModelLike> {
-    signal.throwIfAborted();
-    try {
-      return await this.#client.llm.model(this.config.modelId, { signal });
-    } catch (error) {
-      if (signal.aborted) throw error;
-      throw new AiError("AI_UNAVAILABLE", "LM Studioへ接続できないか、指定モデルを使えません。", { cause: error });
-    }
   }
 
   async generateStructured<S extends z.ZodType>(
@@ -95,39 +46,43 @@ export class AiGateway {
     options: { signal?: AbortSignal } = {},
   ): Promise<z.infer<S>> {
     const { temperature, maxTokens, timeoutMs, repairAttempts } = this.config.structured;
-    const jsonSchema = toGenerationJsonSchema(schema);
+    const jsonSchema = { name: "output", schema: toGenerationJsonSchema(schema, { strict: this.config.strictSchema }), strict: this.config.strictSchema };
     const deadline = AbortSignal.timeout(timeoutMs);
     const signal = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
+    const backend = this.#backend;
+    const reasoningEffort = this.config.reasoningEffort;
 
     try {
       return await this.#queue.run(async () => {
-        const model = await this.#model(signal);
         let lastInvalid: unknown;
 
         for (let attempt = 0; attempt <= repairAttempts; attempt++) {
-          const chat = Chat.from([
+          const messages: ChatMessage[] = [
             { role: "system", content: prompt.system },
             { role: "user", content: prompt.user },
-            ...(attempt === 0
-              ? []
-              : [{ role: "user" as const, content: "直前の出力は検証に失敗しました。入力を見直し、JSON Schemaに適合するJSONオブジェクトだけを再出力してください。" }]),
-          ]);
+            ...(attempt === 0 ? [] : [{ role: "user" as const, content: REPAIR_INSTRUCTION }]),
+          ];
           signal.throwIfAborted();
-          let result: PredictionResultLike;
+          let result: ChatResult;
           try {
-            result = await model.respond(chat, {
-              structured: { type: "json", jsonSchema },
-              temperature,
-              maxTokens,
-              enableThinking: this.config.enableThinking,
-              signal,
-            });
+            result = await backend.complete({ messages, temperature, maxTokens, signal, jsonSchema, reasoningEffort });
           } catch (error) {
-            if (signal.aborted) throw error;
+            if (isServerSideInvalidJson(error)) {
+              // Groqは出力がスキーマに合わないと、自分で検証して 400 を返す。不正な出力と同じく作り直す
+              // 説明（detail）には生成文が含まれうるので、ログにはコードだけを出す
+              console.warn(`AI構造化出力の検証に失敗しました（${attempt + 1}/${repairAttempts + 1}）: json_validate_failed`);
+              logUsage("構造化出力", { index: attempt + 1, max: repairAttempts + 1 }, null);
+              lastInvalid = error;
+              continue;
+            }
+            // 上流を呼んで失敗した試行も、集計から抜けないよう「不明」として1行出す
+            logUsage("構造化出力", { index: attempt + 1, max: repairAttempts + 1 }, null);
+            if (signal.aborted || error instanceof ChatHttpError) throw error;
             throw new AiError("AI_UNAVAILABLE", "AIの生成に失敗しました。", { cause: error });
           }
-          // SDKは中断されても「正常に終わった結果」を返すことがあるので、中断を先に確認する
+          // 中断に従わずに結果が返ってきても、期限切れ・切断なら成功にしない
           signal.throwIfAborted();
+          logUsage("構造化出力", { index: attempt + 1, max: repairAttempts + 1 }, result.usage);
           try {
             return parseStructured(result, schema);
           } catch (error) {
@@ -143,34 +98,33 @@ export class AiGateway {
     }
   }
 
-  /** 物語の描写をストリーミングで返す（思考部分は返さない） */
+  /** 物語の描写をストリーミングで返す（思考部分は ChatBackend が取り除く） */
   async *streamText(prompt: Prompt, options: { signal?: AbortSignal } = {}): AsyncGenerator<string> {
     const { temperature, maxTokens, timeoutMs } = this.config.narrative;
     const deadline = AbortSignal.timeout(timeoutMs);
     const signal = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
-    const getModel = () => this.#model(signal);
-    const enableThinking = this.config.enableThinking;
+    const backend = this.#backend;
+    const reasoningEffort = this.config.reasoningEffort;
+    const messages: ChatMessage[] = [
+      { role: "system", content: prompt.system },
+      { role: "user", content: prompt.user },
+    ];
 
     try {
       yield* this.#queue.runStream(async function* () {
-        const model = await getModel();
         signal.throwIfAborted();
-        const prediction = model.respond(
-          Chat.from([
-            { role: "system", content: prompt.system },
-            { role: "user", content: prompt.user },
-          ]),
-          { temperature, maxTokens, enableThinking, signal },
-        );
-        for await (const fragment of prediction) {
-          if (fragment.reasoningType !== "none") continue;
-          if (fragment.content) yield fragment.content;
+        let result: ChatResult;
+        try {
+          result = yield* backend.stream({ messages, temperature, maxTokens, signal, reasoningEffort });
+        } catch (error) {
+          // 上流を呼んで失敗した試行も、集計から抜けないよう「不明」として1行出す
+          logUsage("物語の描写", { index: 1, max: 1 }, null);
+          throw error;
         }
-        const result = await prediction;
         signal.throwIfAborted();
-        const reason = result.stats.stopReason;
-        if (FAILED_STOP.has(reason)) throw new AiError("AI_UNAVAILABLE", `AIの生成が途中で止まりました（${reason}）。`);
-        if (TRUNCATED_STOP.has(reason)) console.warn(`物語の描写が出力上限で切れました（${reason}）`);
+        logUsage("物語の描写", { index: 1, max: 1 }, result.usage);
+        if (result.finishReason === "other") throw new AiError("AI_UNAVAILABLE", "AIの生成が途中で止まりました。");
+        if (result.finishReason === "length") console.warn("物語の描写が出力上限で切れました。");
       }, signal);
     } catch (error) {
       throw toAiError(error, deadline, timeoutMs);
@@ -178,35 +132,107 @@ export class AiGateway {
   }
 }
 
-function parseStructured<S extends z.ZodType>(result: PredictionResultLike, schema: S): z.infer<S> {
-  const reason = result.stats.stopReason;
-  if (TRUNCATED_STOP.has(reason)) throw new InvalidOutputError(`出力が途中で切れました（${reason}）`);
-  if (FAILED_STOP.has(reason)) throw new AiError("AI_UNAVAILABLE", `AIの生成が途中で止まりました（${reason}）。`);
+function parseStructured<S extends z.ZodType>(result: ChatResult, schema: S): z.infer<S> {
+  if (result.finishReason === "length") throw new InvalidOutputError("出力が途中で切れました（length）");
+  if (result.finishReason === "other") throw new AiError("AI_UNAVAILABLE", "AIの生成が途中で止まりました。");
   let json: unknown;
   try {
-    // 思考部分（<think>…）が混ざっても、それ以外だけをJSONとして読む
-    json = JSON.parse(result.nonReasoningContent);
+    json = JSON.parse(result.content);
   } catch {
     throw new InvalidOutputError("JSONではありません");
   }
   const parsed = schema.safeParse(json);
-  if (!parsed.success) throw new InvalidOutputError(parsed.error.message);
+  // zod のメッセージには列挙値（主人公の目標文など）が含まれるので、種別と件数だけにする
+  if (!parsed.success) throw new InvalidOutputError(summarizeIssues(parsed.error.issues));
   return parsed.data;
+}
+
+function isServerSideInvalidJson(error: unknown): boolean {
+  return error instanceof ChatHttpError && error.status === 400 && error.code === "json_validate_failed";
+}
+
+/** 検証エラーを「種別×件数」だけの文にする（例：invalid_value×2, too_big×1） */
+function summarizeIssues(issues: ReadonlyArray<{ code: string }>): string {
+  const counts = new Map<string, number>();
+  for (const issue of issues) counts.set(issue.code, (counts.get(issue.code) ?? 0) + 1);
+  return `スキーマ違反 ${[...counts].map(([code, n]) => `${code}×${n}`).join(", ")}`;
+}
+
+/** ログに出してよい、上流のエラーコード。それ以外の任意の文字列は「その他」にする */
+const KNOWN_UPSTREAM_CODES: ReadonlySet<string> = new Set([
+  "json_validate_failed",
+  "rate_limit_exceeded",
+  "invalid_request_error",
+  "invalid_api_key",
+  "model_not_found",
+  "model_decommissioned",
+  "context_length_exceeded",
+  "internal_error",
+  "service_unavailable",
+]);
+
+function loggableCode(code: string | null): string {
+  if (code === null) return "コードなし";
+  return KNOWN_UPSTREAM_CODES.has(code) ? code : "その他";
+}
+
+/**
+ * 無料枠の調整用に、使ったトークン数だけを出す（プロンプトや出力の本文は出さない）。
+ * 試行番号を付け、作り直しの分と1回目を区別できるようにする。使用量が返らなかった試行も「不明」として1行出す。
+ */
+function logUsage(kind: string, attempt: { index: number; max: number }, usage: ChatResult["usage"]) {
+  const label = `AI使用量（${kind}・${attempt.index}/${attempt.max}回目）`;
+  if (!usage) {
+    console.info(`${label}: 不明`);
+    return;
+  }
+  const { promptTokens, cachedPromptTokens, completionTokens } = usage;
+  console.info(`${label}: 入力 ${promptTokens}（キャッシュ ${cachedPromptTokens}） / 出力 ${completionTokens} トークン`);
 }
 
 function toAiError(error: unknown, deadline: AbortSignal, timeoutMs: number): unknown {
   if (error instanceof AiError) return error;
   if (deadline.aborted) return new AiError("AI_TIMEOUT", `AI処理が制限時間（${timeoutMs}ms）を超えました。`, { cause: error });
   if (error instanceof QueueFullError) return new AiError("AI_BUSY", error.message, { cause: error });
+  if (error instanceof ChatHttpError) return fromHttpError(error);
   // 呼び出し側による中断（クライアントの切断など）は、そのまま伝える
   if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) return error;
   return new AiError("AI_UNAVAILABLE", "AI処理に失敗しました。", { cause: error });
 }
 
-/** 開発中のホットリロードでも接続と待ち行列を1つに保つ */
-const globalForAi = globalThis as unknown as { aiGateway?: AiGateway };
+/**
+ * AIサービスのエラーをAPIのエラーにする。
+ * ログには、状態・エラーの種類（code）・利用上限の数字だけを出す。説明（detail）は上流の任意の文字列で、
+ * 入力や生成文が混ざりうるため、そのままは出さない。
+ */
+function fromHttpError(error: ChatHttpError): AiError {
+  if (error.status === 429) {
+    const limit = parseRateLimit(error.detail);
+    if (limit) console.warn(`AIの利用上限（${limit.kind}）: 上限 ${limit.limit} / 使用 ${limit.used} / 要求 ${limit.requested}`);
+    const wait = error.retryAfterSeconds === null ? "しばらく" : `${error.retryAfterSeconds}秒ほど`;
+    return new AiError("AI_BUSY", `AIの利用上限に達しました。${wait}待ってから再試行してください。`, { cause: error });
+  }
+  console.error(`AIサービスがエラーを返しました（HTTP ${error.status}、${loggableCode(error.code)}）`);
+  if (error.status === 401 || error.status === 403) {
+    return new AiError("AI_UNAVAILABLE", "AIサービスの認証に失敗しました。APIキーを確認してください。", { cause: error });
+  }
+  return new AiError("AI_UNAVAILABLE", "AIサービスを利用できません。", { cause: error });
+}
 
-export function getAiGateway(): AiGateway {
-  globalForAi.aiGateway ??= new AiGateway();
-  return globalForAi.aiGateway;
+/** Groqの429の説明から、上限の種類（TPM・RPDなど）と数字だけを取り出す。形が違えば null */
+function parseRateLimit(detail: string): { kind: string; limit: number; used: number; requested: number } | null {
+  const kind = /\((TPM|TPD|RPM|RPD)\)/.exec(detail)?.[1];
+  const numbers = /Limit (\d+), Used (\d+), Requested (\d+)/.exec(detail);
+  if (!kind || !numbers) return null;
+  return { kind, limit: Number(numbers[1]), used: Number(numbers[2]), requested: Number(numbers[3]) };
+}
+
+/** 開発中のホットリロードでも、接続と待ち行列をプロバイダーごとに1つに保つ */
+const globalForAi = globalThis as unknown as { aiGateway?: { provider: LlmProvider; gateway: AiGateway } };
+
+export function getAiGateway(provider: LlmProvider): AiGateway {
+  if (globalForAi.aiGateway?.provider !== provider) {
+    globalForAi.aiGateway = { provider, gateway: new AiGateway(loadAiConfig(provider)) };
+  }
+  return globalForAi.aiGateway.gateway;
 }

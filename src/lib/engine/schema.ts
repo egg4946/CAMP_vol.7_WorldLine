@@ -7,6 +7,9 @@ import { z } from "zod";
 /** すべてのIDの形（APIの入力でもそのまま使えるように、ここで1か所だけ決める） */
 export const EntityId = z.string().min(1).max(100);
 
+/** 0〜100の整数（主人公の数値・信頼・親しさ） */
+export const Score100 = z.number().int().min(0).max(100);
+
 // ───────── Persona Engine（現実のユーザー） ─────────
 
 export const PersonaFactCategory = z.enum([
@@ -35,6 +38,25 @@ export const StoryPreference = z.object({
 });
 export type StoryPreference = z.infer<typeof StoryPreference>;
 
+/** 身近な人と主人公との関係の区分（プログラムが初期の信頼・親しさを決めるのに使う） */
+export const RelationKind = z.enum(["friend", "school_work", "family", "partner", "senior_junior", "other"]);
+export type RelationKind = z.infer<typeof RelationKind>;
+
+/**
+ * 自分で登録する身近な人（現実の人間関係）。実名ではなく呼び名で登録する。
+ * 登録の変更は、作成済みの世界線には反映しない（世界線は作ったときのスナップショット）。
+ */
+export const RegisteredPerson = z.object({
+  /** 最大90文字（登場人物のIDにするとき、前に短い印を付けても100文字を超えないため） */
+  id: z.string().min(1).max(90),
+  /** 呼び名（あだ名や「友人A」など。実名は書かない） */
+  nickname: z.string().min(1).max(20),
+  relation: RelationKind,
+  /** ひとこと特徴（描写の材料） */
+  note: z.string().max(100),
+});
+export type RegisteredPerson = z.infer<typeof RegisteredPerson>;
+
 export const UserPersona = z.object({
   id: EntityId,
   occupation: z.string(),
@@ -43,6 +65,8 @@ export const UserPersona = z.object({
   dailyLife: z.string(),
   facts: z.array(PersonaFact),
   storyPreference: StoryPreference,
+  /** 身近な人（最大8人） */
+  people: z.array(RegisteredPerson).max(8),
 });
 export type UserPersona = z.infer<typeof UserPersona>;
 
@@ -76,6 +100,10 @@ export const Character = z.object({
     description: z.string(),
     recentChanges: z.array(z.string()),
   }),
+  /** 主人公への信頼（0〜100）。プログラムが初期値を決め、出来事で変わる */
+  trust: Score100,
+  /** 身近な人から作った人物なら、その人のID（RegisteredPerson.id）。AIが作った人物は null */
+  registeredPersonId: EntityId.nullable(),
 });
 export type Character = z.infer<typeof Character>;
 
@@ -86,8 +114,23 @@ export const Protagonist = z.object({
   money: z.number().nullable(),
   abilities: z.array(z.string()),
   currentGoals: z.array(z.string()),
+  /** 主人公の数値（0〜100の整数）。行動の成功確率に効き、行動の結果や時間の経過で変わる。名前は仮（設計書 6.1） */
+  stats: z.object({
+    /** 体力：体を使う行動、能力の使用 */
+    stamina: Score100,
+    /** 気力：何かに挑む・続ける行動 */
+    morale: Score100,
+    /** 信用：周囲からの評価。人に頼む・説得する行動 */
+    reputation: Score100,
+    /** 能力の習熟：非現実的な出来事をどれだけ扱えるか */
+    mastery: Score100,
+  }),
 });
 export type Protagonist = z.infer<typeof Protagonist>;
+
+/** 主人公の数値の種類 */
+export const Stat = z.enum(["stamina", "morale", "reputation", "mastery"]);
+export type Stat = z.infer<typeof Stat>;
 
 export const EventCategory = z.enum([
   "protagonist", // 主人公起因
@@ -100,6 +143,24 @@ export const EventCategory = z.enum([
 ]);
 export type EventCategory = z.infer<typeof EventCategory>;
 
+/** 行動の結果 */
+export const OutcomeLevel = z.enum(["success", "partial", "failure"]);
+export type OutcomeLevel = z.infer<typeof OutcomeLevel>;
+
+/** 登場人物どうしの親しさ（0〜100） */
+export const Bond = z.object({
+  characterIds: z.tuple([EntityId, EntityId]),
+  closeness: Score100,
+});
+export type Bond = z.infer<typeof Bond>;
+
+/** 保留中の決断（決断が必要な世界の出来事と、ひとことの問い） */
+export const PendingDecision = z.object({
+  eventId: EntityId,
+  question: z.string().min(1).max(200),
+});
+export type PendingDecision = z.infer<typeof PendingDecision>;
+
 export const EventRecord = z.object({
   id: EntityId,
   turn: z.number().int(),
@@ -108,6 +169,8 @@ export const EventRecord = z.object({
   summary: z.string(),
   category: EventCategory,
   causeEventIds: z.array(EntityId),
+  /** 行動の記録なら、その結果（成功／一部成功／失敗）。世界の出来事は null */
+  outcome: OutcomeLevel.nullable(),
 });
 export type EventRecord = z.infer<typeof EventRecord>;
 
@@ -131,6 +194,10 @@ export const WorldState = z.object({
   characters: z.array(Character),
   eventHistory: z.array(EventRecord),
   threads: z.array(Thread),
+  /** 登場人物どうしの親しさ（組ごと。IDは辞書順で小さい方が先。組が無ければ40とみなす） */
+  bonds: z.array(Bond),
+  /** 決断が必要な出来事で時間が止まったとき、何への決断か。次のターンに進んだら消す */
+  pendingDecision: PendingDecision.nullable(),
 });
 export type WorldState = z.infer<typeof WorldState>;
 
@@ -152,8 +219,17 @@ export const WorldEffect = z.discriminatedUnion("type", [
   z.object({ type: z.literal("relationship_change"), characterId: EntityId, change: z.string() }),
   z.object({ type: z.literal("open_thread"), thread: z.object({ id: EntityId, description: z.string() }) }),
   z.object({ type: z.literal("resolve_thread"), threadId: EntityId }),
+  /** 主人公の数値を変える（適用時に0〜100に丸める。1つの効果で最大 MAX_EFFECT_DELTA） */
+  z.object({ type: z.literal("change_stat"), stat: Stat, delta: z.number() }),
+  /** 登場人物の主人公への信頼を変える */
+  z.object({ type: z.literal("change_trust"), characterId: EntityId, delta: z.number() }),
+  /** 登場人物どうしの親しさを変える */
+  z.object({ type: z.literal("change_bond"), characterIds: z.tuple([EntityId, EntityId]), delta: z.number() }),
 ]);
 export type WorldEffect = z.infer<typeof WorldEffect>;
+
+/** 1つの効果で数値が動く量の上限（同じ対象への変化は、1件の出来事・行動の結果の中での合計にも同じ上限をかける） */
+export const MAX_EFFECT_DELTA = 15;
 
 /** 「このNPCがこの事実を知っていること」が前提条件 */
 export const KnowledgeRequirement = z.object({
@@ -161,7 +237,7 @@ export const KnowledgeRequirement = z.object({
   factId: EntityId,
 });
 
-/** LLMによる自己評価（0〜100）。最終的な選択はプログラム側で行う */
+/** 候補の採点（プログラムが computeScores で計算する。AIには出力させない） */
 export const CandidateScores = z.object({
   personaRelevance: z.number().min(0).max(100),
   causalConsistency: z.number().min(0).max(100),
@@ -181,7 +257,8 @@ export const EventCandidate = z.object({
   requiredKnowledge: z.array(KnowledgeRequirement),
   effects: z.array(WorldEffect),
   requiresPlayerDecision: z.boolean(),
-  scores: CandidateScores,
+  /** 決断が必要な候補（requiresPlayerDecision=true）だけ、ひとことの問い。それ以外は null */
+  decisionQuestion: z.string().min(1).max(200).nullable(),
 });
 export type EventCandidate = z.infer<typeof EventCandidate>;
 
@@ -191,6 +268,34 @@ export const SimulationOutput = z.object({
 });
 export type SimulationOutput = z.infer<typeof SimulationOutput>;
 
+// ───────── 行動の形（プレイヤーの行動を、AIとプログラムが扱いやすい小さな形にしたもの） ─────────
+
+export const ActionKind = z.enum(["talk", "reveal", "help", "confront", "use_ability", "work", "rest", "other"]);
+export type ActionKind = z.infer<typeof ActionKind>;
+
+export const ActionApproach = z.enum(["careful", "normal", "bold"]);
+export type ActionApproach = z.infer<typeof ActionApproach>;
+
+/**
+ * 行動の形。使う前に必ずプログラムが検証する（相手は実在するか、事実は主人公が知っているか。設計書 6.4）。
+ * 世界のルールに反するか（feasible）は持たない。それは自由入力の読み替えの結果（ActionInterpretation）だけが持つ。
+ */
+export const ActionIntent = z.object({
+  kind: ActionKind,
+  /** 相手の登場人物のID。いなければ null */
+  targetCharacterId: EntityId.nullable(),
+  /** 打ち明けるなどの対象の事実（主人公が知っている事実のID）。無ければ null */
+  factId: EntityId.nullable(),
+  approach: ActionApproach,
+  /** ひとことの要約（行動の記録のタイトルにも使う） */
+  summary: z.string().min(1).max(100),
+});
+export type ActionIntent = z.infer<typeof ActionIntent>;
+
+/** 自由入力の読み替えの結果。feasible=false（世界のルールに反する）なら、プログラムが結果を失敗にする（設計書 6.4.1） */
+export const ActionInterpretation = z.object({ intent: ActionIntent, feasible: z.boolean() });
+export type ActionInterpretation = z.infer<typeof ActionInterpretation>;
+
 // ───────── 選択肢（LLM呼び出し②の出力の一部） ─────────
 
 export const Choice = z.object({
@@ -199,6 +304,8 @@ export const Choice = z.object({
   label: z.string().min(1).max(100),
   /** 自分らしい / 意外 。自由入力はUI側で別に用意する */
   kind: z.enum(["persona_aligned", "unexpected"]),
+  /** この選択肢を選んだときの行動の形。選んだときはAIを呼ばずにこれを使う（使う前に、進める元のターンの状態で検証する） */
+  intent: ActionIntent,
 });
 export type Choice = z.infer<typeof Choice>;
 

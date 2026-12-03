@@ -1,18 +1,11 @@
 import "server-only";
-import { LmStudioWorldLineAi } from "./lmstudio";
+import { getAiGateway } from "./gateway";
+import { LlmWorldLineAi } from "./llm";
 import { MockWorldLineAi } from "./mock";
 import type { WorldLineAi } from "./port";
+import { aiProvider, type AiProvider } from "./config";
 
-export type AiProvider = "lmstudio" | "mock";
-
-/** 環境変数 AI_PROVIDER（未設定なら lmstudio） */
-export function aiProvider(): AiProvider {
-  const value = process.env.AI_PROVIDER?.trim() || "lmstudio";
-  if (value !== "lmstudio" && value !== "mock") {
-    throw new Error(`AI_PROVIDERには lmstudio か mock を設定してください（現在: ${value}）`);
-  }
-  return value;
-}
+export { aiProvider, type AiProvider } from "./config";
 
 const globalForAi = globalThis as unknown as { worldLineAi?: { provider: AiProvider; ai: WorldLineAi } };
 
@@ -22,7 +15,7 @@ export function getWorldLineAi(): WorldLineAi {
   if (globalForAi.worldLineAi?.provider !== provider) {
     globalForAi.worldLineAi = {
       provider,
-      ai: provider === "mock" ? new MockWorldLineAi() : new LmStudioWorldLineAi(),
+      ai: provider === "mock" ? new MockWorldLineAi() : new LlmWorldLineAi(getAiGateway(provider)),
     };
   }
   return globalForAi.worldLineAi.ai;

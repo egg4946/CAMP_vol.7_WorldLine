@@ -1,5 +1,5 @@
 /**
- * LM Studioなしで開発・テストするためのAI実装（AI_PROVIDER=mock）。
+ * LLMなしで開発・テストするためのAI実装（AI_PROVIDER=mock）。
  * 入力に応じた「それらしい」固定データを返す。出力は必ず AI出力の契約（src/contracts/ai.ts）を満たし、
  * イベント候補は validateCandidate() を通る（mock.test.ts で検査している）。
  */
@@ -82,9 +82,25 @@ export class MockWorldLineAi implements WorldLineAi {
       facts: [{ id: "fact-premise", content: premise, knownByProtagonist: true }],
       openingNarrative: `いつもと同じ朝のはずだった。けれど、目を覚ましたあなたは気づく。——${premise}。\n今日も予定はいつも通り入っている。さて、どうする？`,
       choices: [
-        { id: "c-keep", label: "何事もなかったように、いつも通り過ごす", kind: "persona_aligned" },
-        { id: "c-test", label: "まずは一人で、何が起きているのか確かめる", kind: "persona_aligned" },
-        { id: "c-tell", label: "すぐに友人Aに打ち明ける", kind: "unexpected" },
+        {
+          id: "c-keep",
+          label: "何事もなかったように、いつも通り過ごす",
+          kind: "persona_aligned",
+          intent: { kind: "work", targetCharacterId: null, factId: null, approach: "normal", summary: "いつも通り過ごす" },
+        },
+        {
+          id: "c-test",
+          label: "まずは一人で、何が起きているのか確かめる",
+          kind: "persona_aligned",
+          intent: { kind: "use_ability", targetCharacterId: null, factId: null, approach: "careful", summary: "一人で確かめる" },
+        },
+        {
+          id: "c-tell",
+          label: "すぐに友人Aに打ち明ける",
+          kind: "unexpected",
+          // 登場人物のIDは、身近な人と合わせた最終的な状態でプログラムが検証する（設計書 6.4）
+          intent: { kind: "reveal", targetCharacterId: "npc-friend", factId: "fact-premise", approach: "bold", summary: "友人Aに打ち明ける" },
+        },
       ],
     };
   }
@@ -109,7 +125,7 @@ export class MockWorldLineAi implements WorldLineAi {
         requiredKnowledge: [],
         effects: [{ type: "add_goal", goal: "目の前の予定をこなす" }],
         requiresPlayerDecision: true,
-        scores: { personaRelevance: 80, causalConsistency: 90, novelty: 60, pacing: 80 },
+        decisionQuestion: "目の前の予定を優先する？",
       },
       {
         id: `mock-ev-${n}-accident`,
@@ -122,7 +138,7 @@ export class MockWorldLineAi implements WorldLineAi {
         requiredKnowledge: [],
         effects: [{ type: "open_thread", thread: { id: `mock-th-${n}`, description: "誰かに気づかれたかもしれない" } }],
         requiresPlayerDecision: false,
-        scores: { personaRelevance: 60, causalConsistency: 75, novelty: 85, pacing: 70 },
+        decisionQuestion: null,
       },
     ];
 
@@ -138,7 +154,7 @@ export class MockWorldLineAi implements WorldLineAi {
         requiredKnowledge: [],
         effects: [{ type: "relationship_change", characterId: friend.id, change: "一緒に過ごす時間が増えた" }],
         requiresPlayerDecision: true,
-        scores: { personaRelevance: 85, causalConsistency: 80, novelty: 70, pacing: 75 },
+        decisionQuestion: `${friend.name}の誘いに乗る？`,
       });
     }
 
@@ -154,7 +170,7 @@ export class MockWorldLineAi implements WorldLineAi {
         requiredKnowledge: [],
         effects: [{ type: "resolve_thread", threadId: openThread.id }],
         requiresPlayerDecision: true,
-        scores: { personaRelevance: 75, causalConsistency: 95, novelty: 75, pacing: 85 },
+        decisionQuestion: "この出来事にどう向き合う？",
       });
     }
 
@@ -175,11 +191,28 @@ export class MockWorldLineAi implements WorldLineAi {
   async proposeChoices({ state }: Parameters<WorldLineAi["proposeChoices"]>[0]): Promise<ChoicesOutput> {
     await sleep(this.delayMs);
     const n = state.turn;
+    // 相談相手は、主人公への信頼がいちばん高い人物（いなければ相手なし）
+    const confidant = [...state.characters].sort((a, b) => b.trust - a.trust)[0];
     return {
       choices: [
-        { id: `c-${n}-careful`, label: "慎重に様子を見る", kind: "persona_aligned" },
-        { id: `c-${n}-friend`, label: "信頼できる人に相談する", kind: "persona_aligned" },
-        { id: `c-${n}-bold`, label: "思い切って行動に出る", kind: "unexpected" },
+        {
+          id: `c-${n}-careful`,
+          label: "慎重に様子を見る",
+          kind: "persona_aligned",
+          intent: { kind: "rest", targetCharacterId: null, factId: null, approach: "careful", summary: "様子を見る" },
+        },
+        {
+          id: `c-${n}-friend`,
+          label: "信頼できる人に相談する",
+          kind: "persona_aligned",
+          intent: { kind: "talk", targetCharacterId: confidant?.id ?? null, factId: null, approach: "normal", summary: "信頼できる人に相談する" },
+        },
+        {
+          id: `c-${n}-bold`,
+          label: "思い切って行動に出る",
+          kind: "unexpected",
+          intent: { kind: "other", targetCharacterId: null, factId: null, approach: "bold", summary: "思い切って行動に出る" },
+        },
       ],
     };
   }

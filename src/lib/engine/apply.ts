@@ -61,6 +61,8 @@ export function applyEvent(state: WorldState, event: EventCandidate, at: string)
     summary: event.description,
     category: event.category,
     causeEventIds: event.causeEventIds,
+    // 世界の出来事の記録。行動の記録（成否を持つ）は別の関数で作る
+    outcome: null,
   });
   next.turn = turn;
   next.currentDate = at;

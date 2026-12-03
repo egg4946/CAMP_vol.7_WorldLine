@@ -8,6 +8,7 @@ export const ERROR_STATUS = {
   VALIDATION_ERROR: 400,
   NOT_FOUND: 404,
   CONFLICT: 409,
+  REQUEST_IN_PROGRESS: 409,
   AI_BUSY: 429,
   INTERNAL_ERROR: 500,
   AI_INVALID_OUTPUT: 502,
@@ -22,11 +23,12 @@ export const ErrorCode = z
     description: [
       "VALIDATION_ERROR(400): リクエストが契約に合わない",
       "NOT_FOUND(404): リソースが存在しない、または他のプレイヤーのもの",
-      "CONFLICT(409): 現在の状態では実行できない（例：存在しない選択肢を選んだ）",
-      "AI_BUSY(429): AIの待ち行列が満杯",
+      "CONFLICT(409): 現在の状態では実行できない（例：存在しない選択肢を選んだ、同じ requestId で内容が違う）。再試行しても直らない",
+      "REQUEST_IN_PROGRESS(409): 同じ requestId の処理が進行中。数秒待って同じ requestId で再試行してよい",
+      "AI_BUSY(429): AIの待ち行列が満杯、またはAIサービスの利用上限に達した",
       "INTERNAL_ERROR(500): サーバー内部のエラー",
       "AI_INVALID_OUTPUT(502): AIの出力を検証できなかった",
-      "AI_UNAVAILABLE(503): LM Studioに接続できない、またはモデル未ロード",
+      "AI_UNAVAILABLE(503): LLMに接続できない・認証に失敗した・モデルを使えない",
       "AI_TIMEOUT(504): AI処理が制限時間を超えた",
     ].join("\n"),
   });

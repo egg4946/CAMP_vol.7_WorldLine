@@ -25,11 +25,12 @@ export function buildSimulationPrompt(state: WorldState, persona: UserPersona, c
 - 未解決の伏線（threads）や過去の出来事を原因に使う場合は、causeEventIdsに履歴のIDを書く
 - 主人公の人物像（personaFacts）が関係する場合は、relatedPersonaFactIdsにIDを書く。本人が否定した内容は使わない
 - 候補ごとにカテゴリを散らす。直近に多いカテゴリは避ける
-- 主人公の重要な決断を勝手に決めない。決断が必要な場面はrequiresPlayerDecision=trueにする
+- 主人公の重要な決断を勝手に決めない。決断が必要な場面はrequiresPlayerDecision=trueにし、decisionQuestionに主人公への問いをひとことで書く（それ以外はnull）
 - effectsには、この出来事で世界の状態がどう変わるかを、許可された種類だけで書く。新しい事実・伏線のIDは英数字で一意にする
-- scoresは各候補の自己評価（0〜100）：personaRelevance=主人公らしさとの関連、causalConsistency=因果の自然さ、novelty=直近の展開との違い、pacing=今のテンポとの相性
+- 候補の評価・選択はプログラムが行う。関係する履歴・伏線・人物像・登場人物のIDは、評価に使うので漏れなく正確に書く
 - 文章は日本語`;
 
+  // 字下げなし：空白や改行もトークンを使うため
   const user = JSON.stringify(
     {
       premise: state.premise,
@@ -53,8 +54,6 @@ export function buildSimulationPrompt(state: WorldState, persona: UserPersona, c
       olderEventCount: Math.max(0, state.eventHistory.length - RECENT_EVENTS),
       categoryCounts: categoryCounts(state.eventHistory),
     },
-    null,
-    2,
   );
 
   return { system, user: `# 現在の世界\n${user}\n\n次に起こり得る出来事の候補を${candidateCount}件、JSONで出力してください。` };

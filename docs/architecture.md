@@ -7,7 +7,7 @@
                                                                     ▼
                          ホストのPC: Next.js(127.0.0.1:3000) ─ PostgreSQL(Docker, 127.0.0.1:5433)
                                          │
-                                         └─ LM Studio(127.0.0.1:1234) ← 相方は llm:connect でここに接続
+                                         └─ Groq（LLM、HTTPS） ← 展示当日だけ LM Studio(127.0.0.1:1234) に切り替える可能性あり
 ```
 
 | 役割 | 技術 |
@@ -15,7 +15,7 @@
 | 画面・API | Next.js 16（App Router, Route Handlers）/ TypeScript |
 | UI | Tailwind CSS 4 + shadcn/ui |
 | 契約 | zod → OpenAPI 3.1（zod-openapi）→ Swagger UI（/api-docs） |
-| LLM | LM Studio（@lmstudio/sdk）。Qwen3.5 9B、思考モードはオフ |
+| LLM | Groq（OpenAI互換API、`fetch` で直接呼ぶ）。予備としてLM Studio（同じOpenAI互換API、Qwen3.5 9B）。`AI_PROVIDER` で切り替える |
 | DB | PostgreSQL 16 + Prisma 7 |
 | テスト | Vitest |
 
@@ -39,9 +39,12 @@ src/
   server/               サーバー専用（画面から import しない）
     http/route.ts       契約どおりのRoute Handlerを作るヘルパー
     ai/port.ts          AI処理の入口（WorldLineAi）
-    ai/lmstudio.ts      本物のLLM実装
+    ai/llm.ts           本物のLLM実装（groq / lmstudio 共通）
     ai/mock.ts          固定データの実装（AI_PROVIDER=mock）
-    ai/gateway.ts       LM Studioとの通信（構造化出力・ストリーミング・待ち行列）
+    ai/gateway.ts       LLMとの通信の管理（構造化出力・ストリーミング・待ち行列・制限時間・作り直し）
+    ai/chat-completions.ts  OpenAI互換APIとの通信（1回の要求・SSE）
+    ai/json-schema.ts   zod → 生成用のJSON Schema（Groqのstrict向けの変換）
+    ai/config.ts        AIの設定（プロバイダーごとの接続先）
     simulation/         プロンプト
     db.ts               Prisma Client
 prisma/                 DBスキーマとマイグレーション
@@ -53,24 +56,29 @@ docs/openapi.json       生成物（手で編集しない）
 
 ## 1ターンの流れ（advanceWorldNode）
 
+詳しくは [設計書](superpowers/specs/2026-12-03-action-driven-turn-design.md)（5章）。実装は [実装計画](superpowers/plans/2026-12-03-action-driven-turn.md) で進める（2026-12-03時点では契約だけが新しい形で、ロジックは未実装）。
+
 ```
-1. 入力の検証（契約）・世界線とターンの存在確認・選択肢の確認
-2. AI呼び出し①  proposeEvents      … 次に起こり得る出来事の候補（3〜4件）
-3. プログラム     validateCandidate … 存在しないID・知る経緯のない知識・否定された人物像を弾く
-                  selectEvent       … S = 0.35P + 0.30C + 0.20N + 0.15T、上位から重み付きランダム
-                  applyEvent        … 許可された変更（WorldEffect）だけを状態に適用
-4. AI呼び出し②  narrateTurn        … 物語をストリーミングで描写
-5. AI呼び出し③  proposeChoices     … 次の選択肢（自分らしい／意外）
-6. 新しいターン（WorldNode）を保存して done を送る
+0. 入力の検証（契約）・持ち主・世界線と親ターン・選択肢・requestId の重複を確認（ストリームを始める前）
+1. 行動の形      選択肢 → その行動の形を検証して使う（AIを呼ばない）
+                 自由入力 → AI interpretAction（行動の形＋世界のルールに反するか）
+2. 行動の結果    プログラムが数値（主人公の数値・相手の信頼・やり方）から成功確率を出し、抽選 → action_resolved
+3. 時間の経過    timeSkip の分、日付の順に数値の小さな変化をプログラムだけで計算（AIを呼ばない）
+4. 世界の出来事  ときどき：プログラムが起こすか・タネ（カテゴリ・人物・伏線）・起きる日を決める
+                 → 起きた日の状態で AI proposeEvents（1〜2件）→ validateCandidate → selectEvent → 適用 → event_selected
+                 決断が必要なら、そこで時間を止めて pendingDecision に残す
+5. AI narrateTurn     … 行動の結果・時間の経過・世界の出来事をまとめて描写（ストリーミング）
+6. AI proposeChoices  … 次の選択肢（行動の形つき）
+7. 新しいターン（WorldNode）を保存してから done を送る（状態は公開用の PublicWorldState で返す）
 ```
 
-AIは「候補を出す」「文章にする」だけ。何が起きたかを決めるのはプログラム。
+AIは「自由入力の読み替え」「タネに沿った出来事を書く」「文章にする」「選択肢を出す」だけ。何が起きたか・成否はプログラムが決める。
 
 ## データ
 
 - `Player`：匿名（Cookie `wl_player`）。MVPでは認証なし
-- `Persona` / `PersonaFact`：現実のユーザー。本人入力（user）とAI推測（ai_inference）を区別し、否定（rejected）も残す
+- `Persona` / `PersonaFact`：現実のユーザー。本人入力（user）とAI推測（ai_inference）を区別し、否定（rejected）も残す。身近な人（`people`、呼び名だけ）も持つ
 - `World`：1つの世界線（premise）
-- `WorldNode`：1ターン。`state`（WorldStateのJSON）と `parentId` で分岐の木を作る
+- `WorldNode`：1ターン。`state`（内部の WorldState のJSON。APIでは公開用の PublicWorldState に変換して返す）と `parentId` で分岐の木を作る。`requestId` で再送を見分ける
 
 ゲーム内で主人公が大学を辞めても、Persona（現実のユーザー）は変えない。
