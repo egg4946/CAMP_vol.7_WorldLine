@@ -201,6 +201,10 @@ export const WorldState = z.object({
 });
 export type WorldState = z.infer<typeof WorldState>;
 
+/** 次のターンまでに進める時間の目安（数時間・1日・1週間・1か月・1年） */
+export const TimeSkip = z.enum(["hours", "day", "week", "month", "year"]);
+export type TimeSkip = z.infer<typeof TimeSkip>;
+
 // ───────── イベント候補（LLMが提案し、プログラムが検証・選択する） ─────────
 
 /** アプリ側が許可した状態変更だけを表す。AIに任意の変更はさせない */

@@ -25,6 +25,7 @@ import {
   Bond as DomainBond,
   EventRecord as DomainEventRecord,
   OutcomeLevel as DomainOutcomeLevel,
+  TimeSkip as DomainTimeSkip,
 } from "@/lib/engine/schema";
 import { ApiErrorBody, ErrorCode } from "./errors";
 
@@ -273,9 +274,7 @@ export const ChoiceTaken = z
   ])
   .meta({ id: "ChoiceTaken", description: "このターンに至るためにプレイヤーが取った行動" });
 
-export const TimeSkip = z
-  .enum(["hours", "day", "week", "month", "year"])
-  .meta({ id: "TimeSkip", description: "次のターンまでに進める時間の目安。重要な決断が必要になったら途中で止まる" });
+export const TimeSkip = DomainTimeSkip.meta({ id: "TimeSkip", description: "次のターンまでに進める時間の目安。重要な決断が必要になったら途中で止まる" });
 
 export const WorldNode = z
   .object({
