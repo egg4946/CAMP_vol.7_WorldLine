@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { samplePersona, sampleState } from "@/lib/engine/fixtures";
 import { buildActionIntentSchema, buildChoicesOutputSchema, buildInterpretationSchema } from "@/lib/engine/action-schema";
+import { buildInitialWorldSchema } from "@/lib/engine/initial-world-schema";
 import { buildSimulationOutputSchema } from "@/lib/engine/simulation-schema";
 import { toGenerationJsonSchema } from "./json-schema";
 
@@ -81,6 +82,12 @@ describe("toGenerationJsonSchema: strict=true（行動で未来が変わるタ�
     intent: () => buildActionIntentSchema(sampleState()),
     choices: () => buildChoicesOutputSchema(sampleState()),
     interpretation: () => buildInterpretationSchema(sampleState()),
+    // 初期の世界（身近な人8人＝上限いっぱい）
+    initialWorld: () =>
+      buildInitialWorldSchema({
+        ...samplePersona(),
+        people: Array.from({ length: 8 }, (_, i) => ({ id: `p${i}`.padEnd(90, "x"), nickname: `友人${i}`, relation: "friend" as const, note: "" })),
+      }),
   };
 
   for (const [name, build] of Object.entries(schemas)) {

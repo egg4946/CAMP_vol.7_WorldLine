@@ -4,7 +4,16 @@ import { charactersFromPeople } from "@/lib/engine/relations";
 import type { EventCandidate, WorldState } from "@/lib/engine/schema";
 import type { WorldEventSeed } from "@/lib/engine/world-events";
 import type { NarrateTurnInput } from "@/server/ai/port";
-import { buildChoicesPrompt, buildInterpretActionPrompt, buildNarrationPrompt, buildWorldEventPrompt } from "./prompts";
+import type { UserPersona } from "@/lib/engine/schema";
+import {
+  buildChoicesPrompt,
+  buildInitialWorldPrompt,
+  buildInterpretActionPrompt,
+  buildNarrationPrompt,
+  buildPersonaInferencePrompt,
+  buildWorldEventPrompt,
+  buildWorldSetupPrompt,
+} from "./prompts";
 
 const seed: WorldEventSeed = { category: "relationship", characterIds: ["npc-a"], threadId: "th-1", causeEventIds: ["action-t3"], withoutProtagonist: false };
 const action = { intent: { kind: "talk" as const, targetCharacterId: "npc-a", factId: null, approach: "normal" as const, summary: "友人Aと話す" }, level: "success" as const, eventId: "action-t3" };
@@ -48,6 +57,8 @@ const prompts = (state: WorldState = sampleState()) => ({
   worldEvent: buildWorldEventPrompt({ state, persona: samplePersona(), seed, at: state.currentDate, action }),
   narration: buildNarrationPrompt(narration({ before: state, after: state })),
   choices: buildChoicesPrompt({ state, persona: samplePersona(), narrative: "物語" }),
+  setup: buildWorldSetupPrompt({ persona: samplePersona(), premise: state.premise }),
+  initial: buildInitialWorldPrompt({ persona: samplePersona(), title: "10秒の猶予", premise: state.premise, rules: state.rules, startDate: state.currentDate }),
 });
 
 /** user の中のJSON（「# 」で始まる見出しの次の行） */
@@ -189,3 +200,62 @@ describe("buildChoicesPrompt", () => {
     expect(p.user).not.toContain("卒業までに作品を作りたい");
   });
 });
+
+/** API（CreatePersonaRequest など）が受け付ける上限いっぱいの人物像 */
+const maxPersona = (): UserPersona => ({
+  ...samplePersona(),
+  occupation: "職".repeat(50),
+  interests: Array.from({ length: 10 }, (_, i) => `${i}`.padEnd(30, "趣")),
+  values: Array.from({ length: 5 }, (_, i) => `${i}`.padEnd(30, "値")),
+  dailyLife: "日".repeat(500),
+  people: Array.from({ length: 8 }, (_, i) => ({ id: `p${i}`.padEnd(90, "x"), nickname: "友".repeat(20), relation: "friend" as const, note: "特".repeat(100) })),
+});
+
+describe("buildPersonaInferencePrompt", () => {
+  it("否定した項目は doNotInfer にだけ入り、身近な人（呼び名・ひとこと）は入らない", () => {
+    const p = buildPersonaInferencePrompt(samplePersona());
+    const json = jsonOf(p.user) as { doNotInfer: string[]; known: { content: string }[] };
+    expect(json.doNotInfer).toEqual(["将来的に起業したい"]);
+    expect(JSON.stringify(json.known)).not.toContain("将来的に起業したい");
+    for (const word of ["タク", "ミナ", "お調子者", "しっかり者"]) expect(p.user, word).not.toContain(word);
+  });
+
+  it("すでにある項目（確認済み・未確認）を known に入れる", () => {
+    const json = jsonOf(buildPersonaInferencePrompt(samplePersona()).user) as { known: { content: string }[] };
+    expect(json.known.map((f) => f.content)).toEqual(["仲間と何かを作ることが好き", "大きな決断は慎重に行う"]);
+  });
+
+  it("システム部分は人物像によらず同じ", () => {
+    expect(buildPersonaInferencePrompt(maxPersona()).system).toBe(buildPersonaInferencePrompt(samplePersona()).system);
+  });
+});
+
+describe("buildWorldSetupPrompt", () => {
+  it("premise を含み、身近な人は入らない", () => {
+    const p = buildWorldSetupPrompt({ persona: samplePersona(), premise: "明日100億円を手に入れる" });
+    expect(p.user).toContain("明日100億円を手に入れる");
+    expect(p.user).not.toContain("タク");
+  });
+});
+
+describe("buildInitialWorldPrompt", () => {
+  it("身近な人の登場人物ID（p-p-1）・呼び名・区分の日本語名が入る", () => {
+    const p = buildInitialWorldPrompt({ persona: samplePersona(), title: "t", premise: "p", rules: [{ id: "r1", description: "10秒まで" }], startDate: "2026-12-05T09:00:00+09:00" });
+    for (const word of ["p-p-1", "タク", "友人", "p-p-2", "ミナ", "同じ学校や職場", "10秒まで", "2026-12-05T09:00:00+09:00"]) expect(p.user, word).toContain(word);
+  });
+});
+
+describe("上限いっぱいの入力", () => {
+  it("buildWorldSetupPrompt・buildInitialWorldPrompt：上限いっぱいの人物像でも作れ、字下げなしのJSONになる", () => {
+    const persona = maxPersona();
+    const premise = "前".repeat(200);
+    for (const p of [
+      buildWorldSetupPrompt({ persona, premise }),
+      buildInitialWorldPrompt({ persona, title: "t".repeat(50), premise, rules: Array.from({ length: 10 }, (_, i) => ({ id: `r${i}`, description: "r".repeat(200) })), startDate: "2026-12-05T09:00:00+09:00" }),
+      buildPersonaInferencePrompt(persona),
+    ]) {
+      expect(() => jsonOf(p.user)).not.toThrow();
+    }
+  });
+});
+
