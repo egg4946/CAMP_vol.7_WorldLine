@@ -27,6 +27,8 @@ model Persona {
   values     String[]
   dailyLife  String   @default("") @map("daily_life")
   /// StoryPreference（realism / surprise / conflict）
+  /// 人物像の身近な人（people）
+  people          Json @default("[]")
   storyPreference Json @map("story_preference")
   createdAt  DateTime @default(now()) @map("created_at")
   updatedAt  DateTime @updatedAt @map("updated_at")
@@ -102,7 +104,14 @@ model WorldNode {
   /// 確定したイベントの描写
   narrative String   @default("")
   /// 次の選択肢（Choice[]）
+  /// 次の選択肢（行動の形 intent つきで保存）
   choices   Json     @default("[]")
+  /// 再送判定用のリクエストID（世界線・親ターン・requestId で一意）
+  requestId       String? @map("request_id")
+  /// 再送判定用の元リクエスト action
+  requestAction   Json?   @map("request_action")
+  /// 再送判定用の元リクエスト timeSkip（省略時は "day"）
+  requestTimeSkip String? @map("request_time_skip")
   /// このノードに至るためにプレイヤーが選んだ行動
   choiceTaken Json?  @map("choice_taken")
   createdAt DateTime @default(now()) @map("created_at")
@@ -110,7 +119,8 @@ model WorldNode {
   world    World       @relation(fields: [worldId], references: [id], onDelete: Cascade)
   parent   WorldNode?  @relation("WorldNodeTree", fields: [parentId], references: [id], onDelete: Cascade)
   children WorldNode[] @relation("WorldNodeTree")
-
+  
+  @@unique([worldId, parentId, requestId])
   @@index([worldId])
   @@index([parentId])
   @@map("world_nodes")
