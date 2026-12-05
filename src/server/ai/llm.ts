@@ -1,37 +1,43 @@
 /**
  * 本物のLLMを使うAI実装（AI_PROVIDER=groq / lmstudio。どちらもOpenAI互換APIで、違いは接続先の設定だけ）。
- * 未実装のメソッドは呼ぶと INTERNAL_ERROR になる。実装したら、このコメントの一覧から消すこと。
- *   未実装: inferPersonaFacts / proposeWorldSetup / createInitialWorld
  */
 import "server-only";
-import { ChoicesOutput, type InitialWorldOutput, type PersonaInferenceOutput, type WorldSetupOutput } from "@/contracts/ai";
+import { ChoicesOutput, InitialWorldOutput, PersonaInferenceOutput, WorldSetupOutput } from "@/contracts/ai";
 import { buildChoicesOutputSchema, buildInterpretationSchema } from "@/lib/engine/action-schema";
 import { ActionInterpretation, SimulationOutput } from "@/lib/engine/schema";
+import { buildInitialWorldSchema, sanitizeInitialWorld } from "@/lib/engine/initial-world-schema";
 import { buildSimulationOutputSchema } from "@/lib/engine/simulation-schema";
-import { buildChoicesPrompt, buildInterpretActionPrompt, buildNarrationPrompt, buildWorldEventPrompt } from "@/server/simulation/prompts";
+import {
+  buildChoicesPrompt,
+  buildInitialWorldPrompt,
+  buildInterpretActionPrompt,
+  buildNarrationPrompt,
+  buildPersonaInferencePrompt,
+  buildWorldEventPrompt,
+  buildWorldSetupPrompt,
+} from "@/server/simulation/prompts";
 import type { AiGateway } from "./gateway";
 import type { WorldLineAi } from "./port";
-
-class NotImplementedError extends Error {
-  constructor(method: string) {
-    super(`LlmWorldLineAi.${method} は未実装です（AI_PROVIDER=mock なら動きます）`);
-    this.name = "NotImplementedError";
-  }
-}
 
 export class LlmWorldLineAi implements WorldLineAi {
   constructor(private readonly gateway: AiGateway) {}
 
-  async inferPersonaFacts(): Promise<PersonaInferenceOutput> {
-    throw new NotImplementedError("inferPersonaFacts");
+  async inferPersonaFacts({ persona, signal }: Parameters<WorldLineAi["inferPersonaFacts"]>[0]): Promise<PersonaInferenceOutput> {
+    const output = await this.gateway.generateStructured(buildPersonaInferencePrompt(persona), PersonaInferenceOutput, { signal });
+    // すでにある項目（本人が否定したものを含む）と同じ内容は、もう一度は出さない
+    const known = new Set(persona.facts.map((f) => f.content.trim()));
+    return PersonaInferenceOutput.parse({ facts: output.facts.filter((f) => !known.has(f.content.trim())) });
   }
 
-  async proposeWorldSetup(): Promise<WorldSetupOutput> {
-    throw new NotImplementedError("proposeWorldSetup");
+  async proposeWorldSetup({ persona, premise, signal }: Parameters<WorldLineAi["proposeWorldSetup"]>[0]): Promise<WorldSetupOutput> {
+    const output = await this.gateway.generateStructured(buildWorldSetupPrompt({ persona, premise }), WorldSetupOutput, { signal });
+    return WorldSetupOutput.parse(output);
   }
 
-  async createInitialWorld(): Promise<InitialWorldOutput> {
-    throw new NotImplementedError("createInitialWorld");
+  async createInitialWorld({ signal, ...input }: Parameters<WorldLineAi["createInitialWorld"]>[0]): Promise<InitialWorldOutput> {
+    const output = await this.gateway.generateStructured(buildInitialWorldPrompt(input), buildInitialWorldSchema(input.persona), { signal });
+    // AIが作らなかった枠を指す参照を直してから、契約の形に通す（設計書 2026-12-05 5.1）
+    return InitialWorldOutput.parse(sanitizeInitialWorld(output, input.persona));
   }
 
   async interpretAction({ state, text, signal }: Parameters<WorldLineAi["interpretAction"]>[0]): Promise<ActionInterpretation> {
