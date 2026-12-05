@@ -377,6 +377,17 @@ describe("数値を変える効果", () => {
     expect(trust(next, "npc-prof")).toBe(65);
   });
 
+  it("上下限に当たったあとで符号が反転しても、1件の中の実際の変化は開始値から±15まで", () => {
+    const state = sampleState();
+    const deltas = (ds: number[]) => ds.map((delta) => ({ type: "change_stat" as const, stat: "stamina" as const, delta }));
+    state.protagonist.stats.stamina = 95;
+    expect(stamina(applyEffects(state, deltas([15, -15, -15]), "x"))).toBe(80);
+    state.protagonist.stats.stamina = 5;
+    expect(stamina(applyEffects(state, deltas([-15, 15, 15]), "x"))).toBe(20);
+    state.protagonist.stats.stamina = 50;
+    expect(stamina(applyEffects(state, deltas([10, -20, 15]), "x"))).toBe(60);
+  });
+
   it("change_trust は指定した人物だけを変える", () => {
     const next = applyEffects(sampleState(), [{ type: "change_trust", characterId: "npc-a", delta: -5 }], "x");
     expect(trust(next, "npc-a")).toBe(65);
@@ -498,5 +509,14 @@ describe("タネつきの出来事（buildSimulationOutputSchema・validateCandi
   it("決断が必要なのに decisionQuestion が null の候補は DECISION_QUESTION_MISSING", () => {
     const codes = validateCandidate(sampleState(), samplePersona(), candidate({ requiresPlayerDecision: true, decisionQuestion: null })).map((i) => i.code);
     expect(codes).toContain("DECISION_QUESTION_MISSING");
+  });
+});
+
+describe("行動の記録のID（action-）は世界の出来事に使わせない", () => {
+  it("action- で始まるIDの候補は RESERVED_EVENT_ID（後のターンの行動の記録と衝突するため）", () => {
+    for (const id of ["action-t4", "action-t3", "action-x"]) {
+      expect(validateCandidate(sampleState(), samplePersona(), candidate({ id })).map((i) => i.code), id).toContain("RESERVED_EVENT_ID");
+    }
+    expect(validateCandidate(sampleState(), samplePersona(), candidate({ id: "ev-action" }))).toEqual([]);
   });
 });

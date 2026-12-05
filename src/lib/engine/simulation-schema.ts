@@ -78,7 +78,7 @@ export function buildSimulationOutputSchema(
     characterId && factId ? z.array(z.object({ characterId, factId })) : z.array(z.never()).max(0);
 
   const candidate = z.object({
-    id: EntityId.describe("新しい英数字ID"),
+    id: EntityId.describe("新しい英数字ID（action- で始めない）"),
     title: z.string(),
     description: z.string(),
     category: seed ? z.enum([seed.category]) : EventCategory,

@@ -161,6 +161,9 @@ export const PendingDecision = z.object({
 });
 export type PendingDecision = z.infer<typeof PendingDecision>;
 
+/** 行動の記録のIDの頭（action-t<ターン>）。世界の出来事のIDには使わせない（後のターンの行動の記録と衝突するため） */
+export const ACTION_EVENT_ID_PREFIX = "action-";
+
 export const EventRecord = z.object({
   id: EntityId,
   turn: z.number().int(),

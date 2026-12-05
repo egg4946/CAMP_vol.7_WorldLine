@@ -1,4 +1,4 @@
-import type { EventCandidate, UserPersona, WorldState } from "./schema";
+import { ACTION_EVENT_ID_PREFIX, type EventCandidate, type UserPersona, type WorldState } from "./schema";
 import type { WorldEventSeed } from "./world-events";
 
 export type ValidationIssue = {
@@ -12,6 +12,7 @@ export type ValidationIssue = {
     | "FACT_UNKNOWN_TO_PROTAGONIST"
     | "DUPLICATE_FACT"
     | "DUPLICATE_EVENT_ID"
+    | "RESERVED_EVENT_ID"
     | "DUPLICATE_THREAD"
     | "UNKNOWN_THREAD"
     | "THREAD_ALREADY_RESOLVED"
@@ -53,6 +54,9 @@ export function validateCandidate(
     issues.push({ code: "DECISION_QUESTION_MISSING", message: "決断が必要な出来事に、主人公への問いが無い" });
   }
 
+  if (candidate.id.startsWith(ACTION_EVENT_ID_PREFIX)) {
+    issues.push({ code: "RESERVED_EVENT_ID", message: `イベントID ${candidate.id} は行動の記録用（${ACTION_EVENT_ID_PREFIX}…）` });
+  }
   if (eventIds.has(candidate.id)) {
     issues.push({ code: "DUPLICATE_EVENT_ID", message: `イベントID ${candidate.id} はすでに履歴にある` });
   }

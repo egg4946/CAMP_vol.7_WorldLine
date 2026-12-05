@@ -19,19 +19,19 @@ export function bondKey(a: string, b: string): [string, string] {
 
 /**
  * 効果を順に適用し、新しい状態を返す（元の状態は変更しない）。ターン・日付・履歴は変えない。
- * 数値は0〜100の整数に丸め、1つの効果で動く量も、この呼び出しの中で同じ対象が動く量の合計も ±MAX_EFFECT_DELTA に収める。
+ * 数値は0〜100の整数に丸め、1つの効果で動く量も、この呼び出しの中で同じ対象が実際に動く量（開始値からの差）も ±MAX_EFFECT_DELTA に収める。
  * originEventId は、開いた伏線の起点になる出来事のID。
  */
 export function applyEffects(state: WorldState, effects: WorldEffect[], originEventId: string): WorldState {
   const next = structuredClone(state);
   const characterById = new Map(next.characters.map((c) => [c.id, c]));
-  // 同じ対象への変化の合計（この呼び出しの中だけ）
-  const moved = new Map<string, number>();
-  const allowedDelta = (key: string, delta: number): number => {
-    const before = moved.get(key) ?? 0;
-    const after = clampDelta(before + clampDelta(delta));
-    moved.set(key, after);
-    return after - before;
+  // 対象ごとの、この呼び出しを始めたときの値。実際の変化（丸め・上下限のあと）を、開始値から ±MAX_EFFECT_DELTA に収める
+  const startValues = new Map<string, number>();
+  const shift = (key: string, current: number, delta: number): number => {
+    if (!startValues.has(key)) startValues.set(key, current);
+    const start = startValues.get(key) ?? current;
+    const moved = current + clampDelta(delta);
+    return clampScore(Math.min(start + MAX_EFFECT_DELTA, Math.max(start - MAX_EFFECT_DELTA, moved)));
   };
 
   for (const effect of effects) {
@@ -77,12 +77,12 @@ export function applyEffects(state: WorldState, effects: WorldEffect[], originEv
       }
       case "change_stat": {
         const stats = next.protagonist.stats;
-        stats[effect.stat] = clampScore(stats[effect.stat] + allowedDelta(`stat:${effect.stat}`, effect.delta));
+        stats[effect.stat] = shift(`stat:${effect.stat}`, stats[effect.stat], effect.delta);
         break;
       }
       case "change_trust": {
         const c = characterById.get(effect.characterId);
-        if (c) c.trust = clampScore(c.trust + allowedDelta(`trust:${c.id}`, effect.delta));
+        if (c) c.trust = shift(`trust:${c.id}`, c.trust, effect.delta);
         break;
       }
       case "change_bond": {
@@ -93,7 +93,7 @@ export function applyEffects(state: WorldState, effects: WorldEffect[], originEv
           bond = { characterIds: [a, b], closeness: DEFAULT_CLOSENESS };
           next.bonds.push(bond);
         }
-        bond.closeness = clampScore(bond.closeness + allowedDelta(`bond:${a}|${b}`, effect.delta));
+        bond.closeness = shift(`bond:${a}|${b}`, bond.closeness, effect.delta);
         break;
       }
     }

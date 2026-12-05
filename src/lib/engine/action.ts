@@ -4,6 +4,7 @@
  */
 import { appendEvent, applyEffects } from "./apply";
 import type { Rng } from "./scoring";
+import { ACTION_EVENT_ID_PREFIX } from "./schema";
 import type {
   ActionApproach,
   ActionIntent,
@@ -158,7 +159,7 @@ export function applyAction(
   options: { causeEventIds?: string[] } = {},
 ): { state: WorldState; eventId: string } {
   const turn = state.turn + 1;
-  const eventId = `action-t${turn}`;
+  const eventId = `${ACTION_EVENT_ID_PREFIX}t${turn}`;
   const next = appendEvent(applyEffects(state, outcome.effects, eventId), {
     id: eventId,
     turn,
