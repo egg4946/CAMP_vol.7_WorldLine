@@ -14,6 +14,7 @@ import { samplePersona, sampleState } from "@/lib/engine/fixtures";
 import { buildInitialWorld } from "@/lib/engine/relations";
 import type { UserPersona } from "@/lib/engine/schema";
 import { AiError } from "@/server/ai/errors";
+import type { WorldLineAi } from "@/server/ai/port";
 import { aiProvider, getWorldLineAi } from "@/server/ai/provider";
 
 // ───────── AI呼び出しの使用量を記録する（gateway のログから。本文は含まない） ─────────
@@ -60,10 +61,20 @@ async function measured<T>(label: string, fn: () => Promise<T>): Promise<T> {
 
 // ───────── 実行 ─────────
 
-const ai = getWorldLineAi();
+// AIの初期化（設定の読み込み）も例外処理に含める。設定の誤りでも、スタックではなく自分のメッセージだけを出す
+let ai: WorldLineAi;
+let provider: string;
+try {
+  provider = aiProvider();
+  ai = getWorldLineAi();
+} catch (error) {
+  const code = error instanceof AiError ? error.code : error instanceof Error ? error.name : "UNKNOWN";
+  console.error(`AIの初期化に失敗しました（${code}）。.env の AI_PROVIDER と、その接続先の設定を確認してください。`);
+  process.exit(1);
+}
 const persona: UserPersona = samplePersona();
 const premise = sampleState().premise;
-console.log(`AI_PROVIDER=${aiProvider()} / premise「${premise}」`);
+console.log(`AI_PROVIDER=${provider} / premise「${premise}」`);
 
 const inferred = await measured("人物像の推測（inferPersonaFacts）", () => ai.inferPersonaFacts({ persona }));
 console.log(`  推測した項目 ${inferred.facts.length}件：${inferred.facts.map((f) => f.category).join("・") || "なし"}`);

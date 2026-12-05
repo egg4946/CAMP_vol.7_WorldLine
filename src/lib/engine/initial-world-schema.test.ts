@@ -60,7 +60,7 @@ describe("buildInitialWorldSchema", () => {
   it("選択肢の相手は、身近な人の登場人物ID・npc 枠・null を受け付け、それ以外（ghost）は受け付けない", () => {
     const withTarget = (targetCharacterId: string | null) =>
       // 列挙の検査だけを見るため、使える選択肢を2件残したうえで3件目の相手を変える
-      schema.safeParse(output({ choices: [...output().choices, { ...output().choices[1], id: "c3", intent: intent({ targetCharacterId }) }] })).success;
+      schema.safeParse(output({ choices: [...output().choices, { ...output().choices[1], id: "c3", label: "誰かに会う", intent: intent({ targetCharacterId }) }] })).success;
     expect(withTarget("p-p-2")).toBe(true);
     expect(withTarget("npc-5")).toBe(true);
     expect(withTarget(null)).toBe(true);
@@ -69,7 +69,7 @@ describe("buildInitialWorldSchema", () => {
 
   it("身近な人が0人でも作れ、相手は npc 枠と null だけ", () => {
     const alone = buildInitialWorldSchema({ ...persona, people: [] });
-    expect(alone.safeParse(output({ choices: [output().choices[0], { ...output().choices[0], id: "c2", kind: "unexpected" }] })).success).toBe(true);
+    expect(alone.safeParse(output({ choices: [output().choices[0], { ...output().choices[0], id: "c2", label: "先生を食事に誘う", kind: "unexpected" }] })).success).toBe(true);
     expect(alone.safeParse(output()).success).toBe(false);
   });
 });
@@ -117,6 +117,33 @@ describe("buildInitialWorldSchema：選択肢の文言どおりに実行でき�
     const third = { id: "c3", label: "課題を進める", kind: "persona_aligned" as const, intent: intent({ kind: "work", targetCharacterId: null }) };
     expect(schema.safeParse({ ...o, choices: [o.choices[0], broken, third] }).success).toBe(false);
     expect(schema.safeParse({ ...o, choices: [o.choices[0], o.choices[1], third] }).success).toBe(true);
+  });
+});
+
+describe("buildInitialWorldSchema：初期画面に出す文字列", () => {
+  const schema = buildInitialWorldSchema(persona);
+  const o = output();
+
+  it("空白だけの導入文・選択肢の文言・行動の要約・人物の名前と役割は受け付けない", () => {
+    expect(schema.safeParse({ ...o, openingNarrative: "　" }).success).toBe(false);
+    expect(schema.safeParse({ ...o, choices: [{ ...o.choices[0], label: " " }, o.choices[1]] }).success).toBe(false);
+    expect(schema.safeParse({ ...o, choices: [{ ...o.choices[0], intent: intent({ summary: " " }) }, o.choices[1]] }).success).toBe(false);
+    expect(schema.safeParse({ ...o, characters: [{ ...o.characters[0], name: "　" }] }).success).toBe(false);
+    expect(schema.safeParse({ ...o, characters: [{ ...o.characters[0], role: " " }] }).success).toBe(false);
+  });
+
+  it("前後の空白は取り除く", () => {
+    const parsed = schema.parse({ ...o, openingNarrative: " 朝だった。 ", choices: [{ ...o.choices[0], label: " 先生に話す " }, o.choices[1]] });
+    expect(parsed.openingNarrative).toBe("朝だった。");
+    expect(parsed.choices[0].label).toBe("先生に話す");
+  });
+
+  it("実行できる選択肢の文言が重複していれば受け付けない（プレイヤーは行動の形を見られず、区別できないため）", () => {
+    const twin = { ...o.choices[0], id: "c3", label: " 先生に話す", intent: intent({ targetCharacterId: "p-p-2" }) };
+    expect(schema.safeParse({ ...o, choices: [...o.choices, twin] }).success).toBe(false);
+    // 参照切れで捨てられる選択肢は、重複を数えない
+    const dropped = { ...twin, intent: intent({ targetCharacterId: "npc-4" }) };
+    expect(schema.safeParse({ ...o, choices: [...o.choices, dropped] }).success).toBe(true);
   });
 });
 

@@ -33,6 +33,8 @@ export function buildInitialWorldSchema(persona: UserPersona) {
 
   const character = Character.omit({ trust: true, registeredPersonId: true }).extend({
     id: characterId.describe("npc-1 から順に使う（重複させない）"),
+    name: visibleText(50),
+    role: visibleText(100),
     knownFactIds: z.array(factId),
   });
   const intent = z.object({
@@ -40,11 +42,11 @@ export function buildInitialWorldSchema(persona: UserPersona) {
     targetCharacterId: z.enum(targetIds as [string, ...string[]]).nullable().describe("相手の登場人物のID（身近な人か、作った npc-…）。いなければ null"),
     factId: factId.nullable().describe("打ち明けるなどの対象の事実（作った事実のうち主人公が知っているもの）。無ければ null"),
     approach: ActionApproach,
-    summary: z.string().min(1).max(100),
+    summary: visibleText(100),
   });
   const choice = z.object({
     id: EntityId.describe("英数字ID（この中で重複しない）"),
-    label: Choice.shape.label,
+    label: visibleText(100),
     kind: Choice.shape.kind,
     intent,
   });
@@ -54,7 +56,7 @@ export function buildInitialWorldSchema(persona: UserPersona) {
       protagonist: Protagonist.omit({ stats: true }),
       characters: z.array(character).min(1).max(5),
       facts: z.array(WorldFact.extend({ id: factId.describe("fact-1 から順に使う（重複させない）") })).max(10),
-      openingNarrative: z.string().min(1).max(2000),
+      openingNarrative: visibleText(2000),
       choices: z.array(choice).min(2).max(4).refine(hasUniqueIds, { message: "選択肢のIDが重複しています" }),
     })
     .superRefine((output, ctx) => {
@@ -65,11 +67,20 @@ export function buildInitialWorldSchema(persona: UserPersona) {
       if (usable.length < 2) {
         ctx.addIssue({ code: "custom", path: ["choices"], message: "文言どおりに実行できる選択肢が2件ありません" });
       }
+      // プレイヤーには行動の形が見えないので、同じ文言で別の行動を選ばせない
+      if (new Set(usable.map((c) => c.label)).size !== usable.length) {
+        ctx.addIssue({ code: "custom", path: ["choices"], message: "実行できる選択肢に、同じ文言のものがあります" });
+      }
       // 捨てたあとも「自分らしい」と「意外」の両方を残す（設計書 2026-12-05 5.4）
       if (!usable.some((c) => c.kind === "persona_aligned") || !usable.some((c) => c.kind === "unexpected")) {
         ctx.addIssue({ code: "custom", path: ["choices"], message: "実行できる選択肢に「自分らしい」と「意外」の両方がありません" });
       }
     });
+}
+
+/** 初期画面に出す文字列：前後の空白を取り除いてから、空でないこと・上限以内を確かめる */
+function visibleText(max: number) {
+  return z.string().trim().min(1).max(max);
 }
 
 /** 相手がいないと成り立たない行動 */
