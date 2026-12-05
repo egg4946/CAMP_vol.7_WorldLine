@@ -405,6 +405,22 @@ describe("数値を変える効果", () => {
     expect(created.bonds).toHaveLength(2);
   });
 
+  it("ID に区切り文字があっても、別の人物の組には別々の変化上限を使う", () => {
+    const state = sampleState();
+    const first = ["a", "b|c"] as [string, string];
+    const second = ["a|b", "c"] as [string, string];
+    for (const id of [...first, ...second]) state.characters.push({ ...state.characters[0], id });
+    state.bonds = [
+      { characterIds: first, closeness: 80 },
+      { characterIds: second, closeness: 30 },
+    ];
+    const next = applyEffects(state, [
+      { type: "change_bond", characterIds: first, delta: 15 },
+      { type: "change_bond", characterIds: second, delta: 15 },
+    ], "x");
+    expect(next.bonds.map((bond) => bond.closeness)).toEqual([95, 45]);
+  });
+
   it("applyEffects はターン・日付・履歴を変えない。元の状態も変えない", () => {
     const state = sampleState();
     const next = applyEffects(state, [{ type: "change_stat", stat: "stamina", delta: 5 }], "x");

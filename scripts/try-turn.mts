@@ -9,7 +9,7 @@
  *   heavy  … 自由入力「友人Aに能力のことを打ち明ける」、世界の出来事を必ず起こす（いちばん重いターン）
  *   streak … normal と heavy を交互に、間をあけずに続け、何ターン遊べるかを測る。最初の429で終了し、やり直さない
  *
- * normal・heavy で429になったら、結果を「失敗」として記録してから、メッセージの秒数だけ待って同じターンを1回だけやり直す
+ * normal・heavy で429になったら、結果を「失敗」として記録してから、Retry-After の秒数だけ待って同じターンを1回だけやり直す
  * （やり直しの結果は別に記録し、最初の失敗を隠さない）。待つ秒数が分からない429は、やり直さずに記録して終了する。
  * 出力には、例外をまるごと出さない（コードと自分のメッセージだけ。入力や生成文を含みうるため。設計書 8.1）。
  */
@@ -191,7 +191,9 @@ function printReport(label: string, report: TurnReport) {
       `- ${call.method}: 1回目 ${formatTally(f)}（キャッシュ ${cached ?? "不明"}${split}） / 作り直しを含む ${formatTally(tally(call.usages))} / 作り直し ${Math.max(0, call.usages.length - 1)}回 / ${(call.ms / 1000).toFixed(1)}秒`,
     );
   }
-  console.log(`  使用量：1回目の合計 ${formatTally(tally(firstAll))} / 作り直しを含む ${formatTally(tally(all))}`);
+  console.log(all.length === 0
+    ? "  使用量：記録なし"
+    : `  使用量：1回目の合計 ${formatTally(tally(firstAll))} / 作り直しを含む ${formatTally(tally(all))}`);
   if (lastLimitLine) console.log(`  429：${lastLimitLine}`);
   if (report.ok) {
     const { result } = report;

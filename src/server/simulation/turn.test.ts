@@ -3,7 +3,7 @@ import type { z } from "zod";
 import { TurnStreamEvent, type AdvanceRequest } from "@/contracts/schemas";
 import { applyEffects } from "@/lib/engine/apply";
 import { samplePersona, sampleState } from "@/lib/engine/fixtures";
-import { buildInitialState, charactersFromPeople } from "@/lib/engine/relations";
+import { buildInitialWorld, charactersFromPeople } from "@/lib/engine/relations";
 import { WorldState, type Choice, type EventCandidate, type SimulationOutput } from "@/lib/engine/schema";
 import { seededRng } from "@/lib/engine/scoring";
 import { advanceTime } from "@/lib/engine/time";
@@ -255,6 +255,18 @@ describe("runTurn", () => {
     expect(result.state.eventHistory.some((e) => e.id === "ev-world")).toBe(false);
   });
 
+  it("世界の出来事が次の行動 ID を使っても、保留中の決断や重複した履歴を作らない", async () => {
+    const state = sampleState();
+    const collision = { id: `action-t${state.turn + 2}`, requiresPlayerDecision: true, decisionQuestion: "相談に乗る？" };
+    const first = await run(input({ state, ai: new SpyAi(oneEvent(collision)), worldEvent: "always" }));
+    expect(first.events.some((event) => event.type === "event_selected")).toBe(false);
+    expect(first.result.state.pendingDecision).toBeNull();
+    const next = await run(input({ state: first.result.state }));
+    expect(next.result.state.eventHistory.filter((event) => event.id === collision.id)).toMatchObject([
+      { outcome: next.result.outcome, causeEventIds: [] },
+    ]);
+  });
+
   it("proposeEvents が AI_BUSY を投げたら、runTurn も AiError(AI_BUSY) で失敗する", async () => {
     const ai = new SpyAi(async () => {
       throw new AiError("AI_BUSY", "混雑しています");
@@ -286,12 +298,23 @@ describe("runTurn", () => {
     expect(s).toEqual(before);
   });
 
+  it("初期選択肢で、ID が登録人物と重なった AI の人物に事実を打ち明けられる", async () => {
+    const setup = { persona, title: "時間停止", premise: "時間を止められる", rules: [], startDate: sampleState().currentDate };
+    const draft = await new MockWorldLineAi(0).createInitialWorld(setup);
+    const registeredId = charactersFromPeople(persona.people)[0].id;
+    draft.characters[0].id = registeredId;
+    const choice = draft.choices.find((c) => c.intent.kind === "reveal")!;
+    choice.intent.targetCharacterId = registeredId;
+    const initial = buildInitialWorld(draft, setup);
+    const { result } = await run(input({ ...initial, action: { type: "choice", choiceId: choice.id }, rng: () => 0 }));
+    const informed = result.state.characters.filter((c) => c.knownFactIds.includes("fact-premise"));
+    expect(informed).toMatchObject([{ name: draft.characters[0].name, registeredPersonId: null }]);
+  });
+
   it("mock で30ターン続けても失敗せず、登録した人が世界の出来事に1回以上登場する", async () => {
     const mock = new MockWorldLineAi(0);
     const setup = { persona, title: "時間停止", premise: "時間を止められる", rules: [{ id: "r1", description: "10秒まで" }], startDate: "2026-12-02T08:00:00+09:00" };
-    const initial = await mock.createInitialWorld(setup);
-    let state = buildInitialState(initial, setup);
-    let current: Choice[] = initial.choices;
+    let { state, choices: current } = buildInitialWorld(await mock.createInitialWorld(setup), setup);
     const ai = new SpyAi();
     const rng = seededRng(5);
     const registered = new Set(state.characters.filter((c) => c.registeredPersonId !== null).map((c) => c.id));
