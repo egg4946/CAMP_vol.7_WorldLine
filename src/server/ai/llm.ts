@@ -2,7 +2,9 @@
  * 本物のLLMを使うAI実装（AI_PROVIDER=groq / lmstudio。どちらもOpenAI互換APIで、違いは接続先の設定だけ）。
  */
 import "server-only";
+import { z } from "zod";
 import { ChoicesOutput, InitialWorldOutput, PersonaInferenceOutput, WorldSetupOutput } from "@/contracts/ai";
+import { CreateWorldRequest, SetupAnswer, WorldRuleDraft } from "@/contracts/schemas";
 import { buildChoicesOutputSchema, buildInterpretationSchema } from "@/lib/engine/action-schema";
 import { ActionInterpretation, SimulationOutput } from "@/lib/engine/schema";
 import { buildInitialWorldSchema, sanitizeInitialWorld } from "@/lib/engine/initial-world-schema";
@@ -19,18 +21,44 @@ import {
 import type { AiGateway } from "./gateway";
 import type { WorldLineAi } from "./port";
 
+/**
+ * 世界線の提案を生成させる形。WorldSetupOutput と同じ形で、文字列は前後の空白を取り除いてから空でないことを確かめる。
+ * 提案は画面で編集せずに作成リクエスト（CreateWorldRequest・SetupAnswer）へ渡せるので、それと同じ条件にそろえる。
+ */
+const WorldSetupGeneration = WorldSetupOutput.extend({
+  title: CreateWorldRequest.shape.title,
+  rules: z.array(WorldRuleDraft).min(1).max(6),
+  questions: z
+    .array(
+      z.object({
+        text: SetupAnswer.shape.questionText,
+        options: z.array(z.string().trim().min(1).max(100)).min(2).max(5),
+        allowFreeText: z.boolean(),
+      }),
+    )
+    .min(1)
+    .max(3),
+});
+
 export class LlmWorldLineAi implements WorldLineAi {
   constructor(private readonly gateway: AiGateway) {}
 
   async inferPersonaFacts({ persona, signal }: Parameters<WorldLineAi["inferPersonaFacts"]>[0]): Promise<PersonaInferenceOutput> {
     const output = await this.gateway.generateStructured(buildPersonaInferencePrompt(persona), PersonaInferenceOutput, { signal });
-    // すでにある項目（本人が否定したものを含む）と同じ内容は、もう一度は出さない
+    // すでにある項目（本人が否定したものを含む）と同じ内容は、もう一度は出さない。同じ応答の中の重複も1件にする
+    // （2件残ると、片方だけ否定されても、もう片方が物語に使われてしまうため）
     const known = new Set(persona.facts.map((f) => f.content.trim()));
-    return PersonaInferenceOutput.parse({ facts: output.facts.filter((f) => !known.has(f.content.trim())) });
+    const facts = output.facts.filter((f) => {
+      const content = f.content.trim();
+      if (known.has(content)) return false;
+      known.add(content);
+      return true;
+    });
+    return PersonaInferenceOutput.parse({ facts });
   }
 
   async proposeWorldSetup({ persona, premise, signal }: Parameters<WorldLineAi["proposeWorldSetup"]>[0]): Promise<WorldSetupOutput> {
-    const output = await this.gateway.generateStructured(buildWorldSetupPrompt({ persona, premise }), WorldSetupOutput, { signal });
+    const output = await this.gateway.generateStructured(buildWorldSetupPrompt({ persona, premise }), WorldSetupGeneration, { signal });
     return WorldSetupOutput.parse(output);
   }
 

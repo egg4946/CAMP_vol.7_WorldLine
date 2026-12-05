@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InitialWorldOutput, WorldSetupOutput } from "@/contracts/ai";
+import { CreateWorldRequest } from "@/contracts/schemas";
 import { samplePersona } from "@/lib/engine/fixtures";
 import { createChatBackend } from "./chat-completions";
 import type { AiConfig } from "./config";
@@ -51,6 +52,49 @@ describe("LlmWorldLineAi（人物像・世界線）", () => {
     const out = await ai.inferPersonaFacts({ persona });
     expect(out.facts).toEqual([{ category: "daily", content: "夜型の生活をしている" }]);
     expect(sentBody(fetchMock).response_format?.type).toBe("json_schema");
+  });
+
+  it("inferPersonaFacts：同じ応答の中で同じ内容が2回あれば、1件だけ返す", async () => {
+    const { ai } = aiReturning({
+      facts: [
+        { category: "daily", content: "夜型の生活をしている" },
+        { category: "tendency", content: "夜型の生活をしている " },
+      ],
+    });
+    expect((await ai.inferPersonaFacts({ persona })).facts).toEqual([{ category: "daily", content: "夜型の生活をしている" }]);
+  });
+
+  it("proposeWorldSetup：提案は編集せずにそのまま作成リクエスト（CreateWorldRequest）に渡せる（前後の空白は取り除く）", async () => {
+    const { ai } = aiReturning({
+      title: " 10秒の猶予 ",
+      rules: [{ description: " 1日3回まで " }],
+      questions: [{ text: " 誰かに打ち明ける？ ", options: [" 打ち明ける ", "隠す"], allowFreeText: true }],
+    });
+    const out = await ai.proposeWorldSetup({ persona, premise: "時間を止められる" });
+    expect(out.title).toBe("10秒の猶予");
+    expect(out.rules).toEqual([{ description: "1日3回まで" }]);
+    expect(out.questions[0]).toMatchObject({ text: "誰かに打ち明ける？", options: ["打ち明ける", "隠す"] });
+    CreateWorldRequest.parse({
+      personaId: "persona-1",
+      title: out.title,
+      premise: "時間を止められる",
+      rules: out.rules,
+      answers: [{ questionText: out.questions[0].text, answer: out.questions[0].options[0] }],
+    });
+  });
+
+  it("proposeWorldSetup：空白だけのタイトル・ルール・質問・選択肢は使わない（作り直しても直らなければ AI_INVALID_OUTPUT）", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const good = { title: "t", rules: [{ description: "r" }], questions: [{ text: "q", options: ["a", "b"], allowFreeText: false }] };
+    for (const bad of [
+      { ...good, title: "   " },
+      { ...good, rules: [{ description: "  " }] },
+      { ...good, questions: [{ ...good.questions[0], text: " " }] },
+      { ...good, questions: [{ ...good.questions[0], options: ["a", "  "] }] },
+    ]) {
+      const { ai } = aiReturning(bad);
+      await expect(ai.proposeWorldSetup({ persona, premise: "p" }), JSON.stringify(bad)).rejects.toMatchObject({ code: "AI_INVALID_OUTPUT" });
+    }
   });
 
   it("proposeWorldSetup：応答をそのまま WorldSetupOutput として返す", async () => {
