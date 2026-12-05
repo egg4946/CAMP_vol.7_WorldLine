@@ -92,6 +92,19 @@ describe("MockWorldLineAi は AI出力の契約を満たす", () => {
     }
   });
 
+  it("proposeEvents：主人公のいないタネ（withoutProtagonist）では、どの候補も主人公に声をかけず、決断も求めない", async () => {
+    const s = stateWithPeople();
+    const seed = { category: "relationship" as const, characterIds: ["p-p-1", "p-p-2"], threadId: null, causeEventIds: [], withoutProtagonist: true };
+    const { candidates } = await ai.proposeEvents({ persona, state: s, seed, at: s.currentDate, action });
+    expect(candidates.length).toBeGreaterThan(0);
+    for (const c of candidates) {
+      expect(c.requiresPlayerDecision, c.id).toBe(false);
+      expect(c.decisionQuestion, c.id).toBeNull();
+      expect(c.description, c.id).not.toContain("主人公に");
+      expect(validateCandidate(s, persona, c, { seed }), c.id).toEqual([]);
+    }
+  });
+
   it("proposeEvents の決断が必要な候補は decisionQuestion を持つ", async () => {
     const s = stateWithPeople();
     let decisions = 0;

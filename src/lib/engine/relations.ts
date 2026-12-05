@@ -6,6 +6,7 @@ import { bondKey, DEFAULT_CLOSENESS } from "./apply";
 import type {
   Bond,
   Character,
+  Choice,
   Protagonist,
   RegisteredPerson,
   RelationKind,
@@ -107,30 +108,60 @@ export type InitialWorldDraft = {
 
 /**
  * AIが作った初期の世界の素材に、身近な人と数値の初期値を組み込んで、最初の WorldState（turn 0）を作る。
- * 身近な人は全員が登場人物になる。AIの人物のIDが身近な人のIDと重なったら、身近な人を残す。
+ * 身近な人は全員が登場人物になる。最初の選択肢も保存するときは buildInitialWorld を使う。
  */
 export function buildInitialState(
   draft: InitialWorldDraft,
   input: { persona: UserPersona; premise: string; rules: WorldRule[]; startDate: string },
 ): WorldState {
+  return buildInitialWorld({ ...draft, choices: [] }, input).state;
+}
+
+/**
+ * buildInitialState と同じ状態に加えて、最初の選択肢を返す。
+ * AIの人物のIDが身近な人の登場人物ID（p-<id>）と重なったら、AIの人物を使われていない別のID（ai-<n>）で残し、
+ * 最初の選択肢の相手（intent.targetCharacterId）も付け替える（重なったIDのままだと、身近な人への行動にすり替わるため）。
+ */
+export function buildInitialWorld(
+  draft: InitialWorldDraft & { choices: Choice[] },
+  input: { persona: UserPersona; premise: string; rules: WorldRule[]; startDate: string },
+): { state: WorldState; choices: Choice[] } {
   const people = charactersFromPeople(input.persona.people);
-  const taken = new Set(people.map((c) => c.id));
-  const generated: Character[] = draft.characters
-    .filter((c) => !taken.has(c.id))
-    .map((c) => ({ ...structuredClone(c), trust: initialTrust(null), registeredPersonId: null }));
+  const taken = new Set([...people.map((c) => c.id), ...draft.characters.map((c) => c.id)]);
+  const renamed = new Map<string, string>();
+  const peopleIds = new Set(people.map((c) => c.id));
+  let n = 1;
+  const generated: Character[] = draft.characters.map((c) => {
+    let id = c.id;
+    if (peopleIds.has(id)) {
+      while (taken.has(`ai-${n}`)) n++;
+      id = `ai-${n}`;
+      taken.add(id);
+      renamed.set(c.id, id);
+    }
+    return { ...structuredClone(c), id, trust: initialTrust(null), registeredPersonId: null };
+  });
   const characters = [...people, ...generated];
+  const choices = draft.choices.map((choice) => {
+    const target = choice.intent.targetCharacterId;
+    const to = target === null ? undefined : renamed.get(target);
+    return to === undefined ? structuredClone(choice) : { ...structuredClone(choice), intent: { ...choice.intent, targetCharacterId: to } };
+  });
   return {
-    turn: 0,
-    currentDate: input.startDate,
-    premise: input.premise,
-    protagonist: { ...structuredClone(draft.protagonist), stats: { ...INITIAL_STATS } },
-    rules: structuredClone(input.rules),
-    facts: structuredClone(draft.facts),
-    characters,
-    eventHistory: [],
-    threads: [],
-    bonds: initialBonds(characters, input.persona.people),
-    pendingDecision: null,
+    state: {
+      turn: 0,
+      currentDate: input.startDate,
+      premise: input.premise,
+      protagonist: { ...structuredClone(draft.protagonist), stats: { ...INITIAL_STATS } },
+      rules: structuredClone(input.rules),
+      facts: structuredClone(draft.facts),
+      characters,
+      eventHistory: [],
+      threads: [],
+      bonds: initialBonds(characters, input.persona.people),
+      pendingDecision: null,
+    },
+    choices,
   };
 }
 

@@ -69,7 +69,7 @@ export interface WorldLineAi {
   /**
    * 確定したルールから、世界の初期状態の素材・導入文・最初の選択肢を作る。
    * 登場人物は、身近な人（persona.people）以外の **追加の** 人物だけを出す（身近な人はプログラムが必ず登場人物にする）。
-   * 数値（主人公の数値・信頼・親しさ）は出さない。出力は buildInitialState（src/lib/engine/relations.ts）で最初の状態にする
+   * 数値（主人公の数値・信頼・親しさ）は出さない。出力は buildInitialWorld（src/lib/engine/relations.ts）で最初の状態と選択肢にする
    */
   createInitialWorld(input: {
     persona: UserPersona;

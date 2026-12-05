@@ -169,19 +169,34 @@ export class MockWorldLineAi implements WorldLineAi {
           requiresPlayerDecision: false,
           decisionQuestion: null,
         },
-        {
-          id: `mock-ev-${n}-b`,
-          title: `${names}からの誘い`,
-          description: `${names}が、自分の目的のために主人公に声をかけてくる。`,
-          category: seed.category,
-          causeEventIds,
-          relatedPersonaFactIds: [],
-          involvedCharacterIds: people.map((c) => c.id),
-          requiredKnowledge: [],
-          effects: [{ type: "open_thread", thread: { id: `mock-th-${n}`, description: "誘いの本当の理由はまだわからない" } }],
-          requiresPlayerDecision: true,
-          decisionQuestion: `${names}の誘いに乗る？`,
-        },
+        // 主人公のいないタネなら、2件目も主人公のいない場面にする（主人公に声をかけたり、決断を求めたりしない）
+        seed.withoutProtagonist
+          ? {
+              id: `mock-ev-${n}-b`,
+              title: `${names}の相談`,
+              description: `${names}が、あなたのいないところで何かを相談していた。`,
+              category: seed.category,
+              causeEventIds,
+              relatedPersonaFactIds: [],
+              involvedCharacterIds: people.map((c) => c.id),
+              requiredKnowledge: [],
+              effects: [{ type: "open_thread", thread: { id: `mock-th-${n}`, description: "相談の中身はまだわからない" } }],
+              requiresPlayerDecision: false,
+              decisionQuestion: null,
+            }
+          : {
+              id: `mock-ev-${n}-b`,
+              title: `${names}からの誘い`,
+              description: `${names}が、自分の目的のために主人公に声をかけてくる。`,
+              category: seed.category,
+              causeEventIds,
+              relatedPersonaFactIds: [],
+              involvedCharacterIds: people.map((c) => c.id),
+              requiredKnowledge: [],
+              effects: [{ type: "open_thread", thread: { id: `mock-th-${n}`, description: "誘いの本当の理由はまだわからない" } }],
+              requiresPlayerDecision: true,
+              decisionQuestion: `${names}の誘いに乗る？`,
+            },
       ],
     };
   }

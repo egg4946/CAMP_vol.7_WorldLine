@@ -137,13 +137,12 @@ function outcomeEffects(intent: ActionIntent, level: OutcomeLevel): WorldEffect[
  */
 export function resolveAction(intent: ActionIntent, state: WorldState, rng: Rng, options: { feasible?: boolean } = {}): ActionOutcome {
   const chance = successChance(intent, state);
-  let level: OutcomeLevel;
   if (options.feasible === false) {
-    level = "failure";
-  } else {
-    const r = rng();
-    level = r < chance ? "success" : r < chance + (1 - chance) / 2 ? "partial" : "failure";
+    // 世界のルール上できない行動は、実行できなかったものとして扱う（休んだ回復・能力の習熟・相手との関係などの効果を付けず、気力だけ下がる）
+    return { level: "failure", chance, effects: [{ type: "change_stat", stat: "morale", delta: BASE.failure.morale }] };
   }
+  const r = rng();
+  const level: OutcomeLevel = r < chance ? "success" : r < chance + (1 - chance) / 2 ? "partial" : "failure";
   return { level, chance, effects: outcomeEffects(intent, level) };
 }
 

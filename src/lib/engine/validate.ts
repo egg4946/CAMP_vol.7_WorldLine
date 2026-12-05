@@ -203,6 +203,9 @@ function seedIssues(seed: WorldEventSeed, candidate: EventCandidate): Validation
   if (candidate.category !== seed.category) {
     issues.push({ code: "OUT_OF_SEED", message: `カテゴリ ${candidate.category} はタネ（${seed.category}）と違う` });
   }
+  if (seed.withoutProtagonist && candidate.requiresPlayerDecision) {
+    issues.push({ code: "OUT_OF_SEED", message: "主人公のいない場面なのに、主人公に決断を求めている" });
+  }
   const allowed = new Set(seed.characterIds);
   for (const id of new Set(referencedCharacterIds(candidate))) {
     if (!allowed.has(id)) issues.push({ code: "OUT_OF_SEED", message: `登場人物 ${id} はタネの人物ではない` });

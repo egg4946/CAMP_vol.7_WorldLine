@@ -75,6 +75,33 @@ describe("advanceTime", () => {
     }
   });
 
+  it("短いターンを積み重ねても経過が効く：1日ずつ30回進めた結果は、30日を一度に進めた結果に近い（ゆっくり動く数値も止まらない）", () => {
+    const start = () => {
+      const st = withAll(90);
+      st.protagonist.stats.mastery = 10;
+      st.bonds[0].closeness = 60;
+      return st;
+    };
+    let stepped = start();
+    for (let i = 0; i < 30; i++) {
+      // runTurn と同じく、ターンごとに日付が進む
+      stepped = { ...advanceTime(stepped, 1), currentDate: addDays(stepped.currentDate, 1) };
+    }
+    const once = advanceTime(start(), 30);
+    const slow = (st: WorldState) => [st.protagonist.stats.reputation, st.protagonist.stats.mastery, ...st.characters.map((c) => c.trust), st.bonds[0].closeness];
+    const a = slow(stepped);
+    const b = slow(once);
+    const s0 = slow(start());
+    a.forEach((n, i) => {
+      expect(n, `index ${i}`).not.toBe(s0[i]);
+      expect(Math.abs(n - b[i]), `index ${i}: ${n} vs ${b[i]}`).toBeLessThanOrEqual(3);
+    });
+  });
+
+  it("同じ状態・同じ日数なら、結果は同じ（再現できる）", () => {
+    expect(advanceTime(withAll(10), 3)).toEqual(advanceTime(withAll(10), 3));
+  });
+
   it("元の状態を変えない", () => {
     const s = withAll(0);
     advanceTime(s, 30);

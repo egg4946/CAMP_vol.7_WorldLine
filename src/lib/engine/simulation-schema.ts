@@ -87,8 +87,11 @@ export function buildSimulationOutputSchema(
     involvedCharacterIds: listOf(characterId),
     requiredKnowledge,
     effects: z.array(z.discriminatedUnion("type", effects as [z.ZodObject, ...z.ZodObject[]])),
-    requiresPlayerDecision: z.boolean(),
-    decisionQuestion: z.string().min(1).max(200).nullable().describe("決断が必要な候補だけ、ひとことの問い。それ以外は null"),
+    // 主人公のいないタネでは、主人公に決断を求めない（その場面で時間を止めない）
+    requiresPlayerDecision: seed?.withoutProtagonist ? z.literal(false) : z.boolean(),
+    decisionQuestion: seed?.withoutProtagonist
+      ? z.null()
+      : z.string().min(1).max(200).nullable().describe("決断が必要な候補だけ、ひとことの問い。それ以外は null"),
   });
 
   return z.object({ candidates: z.array(candidate).min(1).max(maxCandidates) });

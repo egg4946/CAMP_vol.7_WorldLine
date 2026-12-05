@@ -31,9 +31,26 @@ const CLOSENESS_HALF_LIFE = 150;
 const STAT_TARGET = 50;
 const TRUST_TARGET = 50;
 
-/** value を target へ、days 日ぶん戻す */
-function drift(value: number, target: number, halfLife: number, days: number): number {
-  return clampScore(target + (value - target) * 0.5 ** (days / halfLife));
+/**
+ * value を target へ、days 日ぶん戻す。
+ * 結果を整数にするとき、端数は「その端数の確率で切り上げる」（確率的な丸め）。ふつうに四捨五入すると、
+ * 1日ずつ進めたときの小さな変化（0.1など）が毎回0に丸められ、短いターンを何度重ねても数値が動かないため。
+ * 乱数の代わりに、日付と対象から作った決まった値を使う（同じ状態・同じ日数なら、結果は同じ）。
+ */
+function drift(value: number, target: number, halfLife: number, days: number, key: string): number {
+  const exact = target + (value - target) * 0.5 ** (days / halfLife);
+  const floor = Math.floor(exact);
+  return clampScore(exact - floor > unitHash(key) ? floor + 1 : floor);
+}
+
+/** 文字列から 0以上1未満の決まった値を作る（FNV-1a） */
+function unitHash(text: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0) / 2 ** 32;
 }
 
 /**
@@ -44,10 +61,13 @@ export function advanceTime(state: WorldState, days: number): WorldState {
   const next = structuredClone(state);
   if (days <= 0) return next;
   const stats = next.protagonist.stats;
+  const key = (target: string) => `${state.currentDate}|${days}|${target}`;
   for (const stat of Object.keys(HALF_LIFE) as Stat[]) {
-    stats[stat] = drift(stats[stat], STAT_TARGET, HALF_LIFE[stat], days);
+    stats[stat] = drift(stats[stat], STAT_TARGET, HALF_LIFE[stat], days, key(`stat:${stat}`));
   }
-  for (const c of next.characters) c.trust = drift(c.trust, TRUST_TARGET, TRUST_HALF_LIFE, days);
-  for (const b of next.bonds) b.closeness = drift(b.closeness, DEFAULT_CLOSENESS, CLOSENESS_HALF_LIFE, days);
+  for (const c of next.characters) c.trust = drift(c.trust, TRUST_TARGET, TRUST_HALF_LIFE, days, key(`trust:${c.id}`));
+  for (const b of next.bonds) {
+    b.closeness = drift(b.closeness, DEFAULT_CLOSENESS, CLOSENESS_HALF_LIFE, days, key(`bond:${b.characterIds.join("|")}`));
+  }
   return next;
 }

@@ -87,6 +87,15 @@ describe("resolveAction", () => {
     expect(levels.has("success")).toBe(true);
   });
 
+  it("feasible=false（世界のルール上できない行動）には、実行できた前提の効果（休んだ回復・能力の習熟・体力の消耗・相手との関係）を付けない", () => {
+    const s = sampleState();
+    for (const kind of ["rest", "use_ability", "work", "help", "talk", "reveal"] as const) {
+      const out = resolveAction(intent({ kind, factId: kind === "reveal" ? "fact-ability" : null }), s, () => 0, { feasible: false });
+      expect(out.level).toBe("failure");
+      expect(out.effects, kind).toEqual([{ type: "change_stat", stat: "morale", delta: -4 }]);
+    }
+  });
+
   it("同じシードなら同じ結果。1000回抽選した成功の割合が successChance と ±0.05 以内", () => {
     const s = sampleState();
     expect(resolveAction(intent(), s, seededRng(7))).toEqual(resolveAction(intent(), s, seededRng(7)));

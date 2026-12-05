@@ -482,7 +482,8 @@ describe("タネつきの出来事（buildSimulationOutputSchema・validateCandi
     const { buildSimulationOutputSchema } = await import("./simulation-schema");
     const pair = { ...seed, characterIds: ["npc-a", "npc-prof"], withoutProtagonist: true };
     const schema = buildSimulationOutputSchema(sampleState(), samplePersona(), { seed: pair });
-    const bond = { ...ok(), involvedCharacterIds: ["npc-a", "npc-prof"], effects: [{ type: "change_bond", characterIds: ["npc-a", "npc-prof"], delta: 4 }] };
+    // 主人公のいない場面なので、決断は求めない
+    const bond = { ...ok(), requiresPlayerDecision: false, decisionQuestion: null, involvedCharacterIds: ["npc-a", "npc-prof"], effects: [{ type: "change_bond", characterIds: ["npc-a", "npc-prof"], delta: 4 }] };
     const parsed = schema.parse({ candidates: [bond] });
     expect(SimulationOutput.safeParse(parsed).success).toBe(true);
     expect(schema.safeParse({ candidates: [{ ...bond, effects: [{ type: "change_bond", characterIds: ["npc-a"], delta: 4 }] }] }).success).toBe(false);
@@ -518,5 +519,23 @@ describe("行動の記録のID（action-）は世界の出来事に使わせな�
       expect(validateCandidate(sampleState(), samplePersona(), candidate({ id })).map((i) => i.code), id).toContain("RESERVED_EVENT_ID");
     }
     expect(validateCandidate(sampleState(), samplePersona(), candidate({ id: "ev-action" }))).toEqual([]);
+  });
+});
+
+describe("主人公のいないタネ（withoutProtagonist）", () => {
+  it("決断を求める候補は OUT_OF_SEED（主人公がいない場面で時間を止めない）", () => {
+    const seed = { category: "relationship" as const, characterIds: ["npc-a", "npc-prof"], threadId: null, causeEventIds: [], withoutProtagonist: true };
+    const base = candidate({ id: "ev-3", category: "relationship", involvedCharacterIds: ["npc-a", "npc-prof"] });
+    const codes = (c: ReturnType<typeof candidate>) => validateCandidate(sampleState(), samplePersona(), c, { seed }).map((i) => i.code);
+    expect(codes({ ...base, requiresPlayerDecision: true, decisionQuestion: "話す？" })).toEqual(["OUT_OF_SEED"]);
+    expect(codes({ ...base, requiresPlayerDecision: false, decisionQuestion: null })).toEqual([]);
+  });
+  it("生成のスキーマも、決断を求める候補を受け付けない", async () => {
+    const { buildSimulationOutputSchema } = await import("./simulation-schema");
+    const seed = { category: "relationship" as const, characterIds: ["npc-a", "npc-prof"], threadId: null, causeEventIds: [], withoutProtagonist: true };
+    const schema = buildSimulationOutputSchema(sampleState(), samplePersona(), { seed });
+    const base = candidate({ id: "ev-3", category: "relationship", involvedCharacterIds: ["npc-a", "npc-prof"] });
+    expect(schema.safeParse({ candidates: [{ ...base, requiresPlayerDecision: false, decisionQuestion: null }] }).success).toBe(true);
+    expect(schema.safeParse({ candidates: [{ ...base, requiresPlayerDecision: true, decisionQuestion: "話す？" }] }).success).toBe(false);
   });
 });

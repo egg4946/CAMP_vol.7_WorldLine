@@ -4,6 +4,7 @@ import { samplePersona, sampleState } from "./fixtures";
 import {
   INITIAL_STATS,
   buildInitialState,
+  buildInitialWorld,
   charactersFromPeople,
   getCloseness,
   initialBonds,
@@ -99,6 +100,28 @@ describe("buildInitialState", () => {
     d.characters.push({ ...d.characters[0], id: "p-p-1", name: "偽タク" });
     const state = buildInitialState(d, input());
     expect(state.characters.filter((c) => c.id === "p-p-1").map((c) => c.name)).toEqual(["タク"]);
+  });
+
+  it("AIの人物のIDが登録した人と重なったら、AIの人物を別のIDで残し、最初の選択肢の相手もそのIDに付け替える", () => {
+    const d = draft();
+    d.characters.push({ ...d.characters[0], id: "p-p-1", name: "偽タク" });
+    d.choices[0] = { ...d.choices[0], intent: { ...d.choices[0].intent, kind: "talk", targetCharacterId: "p-p-1" } };
+    const { state, choices } = buildInitialWorld(d, input());
+    WorldState.parse(state);
+    const fake = state.characters.find((c) => c.name === "偽タク");
+    expect(fake).toBeDefined();
+    expect(fake?.id).not.toBe("p-p-1");
+    expect(fake?.registeredPersonId).toBeNull();
+    expect(state.characters.find((c) => c.id === "p-p-1")?.name).toBe("タク");
+    expect(choices[0].intent.targetCharacterId).toBe(fake?.id);
+    expect(choices[1]).toEqual(d.choices[1]);
+    expect(new Set(state.characters.map((c) => c.id)).size).toBe(state.characters.length);
+  });
+
+  it("buildInitialWorld は、重なりが無ければ選択肢を変えず、状態は buildInitialState と同じ", () => {
+    const { state, choices } = buildInitialWorld(draft(), input());
+    expect(choices).toEqual(draft().choices);
+    expect(state).toEqual(buildInitialState(draft(), input()));
   });
 
   it("主人公の数値は呼び出しごとに別の値（INITIAL_STATS を書き換えない）", () => {
