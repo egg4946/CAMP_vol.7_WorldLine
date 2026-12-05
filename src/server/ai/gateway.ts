@@ -210,7 +210,10 @@ function fromHttpError(error: ChatHttpError): AiError {
     const limit = parseRateLimit(error.detail);
     if (limit) console.warn(`AIの利用上限（${limit.kind}）: 上限 ${limit.limit} / 使用 ${limit.used} / 要求 ${limit.requested}`);
     const wait = error.retryAfterSeconds === null ? "しばらく" : `${error.retryAfterSeconds}秒ほど`;
-    return new AiError("AI_BUSY", `AIの利用上限に達しました。${wait}待ってから再試行してください。`, { cause: error });
+    return new AiError("AI_BUSY", `AIの利用上限に達しました。${wait}待ってから再試行してください。`, {
+      cause: error,
+      retryAfterSeconds: error.retryAfterSeconds,
+    });
   }
   console.error(`AIサービスがエラーを返しました（HTTP ${error.status}、${loggableCode(error.code)}）`);
   if (error.status === 401 || error.status === 403) {

@@ -139,37 +139,59 @@ async function playTurn(input: TurnInput): Promise<TurnReport> {
   } catch (error) {
     const code = error instanceof AiError ? error.code : error instanceof Error ? error.name : "UNKNOWN";
     const message = error instanceof AiError ? error.message : "予期しないエラー";
-    const wait = error instanceof AiError ? /(\d+)秒ほど/.exec(error.message) : null;
-    return { ok: false, code, message, retryAfter: wait ? Number(wait[1]) : null, ms: Date.now() - started };
+    // 待つ秒数は表示文を解析せず、数値のまま受け取る（小数もある）
+    const retryAfter = error instanceof AiError ? error.retryAfterSeconds : null;
+    return { ok: false, code, message, retryAfter, ms: Date.now() - started };
   }
 }
 
-function sum(values: (number | null)[]): number | null {
-  return values.some((v) => v === null) ? null : values.reduce<number>((a, b) => a + (b ?? 0), 0);
+/**
+ * 試行ごとの使用量を「分かっている分の小計」と「不明（429などで返らなかった）の件数」に分けて数える。
+ * 不明が1件でもあれば、小計は完全な合計ではない（不明を0として足さない）。
+ */
+function tally(usages: Usage[]): { known: number; unknown: number; prompt: number; completion: number } {
+  let known = 0;
+  let unknown = 0;
+  let prompt = 0;
+  let completion = 0;
+  for (const u of usages) {
+    if (u.prompt === null || u.completion === null) {
+      unknown++;
+      continue;
+    }
+    known += u.prompt + u.completion;
+    prompt += u.prompt;
+    completion += u.completion;
+  }
+  return { known, unknown, prompt, completion };
+}
+
+/** 「小計」の表示。不明があれば、完全な合計ではないことを書く */
+function formatTally(t: { known: number; unknown: number }): string {
+  return t.unknown === 0 ? `${t.known}` : `分かっている分 ${t.known}（ほかに不明 ${t.unknown}件。完全な合計ではない）`;
 }
 
 function printReport(label: string, report: TurnReport) {
   console.log(`\n=== ${label}: ${report.ok ? "成功" : `失敗 ${report.code}: ${report.message}`} / ${(report.ms / 1000).toFixed(1)}秒 ===`);
-  let firstTotal = 0;
-  let allTotal = 0;
-  let unknown = 0;
+  const firstAll: Usage[] = [];
+  const all: Usage[] = [];
   for (const call of currentCalls) {
-    const first = call.usages.find((u) => u.attempt === 1);
-    const firstTokens = first ? sum([first.prompt, first.completion]) : null;
-    // 使用量のログが1行も無い（mock など）ときは「記録なし」
-    const allTokens = call.usages.length ? sum(call.usages.map((u) => sum([u.prompt, u.completion]))) : null;
-    const repairs = Math.max(0, call.usages.length - 1);
-    unknown += call.usages.filter((u) => u.prompt === null).length;
-    firstTotal += firstTokens ?? 0;
-    allTotal += allTokens ?? 0;
-    const cached = first?.cached ?? null;
+    const first = call.usages.filter((u) => u.attempt === 1);
+    firstAll.push(...first);
+    all.push(...call.usages);
+    if (call.usages.length === 0) {
+      // 使用量のログが1行も無い（mock など）
+      console.log(`- ${call.method}: 使用量の記録なし / ${(call.ms / 1000).toFixed(1)}秒`);
+      continue;
+    }
+    const f = tally(first);
+    const cached = first[0]?.cached ?? null;
+    const split = f.unknown === 0 && first.length > 0 ? `、入力 ${f.prompt}・出力 ${f.completion}` : "";
     console.log(
-      call.usages.length === 0
-        ? `- ${call.method}: 使用量の記録なし / ${(call.ms / 1000).toFixed(1)}秒`
-        : `- ${call.method}: 1回目 ${firstTokens ?? "不明"}（キャッシュ ${cached ?? "不明"}） / 作り直しを含む合計 ${allTokens ?? "不明"} / 作り直し ${repairs}回 / ${(call.ms / 1000).toFixed(1)}秒`,
+      `- ${call.method}: 1回目 ${formatTally(f)}（キャッシュ ${cached ?? "不明"}${split}） / 作り直しを含む ${formatTally(tally(call.usages))} / 作り直し ${Math.max(0, call.usages.length - 1)}回 / ${(call.ms / 1000).toFixed(1)}秒`,
     );
   }
-  console.log(`  使用量：1回目の合計 ${firstTotal} / 作り直しを含む合計 ${allTotal} / 不明 ${unknown}件`);
+  console.log(`  使用量：1回目の合計 ${formatTally(tally(firstAll))} / 作り直しを含む ${formatTally(tally(all))}`);
   if (lastLimitLine) console.log(`  429：${lastLimitLine}`);
   if (report.ok) {
     const { result } = report;
