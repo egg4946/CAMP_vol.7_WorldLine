@@ -5,7 +5,8 @@
  * 本人が否定した人物像（status: "rejected"）は、どのプロンプトにも入れない。
  */
 import { RELATION_LABELS } from "@/lib/engine/relations";
-import type { Character, OutcomeLevel, UserPersona, WorldState } from "@/lib/engine/schema";
+import { charactersFromPeople } from "@/lib/engine/relations";
+import type { Character, OutcomeLevel, UserPersona, WorldRule, WorldState } from "@/lib/engine/schema";
 import type { Prompt } from "@/server/ai/gateway";
 import type { NarrateTurnInput, ProposeEventsInput } from "@/server/ai/port";
 
@@ -192,3 +193,67 @@ export function buildChoicesPrompt(input: { state: WorldState; persona: UserPers
   });
   return { system: CHOICES_SYSTEM, user: `# 今の状況\n${user}\n\n次の行動の選択肢をJSONで出力してください。` };
 }
+
+// ───────── 人物像の推測（inferPersonaFacts） ─────────
+
+const PERSONA_INFERENCE_SYSTEM = `あなたは「WorldLine」の人物像の推測係。現実のユーザーの基本プロフィールから、本人がまだ書いていない人物像の項目を推測する（「AIが理解したあなた」）。本人があとで確認・否定する。
+- カテゴリ（category）：basic（基本情報）/ daily（日常生活）/ ability（能力・経験）/ value（価値観）/ relation（人間関係）/ tendency（行動傾向）
+- 各項目は、プロフィールから無理なく言えることを、ひとこと（200文字以内）で書く。決めつけや、他人を特定できる内容は書かない
+- known（すでにある項目）と doNotInfer（本人が否定した項目）と同じ内容や言い換えは出さない
+- 最大6件。新しく推測できることが無ければ空
+- 日本語`;
+
+/** 人物像の推測。否定した項目は「推測しないもの」（doNotInfer）としてだけ渡す。身近な人は渡さない（設計書 2026-12-05 5.2） */
+export function buildPersonaInferencePrompt(persona: UserPersona): Prompt {
+  const user = JSON.stringify({
+    occupation: persona.occupation,
+    interests: persona.interests,
+    values: persona.values,
+    dailyLife: persona.dailyLife,
+    known: persona.facts.filter((f) => f.status !== "rejected").map(({ category, content }) => ({ category, content })),
+    doNotInfer: persona.facts.filter((f) => f.status === "rejected").map((f) => f.content),
+  });
+  return { system: PERSONA_INFERENCE_SYSTEM, user: `# プロフィール\n${user}\n\n推測した項目をJSONで出力してください。` };
+}
+
+// ───────── 世界線の提案（proposeWorldSetup） ─────────
+
+const WORLD_SETUP_SYSTEM = `あなたは「WorldLine」の世界線の設計係。現実のユーザーに起きる非現実的な出来事（premise）から、世界線の初期設定を提案する。
+- title：世界線のタイトル（50文字以内）
+- rules：premise の具体的な限界・代償・条件を1〜6件（回数・時間・範囲・誰が知っているか など）。物語の途中で変えられないので、遊びの幅を残す
+- questions：premise が起きたとき、本人がどう動くかを聞く質問を1〜3問。選択肢は2〜5個。自由入力を許すなら allowFreeText=true。答えは主人公の人物像になる
+- 異世界転生や社会全体の大事件にしない。本人の生活の中で起きることにする
+- 日本語`;
+
+export function buildWorldSetupPrompt(input: { persona: UserPersona; premise: string }): Prompt {
+  const user = JSON.stringify({ premise: input.premise, persona: personaForPrompt(input.persona) });
+  return { system: WORLD_SETUP_SYSTEM, user: `# 出来事と人物像\n${user}\n\n世界線の初期設定をJSONで出力してください。` };
+}
+
+// ───────── 初期の世界（createInitialWorld） ─────────
+
+const INITIAL_WORLD_SYSTEM = `あなたは「WorldLine」の世界の作り手。確定したルールの世界線で、主人公（現実のユーザー）の最初の状態・導入文・最初の選択肢を作る。
+${ACTION_KINDS}
+- protagonist：出来事の直後の主人公（職業・所持金（扱わないなら null）・能力・今の目標）
+- people（身近な人）は、すでに登場人物としている。characters には入れない
+- characters：身近な人以外に必要な人物を1〜5人。ID は npc-1 から順。各人物は自分の目的（goals）を持つ
+- facts：世界の事実（秘密を含む）を最大10件。ID は fact-1 から順。knownByProtagonist は主人公が知っているか。人物の knownFactIds は、その人が知っている事実のID
+- openingNarrative：導入文。400〜600字、主人公を「あなた」とする二人称。出来事が起きた朝から始め、選択肢は書かない。世界の法則（rules）を守る
+- choices：最初の選択肢を3件。persona_aligned と unexpected を混ぜる。intent の相手は people の id か npc-… の ID、事実は主人公が知っている fact-… の ID（無ければ null）
+- 日本語`;
+
+export function buildInitialWorldPrompt(input: { persona: UserPersona; title: string; premise: string; rules: WorldRule[]; startDate: string }): Prompt {
+  const { persona } = input;
+  const characters = charactersFromPeople(persona.people);
+  const user = JSON.stringify({
+    title: input.title,
+    premise: input.premise,
+    rules: input.rules.map((r) => r.description),
+    startDate: input.startDate,
+    persona: personaForPrompt(persona),
+    // 身近な人は、登場人物のID・呼び名・区分・ひとことだけ（実名の欄は無い）
+    people: persona.people.map((p, i) => ({ id: characters[i].id, nickname: p.nickname, relation: RELATION_LABELS[p.relation], note: p.note })),
+  });
+  return { system: INITIAL_WORLD_SYSTEM, user: `# 世界線と人物像\n${user}\n\n最初の状態・導入文・選択肢をJSONで出力してください。` };
+}
+
