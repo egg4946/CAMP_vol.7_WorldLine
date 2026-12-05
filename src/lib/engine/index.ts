@@ -8,3 +8,4 @@ export * from "./action";
 export * from "./time";
 export * from "./world-events";
 export * from "./action-schema";
+export * from "./initial-world-schema";
