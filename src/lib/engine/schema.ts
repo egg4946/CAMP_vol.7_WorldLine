@@ -161,6 +161,9 @@ export const PendingDecision = z.object({
 });
 export type PendingDecision = z.infer<typeof PendingDecision>;
 
+/** 行動の記録のIDの頭（action-t<ターン>）。世界の出来事のIDには使わせない（後のターンの行動の記録と衝突するため） */
+export const ACTION_EVENT_ID_PREFIX = "action-";
+
 export const EventRecord = z.object({
   id: EntityId,
   turn: z.number().int(),
@@ -200,6 +203,10 @@ export const WorldState = z.object({
   pendingDecision: PendingDecision.nullable(),
 });
 export type WorldState = z.infer<typeof WorldState>;
+
+/** 次のターンまでに進める時間の目安（数時間・1日・1週間・1か月・1年） */
+export const TimeSkip = z.enum(["hours", "day", "week", "month", "year"]);
+export type TimeSkip = z.infer<typeof TimeSkip>;
 
 // ───────── イベント候補（LLMが提案し、プログラムが検証・選択する） ─────────
 
@@ -295,6 +302,14 @@ export type ActionIntent = z.infer<typeof ActionIntent>;
 /** 自由入力の読み替えの結果。feasible=false（世界のルールに反する）なら、プログラムが結果を失敗にする（設計書 6.4.1） */
 export const ActionInterpretation = z.object({ intent: ActionIntent, feasible: z.boolean() });
 export type ActionInterpretation = z.infer<typeof ActionInterpretation>;
+
+/** 行動の結果（プログラムが抽選で決める。chance は成功確率、effects は結果の表から決めた効果） */
+export const ActionOutcome = z.object({
+  level: OutcomeLevel,
+  chance: z.number().min(0).max(1),
+  effects: z.array(WorldEffect),
+});
+export type ActionOutcome = z.infer<typeof ActionOutcome>;
 
 // ───────── 選択肢（LLM呼び出し②の出力の一部） ─────────
 

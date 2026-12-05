@@ -17,6 +17,7 @@
     "postinstall": "prisma generate",
     "tunnel": "tsx --tsconfig tsconfig.json scripts/ssh-tunnel.mts web",
     "try:simulation": "tsx --conditions=react-server --tsconfig tsconfig.json scripts/try-simulation.mts",
+    "try:turn": "tsx --conditions=react-server --tsconfig tsconfig.json scripts/try-turn.mts",
     "openapi": "tsx --tsconfig tsconfig.json scripts/openapi.mts",
     "openapi:check": "tsx --tsconfig tsconfig.json scripts/openapi.mts --check",
     "contract:status": "tsx --tsconfig tsconfig.json scripts/contract-status.mts",

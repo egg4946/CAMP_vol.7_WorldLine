@@ -1,7 +1,7 @@
 # 設計：行動で未来が変わるターン（行動の結果＋世界の出来事）
 
 - 日付：2026-12-03
-- 状態：承認待ち
+- 状態：実装済み（エンジンとAI：`runTurn`。API・DB・画面は範囲外。Groqでの計測結果は [setup.md](../../setup.md) の「1ターンの使用量（計測）」。2026-12-05時点で、使用量は 6.9 の目安を超えている）
 - 関連：[product.md](../../product.md)、[architecture.md](../../architecture.md)、Groq移行（[計画](../plans/2026-12-02-groq-migration.md)）
 
 ## 1. 目的と理由

@@ -1,0 +1,184 @@
+/**
+ * 1ターンの組み立て（設計書 5章・6.6・6.7）。
+ * 行動 → 結果の抽選 → 出来事の日まで時間 → 世界の出来事（ときどき）→（決断が要らなければ）残りの時間 → 描写 → 次の選択肢。
+ * 何が起きたかはプログラムが決め、AIは読み替え・出来事を書く・描写・選択肢だけを担う。
+ */
+import "server-only";
+import type { z } from "zod";
+import type { AdvanceRequest, TurnStreamEvent } from "@/contracts/schemas";
+import { applyAction, resolveAction, validateIntent } from "@/lib/engine/action";
+import { appendEvent, applyEffects } from "@/lib/engine/apply";
+import type { ActionIntent, ActionInterpretation, Choice, EventCandidate, OutcomeLevel, TimeSkip, UserPersona, WorldState } from "@/lib/engine/schema";
+import { selectEvent, type Rng } from "@/lib/engine/scoring";
+import { addDays, advanceTime, skipDays } from "@/lib/engine/time";
+import { validateCandidate } from "@/lib/engine/validate";
+import { chooseWorldEventSeed, pickEventDay, shouldTriggerWorldEvent } from "@/lib/engine/world-events";
+import type { ChoiceTakenValue, WorldLineAi } from "@/server/ai/port";
+
+/** 途中経過（APIのストリームと同じ形。そのまま送って契約の検証を通る） */
+export type TurnProgress = Extract<z.infer<typeof TurnStreamEvent>, { type: "action_resolved" | "event_selected" | "narrative_delta" }>;
+
+export type TurnInput = {
+  ai: WorldLineAi;
+  /** 現実のユーザー。ゲーム内の出来事で書き換えない */
+  persona: UserPersona;
+  /** 進める元のターンの状態（内部の WorldState） */
+  state: WorldState;
+  action: z.infer<typeof AdvanceRequest>["action"];
+  /** 進める元のターンの選択肢（サーバーに保存してある、intent つきのもの） */
+  choices: Choice[];
+  timeSkip: TimeSkip;
+  rng: Rng;
+  /** 確認用：世界の出来事を必ず起こす／起こさない。既定は "auto"（プログラムが抽選する） */
+  worldEvent?: "auto" | "always" | "never";
+  signal?: AbortSignal;
+};
+
+/** 確定した結果（APIはこれを保存してから done を送る） */
+export type TurnResult = {
+  state: WorldState;
+  narrative: string;
+  /** 次の選択肢（intent つき。保存して、次のターンで choiceId から引く） */
+  choices: Choice[];
+  choiceTaken: ChoiceTakenValue;
+  /** 世界の出来事があればそのタイトル、なければ行動の要約（WorldNodeSummary.eventTitle） */
+  eventTitle: string;
+  outcome: OutcomeLevel;
+  /** 実際に経過した日数（決断が必要な出来事で止まったら、出来事の日まで） */
+  elapsedDays: number;
+};
+
+/** 行動の形が今の状態で使えなければ、相手・事実なしの「その他」にする（自由入力は落とさない。設計書 6.11） */
+function usableIntent(intent: ActionIntent, state: WorldState): ActionIntent {
+  return validateIntent(intent, state).length === 0 ? intent : { ...intent, kind: "other", targetCharacterId: null, factId: null };
+}
+
+/**
+ * 1ターンを進める。途中経過を順に返し、最後に確定した結果を返す。
+ * API実装は `for await` ではなく `next()` で最後まで読み、`TurnResult` を保存してから `done` を送る。
+ * AIのエラー（AiError）はそのまま投げる（ターン全体を失敗にし、何も保存しない）。
+ * 選択肢が見つからないことは、ストリームを始める前にAPIが確かめておく（ここでは INTERNAL_ERROR 扱いの例外）。
+ */
+export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, TurnResult> {
+  const { ai, persona, state: start, rng, signal } = input;
+  const interpret = async (text: string): Promise<ActionInterpretation> => {
+    const result = await ai.interpretAction({ persona, state: start, text, signal });
+    return { intent: usableIntent(result.intent, start), feasible: result.feasible };
+  };
+
+  // 1. 行動の形
+  let intent: ActionIntent;
+  let feasible: boolean | undefined;
+  let choiceTaken: ChoiceTakenValue;
+  if (input.action.type === "choice") {
+    const { choiceId } = input.action;
+    const choice = input.choices.find((c) => c.id === choiceId);
+    if (!choice) throw new Error("選択肢が見つかりません");
+    choiceTaken = { type: "choice", choiceId: choice.id, label: choice.label };
+    // 選択肢の行動の形は、進める元のターンの状態で検証する。使えなければ、選択肢の文を読み替え直す（設計書 6.4）。
+    // 選択肢から選んだ行動は、読み替え直しても常に抽選で決める（feasible は使わない。設計書 6.4.1）
+    intent = validateIntent(choice.intent, start).length === 0 ? choice.intent : (await interpret(choice.label)).intent;
+  } else {
+    choiceTaken = { type: "free_text", text: input.action.text };
+    ({ intent, feasible } = await interpret(input.action.text));
+  }
+
+  // 2. 前のターンの保留中の決断は、このターンの行動で応じたものとして消す
+  const respondedDecision = start.pendingDecision;
+  let state: WorldState = { ...structuredClone(start), pendingDecision: null };
+
+  // 3. 行動の結果
+  const outcome = resolveAction(intent, state, rng, feasible === undefined ? {} : { feasible });
+  const applied = applyAction(state, intent, outcome, start.currentDate, {
+    causeEventIds: respondedDecision ? [respondedDecision.eventId] : [],
+  });
+  state = applied.state;
+  yield { type: "action_resolved", action: { summary: intent.summary, level: outcome.level } };
+
+  // 4〜6. 時間の経過と、世界の出来事（日付の順）
+  const days = skipDays(input.timeSkip);
+  let elapsedDays = days;
+  let worldEvent: EventCandidate | null = null;
+  const mode = input.worldEvent ?? "auto";
+  const trigger =
+    mode === "always" ||
+    (mode === "auto" && shouldTriggerWorldEvent(state, { days, actionLevel: outcome.level, actionKind: intent.kind }, rng));
+
+  if (trigger) {
+    const seed = chooseWorldEventSeed(state, persona, applied.eventId, rng);
+    const day = pickEventDay(days, rng);
+    const at = addDays(start.currentDate, day);
+    const atEvent: WorldState = { ...advanceTime(state, day), currentDate: at };
+    const output = await ai.proposeEvents({
+      persona,
+      state: atEvent,
+      seed,
+      at,
+      action: { intent, level: outcome.level, eventId: applied.eventId },
+      signal,
+    });
+    const valid = output.candidates.filter((c) => validateCandidate(atEvent, persona, c, { seed }).length === 0);
+    const picked = selectEvent(valid, atEvent, persona, { rng });
+    if (!picked) {
+      // 候補がすべて検証で落ちた：世界の出来事なしで進める（作り直さない。設計書 6.7）
+      state = advanceTime(state, days);
+    } else {
+      worldEvent = picked.candidate;
+      state = appendEvent(applyEffects(atEvent, worldEvent.effects, worldEvent.id), {
+        id: worldEvent.id,
+        turn: start.turn + 1,
+        at,
+        title: worldEvent.title,
+        summary: worldEvent.description,
+        category: worldEvent.category,
+        causeEventIds: worldEvent.causeEventIds,
+        outcome: null,
+      });
+      yield { type: "event_selected", event: { id: worldEvent.id, title: worldEvent.title, category: worldEvent.category } };
+      if (worldEvent.requiresPlayerDecision && worldEvent.decisionQuestion?.trim()) {
+        // 決断が必要なら、そこで時間を止める
+        state.pendingDecision = { eventId: worldEvent.id, question: worldEvent.decisionQuestion.trim() };
+        elapsedDays = day;
+      } else {
+        state = advanceTime(state, days - day);
+      }
+    }
+  } else {
+    state = advanceTime(state, days);
+  }
+
+  // 7. ターンを進め、日付を「開始日＋経過日数」にする
+  state.turn = start.turn + 1;
+  state.currentDate = addDays(start.currentDate, elapsedDays);
+
+  // 8. 描写
+  let narrative = "";
+  for await (const text of ai.narrateTurn({
+    persona,
+    before: start,
+    after: state,
+    action: { intent, outcome },
+    worldEvent,
+    elapsedDays,
+    choiceTaken,
+    respondedDecision,
+    signal,
+  })) {
+    if (!text) continue;
+    narrative += text;
+    yield { type: "narrative_delta", text };
+  }
+
+  // 9. 次の選択肢（保留中の決断があれば、それに答えるもの）
+  const { choices } = await ai.proposeChoices({ persona, state, narrative, signal });
+
+  return {
+    state,
+    narrative,
+    choices,
+    choiceTaken,
+    eventTitle: worldEvent?.title ?? intent.summary,
+    outcome: outcome.level,
+    elapsedDays,
+  };
+}

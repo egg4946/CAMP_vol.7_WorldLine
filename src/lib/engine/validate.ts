@@ -1,4 +1,5 @@
-import type { EventCandidate, UserPersona, WorldState } from "./schema";
+import { ACTION_EVENT_ID_PREFIX, type EventCandidate, type UserPersona, type WorldState } from "./schema";
+import type { WorldEventSeed } from "./world-events";
 
 export type ValidationIssue = {
   code:
@@ -8,14 +9,17 @@ export type ValidationIssue = {
     | "REJECTED_PERSONA_FACT"
     | "KNOWLEDGE_NOT_ESTABLISHED"
     | "UNKNOWN_FACT"
+    | "FACT_UNKNOWN_TO_PROTAGONIST"
     | "DUPLICATE_FACT"
     | "DUPLICATE_EVENT_ID"
+    | "RESERVED_EVENT_ID"
     | "DUPLICATE_THREAD"
     | "UNKNOWN_THREAD"
     | "THREAD_ALREADY_RESOLVED"
     | "MONEY_NOT_TRACKED"
     | "NEGATIVE_MONEY"
-    | "DECISION_QUESTION_MISSING";
+    | "DECISION_QUESTION_MISSING"
+    | "OUT_OF_SEED";
   message: string;
 };
 
@@ -26,13 +30,18 @@ export type ValidationIssue = {
  *
  * effects は applyEvent と同じく先頭から順に適用される前提で検査する
  * （同じ候補の中で追加した事実・伏線は、それ以降の効果から参照できる。IDの重複は許さない）。
+ *
+ * seed（世界の出来事のタネ）があれば、カテゴリ・関わる人物・知識の条件と効果の対象の人物・解決する伏線が
+ * タネの範囲に収まっているかも検証する（OUT_OF_SEED。設計書 6.7）。
  */
 export function validateCandidate(
   state: WorldState,
   persona: UserPersona,
   candidate: EventCandidate,
+  options: { seed?: WorldEventSeed } = {},
 ): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
+  if (options.seed) issues.push(...seedIssues(options.seed, candidate));
   const eventIds = new Set(state.eventHistory.map((e) => e.id));
   const characters = new Map(state.characters.map((c) => [c.id, c]));
   const factIds = new Set(state.facts.map((f) => f.id));
@@ -45,6 +54,9 @@ export function validateCandidate(
     issues.push({ code: "DECISION_QUESTION_MISSING", message: "決断が必要な出来事に、主人公への問いが無い" });
   }
 
+  if (candidate.id.startsWith(ACTION_EVENT_ID_PREFIX)) {
+    issues.push({ code: "RESERVED_EVENT_ID", message: `イベントID ${candidate.id} は行動の記録用（${ACTION_EVENT_ID_PREFIX}…）` });
+  }
   if (eventIds.has(candidate.id)) {
     issues.push({ code: "DUPLICATE_EVENT_ID", message: `イベントID ${candidate.id} はすでに履歴にある` });
   }
@@ -140,11 +152,68 @@ export function validateCandidate(
           threads.set(effect.thread.id, { resolved: false });
         }
         break;
+      case "change_trust":
+        if (!characters.has(effect.characterId)) {
+          issues.push({ code: "UNKNOWN_CHARACTER", message: `登場人物 ${effect.characterId} は存在しない` });
+        }
+        break;
+      case "change_bond":
+        for (const id of effect.characterIds) {
+          if (!characters.has(id)) {
+            issues.push({ code: "UNKNOWN_CHARACTER", message: `登場人物 ${id} は存在しない` });
+          }
+        }
+        break;
       case "add_goal":
       case "remove_goal":
+      case "change_stat":
         break;
     }
   }
 
+  return issues;
+}
+
+/** 候補の中で参照している人物のID（関わる人物・知識の条件・効果の対象） */
+function referencedCharacterIds(candidate: EventCandidate): string[] {
+  const ids = [...candidate.involvedCharacterIds, ...candidate.requiredKnowledge.map((r) => r.characterId)];
+  for (const effect of candidate.effects) {
+    switch (effect.type) {
+      case "reveal_fact":
+      case "add_fact":
+        ids.push(...effect.characterIds);
+        break;
+      case "add_memory":
+      case "relationship_change":
+      case "change_trust":
+        ids.push(effect.characterId);
+        break;
+      case "change_bond":
+        ids.push(...effect.characterIds);
+        break;
+      default:
+        break;
+    }
+  }
+  return ids;
+}
+
+function seedIssues(seed: WorldEventSeed, candidate: EventCandidate): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  if (candidate.category !== seed.category) {
+    issues.push({ code: "OUT_OF_SEED", message: `カテゴリ ${candidate.category} はタネ（${seed.category}）と違う` });
+  }
+  if (seed.withoutProtagonist && candidate.requiresPlayerDecision) {
+    issues.push({ code: "OUT_OF_SEED", message: "主人公のいない場面なのに、主人公に決断を求めている" });
+  }
+  const allowed = new Set(seed.characterIds);
+  for (const id of new Set(referencedCharacterIds(candidate))) {
+    if (!allowed.has(id)) issues.push({ code: "OUT_OF_SEED", message: `登場人物 ${id} はタネの人物ではない` });
+  }
+  for (const effect of candidate.effects) {
+    if (effect.type === "resolve_thread" && effect.threadId !== seed.threadId) {
+      issues.push({ code: "OUT_OF_SEED", message: `伏線 ${effect.threadId} はタネの伏線ではない` });
+    }
+  }
   return issues;
 }

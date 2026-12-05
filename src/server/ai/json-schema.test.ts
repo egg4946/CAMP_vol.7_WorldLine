@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { samplePersona, sampleState } from "@/lib/engine/fixtures";
+import { buildActionIntentSchema, buildChoicesOutputSchema, buildInterpretationSchema } from "@/lib/engine/action-schema";
 import { buildSimulationOutputSchema } from "@/lib/engine/simulation-schema";
 import { toGenerationJsonSchema } from "./json-schema";
 
@@ -72,3 +73,49 @@ describe("toGenerationJsonSchema: strict=true", () => {
     expect(got.required).toEqual(["a", "b"]);
   });
 });
+
+describe("toGenerationJsonSchema: strict=true（行動で未来が変わるターンのスキーマ）", () => {
+  const seed = { category: "relationship" as const, characterIds: ["npc-a", "npc-prof"], threadId: "th-1", causeEventIds: ["ev-2"], withoutProtagonist: true };
+  const schemas = {
+    seed: () => buildSimulationOutputSchema(sampleState(), samplePersona(), { seed }),
+    intent: () => buildActionIntentSchema(sampleState()),
+    choices: () => buildChoicesOutputSchema(sampleState()),
+    interpretation: () => buildInterpretationSchema(sampleState()),
+  };
+
+  for (const [name, build] of Object.entries(schemas)) {
+    it(`seed つきのスキーマ・行動の形・選択肢のスキーマを strict に変換しても、使えない記述が残らない（${name}）`, () => {
+      const json = toGenerationJsonSchema(build(), { strict: true });
+      const text = JSON.stringify(json);
+      for (const word of ['"oneOf"', '"const"', '"not"', '"minItems"', '"maxItems"', '"maxLength"', '"minLength"', '"$schema"', '"pattern"', '"format"', '"minimum"', '"maximum"', '"prefixItems"', '"items":false']) {
+        expect(text).not.toContain(word);
+      }
+      for (const node of [...walk(json)].filter((n) => n.type === "object")) {
+        expect(node.additionalProperties).toBe(false);
+        expect([...(node.required as string[])].sort()).toEqual(Object.keys(node.properties as Node).sort());
+      }
+    });
+  }
+});
+
+describe("toGenerationJsonSchema: strict=true（null も取れる列挙）", () => {
+  // Groqのstrictは anyOf: [{ enum: [1件] }, { type: "null" }] を正しく検証できず、列挙の値を出しても json_validate_failed にする（2026-12-05に実機で確認）
+  it("null も取れる列挙は、anyOf ではなく type: [\"string\", \"null\"] と enum（null を含む）にする（値が1件でも）", () => {
+    for (const values of [["fact-ability"], ["a", "b"]] as [string, ...string[]][]) {
+      const got = toGenerationJsonSchema(z.object({ id: z.enum(values).nullable().describe("説明") }), { strict: true });
+      const id = (got.properties as Record<string, Node>).id;
+      expect(id).toEqual({ type: ["string", "null"], enum: [...values, null], description: "説明" });
+    }
+  });
+
+  it("strict=false では変えない（LM Studio の文法制約は anyOf のままで動く）", () => {
+    const got = toGenerationJsonSchema(z.object({ id: z.enum(["a"]).nullable() }), { strict: false });
+    expect((got.properties as Record<string, Node>).id.anyOf).toBeDefined();
+  });
+
+  it("行動の形のスキーマ（知っている事実が1件だけ）でも、anyOf が残らない", () => {
+    const text = JSON.stringify(toGenerationJsonSchema(buildActionIntentSchema(sampleState()), { strict: true }));
+    expect(text).not.toContain('"anyOf"');
+  });
+});
+

@@ -94,6 +94,7 @@ npm test            # 契約とroute.tsの対応・openapi.jsonの鮮度もこ�
 | `npm run contract:status` | エンドポイントごとの実装状況 |
 | `npm run db:migrate` | `prisma/schema.prisma` の変更からマイグレーションを作る |
 | `npm run try:simulation` | 実機のLLM（`AI_PROVIDER` の設定先）でイベント候補の生成を試す |
+| `npm run try:turn -- <normal\|heavy\|streak>` | 実機のLLMで1ターン（`runTurn`）を固定のケースで動かし、使用量・429・時間を測る |
 
 ## コーディング規約
 

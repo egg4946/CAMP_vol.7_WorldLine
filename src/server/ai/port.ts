@@ -9,10 +9,55 @@
  */
 import type { ChoicesOutput, InitialWorldOutput, PersonaInferenceOutput, WorldSetupOutput } from "@/contracts/ai";
 import type { ChoiceTaken } from "@/contracts/schemas";
-import type { EventCandidate, SimulationOutput, UserPersona, WorldRule, WorldState } from "@/lib/engine/schema";
+import type {
+  ActionIntent,
+  ActionInterpretation,
+  ActionOutcome,
+  EventCandidate,
+  OutcomeLevel,
+  PendingDecision,
+  SimulationOutput,
+  UserPersona,
+  WorldRule,
+  WorldState,
+} from "@/lib/engine/schema";
+import type { WorldEventSeed } from "@/lib/engine/world-events";
 import type { z } from "zod";
 
 export type ChoiceTakenValue = z.infer<typeof ChoiceTaken>;
+
+/** 世界の出来事を書く入力（設計書 6.6・6.7） */
+export type ProposeEventsInput = {
+  persona: UserPersona;
+  /** 出来事の日まで時間を進め、日付もその日にした状態 */
+  state: WorldState;
+  /** プログラムが決めたタネ（カテゴリ・人物・伏線） */
+  seed: WorldEventSeed;
+  /** 出来事が起きた日（ISO 8601） */
+  at: string;
+  /** このターンの行動と結果（行動の記録のID） */
+  action: { intent: ActionIntent; level: OutcomeLevel; eventId: string };
+  signal?: AbortSignal;
+};
+
+/** 1ターンの描写の入力（設計書 6.8） */
+export type NarrateTurnInput = {
+  persona: UserPersona;
+  /** ターンを始める前の状態 */
+  before: WorldState;
+  /** 行動・時間の経過・世界の出来事をすべて適用した後の状態 */
+  after: WorldState;
+  /** 行動の形と、プログラムが決めた結果 */
+  action: { intent: ActionIntent; outcome: ActionOutcome };
+  /** このターンに起きた世界の出来事（無ければ null） */
+  worldEvent: EventCandidate | null;
+  /** 実際に経過した日数 */
+  elapsedDays: number;
+  choiceTaken: ChoiceTakenValue;
+  /** 前のターンで保留になっていた決断（行動がそれへの応答か、見送りかを描写する） */
+  respondedDecision: PendingDecision | null;
+  signal?: AbortSignal;
+};
 
 export interface WorldLineAi {
   /** 基本プロフィールから、未確認の人物像の項目を推測する。既にある項目・本人が否定した項目は推測しない（無ければ空） */
@@ -21,7 +66,11 @@ export interface WorldLineAi {
   /** 起こす出来事（premise）から、世界のルール案と第2段階の質問を作る */
   proposeWorldSetup(input: { persona: UserPersona; premise: string; signal?: AbortSignal }): Promise<WorldSetupOutput>;
 
-  /** 確定したルールから、世界の初期状態・導入文・最初の選択肢を作る */
+  /**
+   * 確定したルールから、世界の初期状態の素材・導入文・最初の選択肢を作る。
+   * 登場人物は、身近な人（persona.people）以外の **追加の** 人物だけを出す（身近な人はプログラムが必ず登場人物にする）。
+   * 数値（主人公の数値・信頼・親しさ）は出さない。出力は buildInitialWorld（src/lib/engine/relations.ts）で最初の状態と選択肢にする
+   */
   createInitialWorld(input: {
     persona: UserPersona;
     title: string;
@@ -32,21 +81,21 @@ export interface WorldLineAi {
     signal?: AbortSignal;
   }): Promise<InitialWorldOutput>;
 
-  /** 呼び出し①：次に起こり得る出来事の候補を複数提案する（選択はプログラム側） */
-  proposeEvents(input: { persona: UserPersona; state: WorldState; signal?: AbortSignal }): Promise<SimulationOutput>;
+  /**
+   * 自由入力を行動の形に読み替え、世界のルールに反するか（feasible）を判定する（設計書 6.4・6.4.1）。
+   * 相手・事実のIDは buildInterpretationSchema で実在するものに絞る。成否は判定しない（プログラムが抽選する）
+   */
+  interpretAction(input: { persona: UserPersona; state: WorldState; text: string; signal?: AbortSignal }): Promise<ActionInterpretation>;
 
-  /** 呼び出し②：確定した出来事を物語として描写する（文章を少しずつ返す） */
-  narrateTurn(input: {
-    persona: UserPersona;
-    /** 出来事を適用する前の状態 */
-    before: WorldState;
-    /** 出来事を適用した後の状態 */
-    after: WorldState;
-    event: EventCandidate;
-    choiceTaken: ChoiceTakenValue;
-    signal?: AbortSignal;
-  }): AsyncIterable<string>;
+  /** 世界の出来事を、タネに沿って1〜2件書く（検証・選択・適用はプログラム側） */
+  proposeEvents(input: ProposeEventsInput): Promise<SimulationOutput>;
 
-  /** 描写のあとに、次の行動の選択肢を作る（自分らしい選択と意外な選択を混ぜる） */
+  /** 行動の結果・時間の経過・世界の出来事を、まとめて1回で描写する（文章を少しずつ返す） */
+  narrateTurn(input: NarrateTurnInput): AsyncIterable<string>;
+
+  /**
+   * 描写のあとに、次の行動の選択肢を作る（自分らしい選択と意外な選択を混ぜる）。各選択肢に行動の形を付ける。
+   * state.pendingDecision があれば、それに答える選択肢にする
+   */
   proposeChoices(input: { persona: UserPersona; state: WorldState; narrative: string; signal?: AbortSignal }): Promise<ChoicesOutput>;
 }

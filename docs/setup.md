@@ -70,6 +70,32 @@ GROQ_MODEL_ID=openai/gpt-oss-120b
 - `AI_REASONING_EFFORT=low`（gpt-oss）で、推論に使うトークンが大きく減る
 - プロンプトキャッシュに乗った入力（ログの「キャッシュ」）は上限に数えられない、とGroqは説明している。ただし gpt-oss-120b では、計測した範囲ではキャッシュに乗らなかった（0）
 
+### 1ターンの使用量（計測）
+
+`npm run try:turn` で、1ターンを固定の2ケースで動かして測る（設計書 6.9）。`.env` は `AI_REASONING_EFFORT=low`・`AI_STRUCTURED_MAX_TOKENS=2048`。
+
+```powershell
+npm run try:turn -- normal 3 65   # ふつう：選択肢から・世界の出来事なし。各ターンの間を65秒あける
+npm run try:turn -- heavy 3 65    # いちばん重い：自由入力・世界の出来事あり
+npm run try:turn -- streak        # 間をあけずに交互に続け、最初の429で止める
+```
+
+- 呼び出しごとに「1回目」「作り直しを含む合計」「不明（429などで返らなかった）」の使用量・作り直しの回数・所要時間が出る。429ならログの利用上限の数字（`要求`）も出る
+- 目安：`normal` は1ターン約2,500〜3,000、`heavy` は約6,000以下。超えたら、どの呼び出しが重いかを記録し、プロンプトに入れる情報を減らす
+
+計測結果（2026-12-05、`openai/gpt-oss-120b`、各ケース3回・ターンの間65秒。作り直しは0回）：
+
+| ケース | 1ターンの使用量（1回目の合計） | 呼び出しごと（1回目、入力＋出力） | 429 | 1ターンの所要時間 |
+|---|---|---|---|---|
+| normal | 2,852〜2,874（目安 2,500〜3,000 に **収まる**） | narrateTurn・proposeChoices の2回 | なし | 約2.3〜2.9秒 |
+| heavy | 6,357〜6,582（目安 6,000 以下を **少し超える**） | interpretAction 898〜913 / proposeEvents 2,562〜2,612 / narrateTurn 1,166〜1,254 / proposeChoices 1,698〜1,806 | なし | 約3.9〜6.2秒 |
+| streak | 続けて遊べたのは **1ターン**（1ターン目 normal 2,910 → 2ターン目 heavy の4回目の呼び出しで429） | — | TPM：上限 8,000 / 使用 6,333 / 要求 1,786 | — |
+
+- 減らす前（同じ日の最初の計測）は normal 3,168〜3,817、heavy 7,538〜7,677。プロンプトを短くし、世界の出来事は1件・選択肢は3件・描写は300〜450字にして、原因に使える出来事のIDを直近に絞った
+- いちばん重いのは proposeEvents（約2,600）。そのうち出力の形（JSON Schema）だけで約1,000、効果の種類の一覧がその約6割（1種類あたり約55）。効果の種類を減らすと軽くなるが、AIが世界に起こせる変化も減る
+- **8,000トークン/分の上限では、normal と heavy を1分以内に続けると429になる**（合計約9,300）。展示で続けて遊ぶには、ターンの間に時間を置く（描写を読む時間）か、LM Studio に切り替える
+- 計測の前に、主人公が知っている事実が1件だけのとき proposeChoices が毎回 `json_validate_failed` になる不具合を直した（Groqのstrictが「値が1件の、null も取れる列挙」を検証できないため。`src/server/ai/json-schema.ts`）
+
 ## ホスト：公開する
 
 > **`tunnel` は、[vps-setup.md](vps-setup.md) の確認をすべて終えてから使う。**
@@ -117,7 +143,8 @@ LM Studioでは `AI_STRUCTURED_STRICT` の既定が `false`（スキーマの記
 
 1. `npm run dev`（本番は `npm run build && npm run start`）のあと、`/api/system/health` が `"aiProvider":"lmstudio"`・`"llm":"READY"`
 2. `npm run try:simulation -- 3` で3回とも「採用」が出る
-3. 画面から1ゲームを通して遊び、物語に思考部分が混ざらないこと
+3. `npm run try:turn -- normal` と `npm run try:turn -- heavy` が最後まで進み、表示される描写の先頭に思考部分（`<think>` など）が混ざらないこと
+4. 画面から1ゲームを通して遊び、物語に思考部分が混ざらないこと
 
 戻すときは `AI_PROVIDER=groq` にしてサーバーを再起動する。
 

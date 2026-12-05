@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { applyEvent } from "./apply";
+import { appendEvent, applyEffects, applyEvent } from "./apply";
 import { candidate, samplePersona, sampleState } from "./fixtures";
-import { SimulationOutput, WorldState, type EventCategory } from "./schema";
+import { SimulationOutput, WorldState, type EventCategory, type WorldEffect } from "./schema";
 import { computeScores, scoreCandidate, seededRng, selectEvent } from "./scoring";
 import { validateCandidate } from "./validate";
 
@@ -333,5 +333,243 @@ describe("SimulationOutput schema", () => {
     const json = z.toJSONSchema(SimulationOutput) as { type: string; properties: Record<string, unknown> };
     expect(json.type).toBe("object");
     expect(json.properties).toHaveProperty("candidates");
+  });
+});
+
+describe("数値を変える効果", () => {
+  const AT = "2026-12-06T12:00:00+09:00";
+  const stamina = (s: WorldState) => s.protagonist.stats.stamina;
+  const trust = (s: WorldState, id: string) => s.characters.find((c) => c.id === id)?.trust;
+
+  it("change_stat は値を足し、0〜100に丸める", () => {
+    const state = sampleState();
+    state.protagonist.stats.stamina = 50;
+    expect(stamina(applyEffects(state, [{ type: "change_stat", stat: "stamina", delta: 10 }], "x"))).toBe(60);
+    state.protagonist.stats.stamina = 95;
+    expect(stamina(applyEffects(state, [{ type: "change_stat", stat: "stamina", delta: 10 }], "x"))).toBe(100);
+    state.protagonist.stats.stamina = 5;
+    expect(stamina(applyEffects(state, [{ type: "change_stat", stat: "stamina", delta: -10 }], "x"))).toBe(0);
+  });
+
+  it("小数の変化でも、結果は整数になる", () => {
+    const next = applyEffects(sampleState(), [{ type: "change_stat", stat: "morale", delta: 2.6 }], "x");
+    expect(Number.isInteger(next.protagonist.stats.morale)).toBe(true);
+    expect(() => WorldState.parse(next)).not.toThrow();
+  });
+
+  it("1つの効果で動く量は15まで", () => {
+    const state = sampleState();
+    state.protagonist.stats.stamina = 50;
+    expect(stamina(applyEffects(state, [{ type: "change_stat", stat: "stamina", delta: 40 }], "x"))).toBe(65);
+    expect(stamina(applyEffects(state, [{ type: "change_stat", stat: "stamina", delta: -40 }], "x"))).toBe(35);
+  });
+
+  it("同じ対象への変化は合計で15まで", () => {
+    const state = sampleState();
+    const next = applyEffects(
+      state,
+      [
+        { type: "change_trust", characterId: "npc-prof", delta: 10 },
+        { type: "change_trust", characterId: "npc-prof", delta: 10 },
+      ],
+      "x",
+    );
+    expect(trust(next, "npc-prof")).toBe(65);
+  });
+
+  it("上下限に当たったあとで符号が反転しても、1件の中の実際の変化は開始値から±15まで", () => {
+    const state = sampleState();
+    const deltas = (ds: number[]) => ds.map((delta) => ({ type: "change_stat" as const, stat: "stamina" as const, delta }));
+    state.protagonist.stats.stamina = 95;
+    expect(stamina(applyEffects(state, deltas([15, -15, -15]), "x"))).toBe(80);
+    state.protagonist.stats.stamina = 5;
+    expect(stamina(applyEffects(state, deltas([-15, 15, 15]), "x"))).toBe(20);
+    state.protagonist.stats.stamina = 50;
+    expect(stamina(applyEffects(state, deltas([10, -20, 15]), "x"))).toBe(60);
+  });
+
+  it("change_trust は指定した人物だけを変える", () => {
+    const next = applyEffects(sampleState(), [{ type: "change_trust", characterId: "npc-a", delta: -5 }], "x");
+    expect(trust(next, "npc-a")).toBe(65);
+    expect(trust(next, "npc-prof")).toBe(50);
+  });
+
+  it("change_bond はIDの順番が逆でも同じ組を変え、組が無ければ初期値40から作る", () => {
+    const state = sampleState();
+    const reversed = applyEffects(state, [{ type: "change_bond", characterIds: ["npc-prof", "npc-a"], delta: 5 }], "x");
+    expect(reversed.bonds).toEqual([{ characterIds: ["npc-a", "npc-prof"], closeness: 45 }]);
+
+    state.characters.push({ ...state.characters[0], id: "npc-b", name: "友人B" });
+    const created = applyEffects(state, [{ type: "change_bond", characterIds: ["npc-b", "npc-a"], delta: 5 }], "x");
+    expect(created.bonds).toContainEqual({ characterIds: ["npc-a", "npc-b"], closeness: 45 });
+    expect(created.bonds).toHaveLength(2);
+  });
+
+  it("ID に区切り文字があっても、別の人物の組には別々の変化上限を使う", () => {
+    const state = sampleState();
+    const first = ["a", "b|c"] as [string, string];
+    const second = ["a|b", "c"] as [string, string];
+    for (const id of [...first, ...second]) state.characters.push({ ...state.characters[0], id });
+    state.bonds = [
+      { characterIds: first, closeness: 80 },
+      { characterIds: second, closeness: 30 },
+    ];
+    const next = applyEffects(state, [
+      { type: "change_bond", characterIds: first, delta: 15 },
+      { type: "change_bond", characterIds: second, delta: 15 },
+    ], "x");
+    expect(next.bonds.map((bond) => bond.closeness)).toEqual([95, 45]);
+  });
+
+  it("applyEffects はターン・日付・履歴を変えない。元の状態も変えない", () => {
+    const state = sampleState();
+    const next = applyEffects(state, [{ type: "change_stat", stat: "stamina", delta: 5 }], "x");
+    expect(next.turn).toBe(state.turn);
+    expect(next.currentDate).toBe(state.currentDate);
+    expect(next.eventHistory).toEqual(state.eventHistory);
+    expect(stamina(state)).toBe(60);
+  });
+
+  it("applyEffects の open_thread は、渡した出来事のIDを起点にする", () => {
+    const next = applyEffects(sampleState(), [{ type: "open_thread", thread: { id: "th-2", description: "謎" } }], "ev-9");
+    expect(next.threads.at(-1)).toEqual({ id: "th-2", description: "謎", originEventId: "ev-9", resolved: false });
+  });
+
+  it("appendEvent は履歴に記録を足すだけで、ターンと日付は変えない", () => {
+    const state = sampleState();
+    const record = { id: "action-t3", turn: 3, at: AT, title: "話す", summary: "友人Aと話した", category: "relationship" as const, causeEventIds: [], outcome: "success" as const };
+    const next = appendEvent(state, record);
+    expect(next.eventHistory.at(-1)).toEqual(record);
+    expect(next.turn).toBe(state.turn);
+    expect(next.currentDate).toBe(state.currentDate);
+    expect(state.eventHistory).toHaveLength(2);
+  });
+
+  it("applyEvent は今までどおりターンを1進め、数値を変える効果も適用し、記録の outcome は null", () => {
+    const next = applyEvent(
+      sampleState(),
+      candidate({ id: "ev-3", effects: [{ type: "change_stat", stat: "morale", delta: 40 }] }),
+      AT,
+    );
+    expect(next.turn).toBe(3);
+    expect(next.currentDate).toBe(AT);
+    expect(next.protagonist.stats.morale).toBe(70);
+    expect(next.eventHistory.at(-1)?.outcome).toBeNull();
+  });
+
+  it("validateCandidate：存在しない人物の change_trust / change_bond は UNKNOWN_CHARACTER", () => {
+    const codes = (effects: WorldEffect[]) =>
+      validateCandidate(sampleState(), samplePersona(), candidate({ effects })).map((i) => i.code);
+    expect(codes([{ type: "change_trust", characterId: "ghost", delta: 5 }])).toEqual(["UNKNOWN_CHARACTER"]);
+    expect(codes([{ type: "change_bond", characterIds: ["npc-a", "ghost"], delta: 5 }])).toEqual(["UNKNOWN_CHARACTER"]);
+    expect(codes([{ type: "change_bond", characterIds: ["npc-a", "npc-prof"], delta: 5 }])).toEqual([]);
+    expect(codes([{ type: "change_stat", stat: "mastery", delta: 5 }])).toEqual([]);
+  });
+});
+
+describe("タネつきの出来事（buildSimulationOutputSchema・validateCandidate）", () => {
+  const seed = { category: "relationship" as const, characterIds: ["npc-a"], threadId: "th-1", causeEventIds: ["ev-2"], withoutProtagonist: false };
+  const ok = () => candidate({ id: "ev-3", category: "relationship", involvedCharacterIds: ["npc-a"], effects: [{ type: "change_trust", characterId: "npc-a", delta: 3 }] });
+
+  it("seed があると、別のカテゴリ・3件以上の候補・タネ以外の人物を対象にした効果や知識の条件を受け付けない", async () => {
+    const { buildSimulationOutputSchema } = await import("./simulation-schema");
+    const schema = buildSimulationOutputSchema(sampleState(), samplePersona(), { seed });
+    expect(schema.safeParse({ candidates: [ok()] }).success).toBe(true);
+    expect(schema.safeParse({ candidates: [ok(), { ...ok(), id: "ev-4" }] }).success).toBe(true);
+    expect(schema.safeParse({ candidates: [ok(), ok(), ok()] }).success).toBe(false);
+    expect(schema.safeParse({ candidates: [{ ...ok(), category: "daily" }] }).success).toBe(false);
+    expect(schema.safeParse({ candidates: [{ ...ok(), involvedCharacterIds: ["npc-prof"] }] }).success).toBe(false);
+    expect(schema.safeParse({ candidates: [{ ...ok(), effects: [{ type: "change_trust", characterId: "npc-prof", delta: 3 }] }] }).success).toBe(false);
+    expect(schema.safeParse({ candidates: [{ ...ok(), effects: [{ type: "add_memory", characterId: "npc-prof", memory: "x" }] }] }).success).toBe(false);
+    expect(schema.safeParse({ candidates: [{ ...ok(), requiredKnowledge: [{ characterId: "npc-prof", factId: "fact-ability" }] }] }).success).toBe(false);
+  });
+
+  it("seed があると、resolve_thread はタネの伏線だけ。数値を変える効果は使える", async () => {
+    const { buildSimulationOutputSchema } = await import("./simulation-schema");
+    const s = sampleState();
+    s.threads.push({ id: "th-2", description: "別の伏線", originEventId: "ev-1", resolved: false });
+    const schema = buildSimulationOutputSchema(s, samplePersona(), { seed });
+    expect(schema.safeParse({ candidates: [{ ...ok(), effects: [{ type: "resolve_thread", threadId: "th-1" }] }] }).success).toBe(true);
+    expect(schema.safeParse({ candidates: [{ ...ok(), effects: [{ type: "resolve_thread", threadId: "th-2" }] }] }).success).toBe(false);
+    expect(schema.safeParse({ candidates: [{ ...ok(), effects: [{ type: "change_stat", stat: "morale", delta: -5 }] }] }).success).toBe(true);
+  });
+
+  it("友人同士のタネなら、2人の親しさを変えられる", async () => {
+    const { buildSimulationOutputSchema } = await import("./simulation-schema");
+    const pair = { ...seed, characterIds: ["npc-a", "npc-prof"], withoutProtagonist: true };
+    const schema = buildSimulationOutputSchema(sampleState(), samplePersona(), { seed: pair });
+    // 主人公のいない場面なので、決断は求めない
+    const bond = { ...ok(), requiresPlayerDecision: false, decisionQuestion: null, involvedCharacterIds: ["npc-a", "npc-prof"], effects: [{ type: "change_bond", characterIds: ["npc-a", "npc-prof"], delta: 4 }] };
+    const parsed = schema.parse({ candidates: [bond] });
+    expect(SimulationOutput.safeParse(parsed).success).toBe(true);
+    expect(schema.safeParse({ candidates: [{ ...bond, effects: [{ type: "change_bond", characterIds: ["npc-a"], delta: 4 }] }] }).success).toBe(false);
+  });
+
+  it("seed が無ければ今と同じく最大6件、数値を変える効果を含められる", async () => {
+    const { buildSimulationOutputSchema } = await import("./simulation-schema");
+    const schema = buildSimulationOutputSchema(sampleState(), samplePersona());
+    const many = Array.from({ length: 6 }, (_, i) => ({ ...ok(), id: `ev-x${i}`, category: "daily" }));
+    expect(schema.safeParse({ candidates: many }).success).toBe(true);
+    expect(schema.safeParse({ candidates: [...many, { ...ok(), id: "ev-x7" }] }).success).toBe(false);
+    expect(schema.safeParse({ candidates: [{ ...ok(), effects: [{ type: "change_trust", characterId: "npc-prof", delta: 3 }] }] }).success).toBe(true);
+  });
+
+  it("validateCandidate(seed つき)：タネ以外の人物への change_trust は OUT_OF_SEED", () => {
+    const codes = (c: ReturnType<typeof candidate>) => validateCandidate(sampleState(), samplePersona(), c, { seed }).map((i) => i.code);
+    expect(codes(ok())).toEqual([]);
+    expect(codes({ ...ok(), effects: [{ type: "change_trust", characterId: "npc-prof", delta: 3 }] })).toEqual(["OUT_OF_SEED"]);
+    expect(codes({ ...ok(), involvedCharacterIds: ["npc-prof"] })).toEqual(["OUT_OF_SEED"]);
+    expect(codes({ ...ok(), category: "daily" })).toEqual(["OUT_OF_SEED"]);
+    expect(validateCandidate(sampleState(), samplePersona(), { ...ok(), involvedCharacterIds: ["npc-prof"] })).toEqual([]);
+  });
+
+  it("決断が必要なのに decisionQuestion が null の候補は DECISION_QUESTION_MISSING", () => {
+    const codes = validateCandidate(sampleState(), samplePersona(), candidate({ requiresPlayerDecision: true, decisionQuestion: null })).map((i) => i.code);
+    expect(codes).toContain("DECISION_QUESTION_MISSING");
+  });
+});
+
+describe("行動の記録のID（action-）は世界の出来事に使わせない", () => {
+  it("action- で始まるIDの候補は RESERVED_EVENT_ID（後のターンの行動の記録と衝突するため）", () => {
+    for (const id of ["action-t4", "action-t3", "action-x"]) {
+      expect(validateCandidate(sampleState(), samplePersona(), candidate({ id })).map((i) => i.code), id).toContain("RESERVED_EVENT_ID");
+    }
+    expect(validateCandidate(sampleState(), samplePersona(), candidate({ id: "ev-action" }))).toEqual([]);
+  });
+});
+
+describe("主人公のいないタネ（withoutProtagonist）", () => {
+  it("決断を求める候補は OUT_OF_SEED（主人公がいない場面で時間を止めない）", () => {
+    const seed = { category: "relationship" as const, characterIds: ["npc-a", "npc-prof"], threadId: null, causeEventIds: [], withoutProtagonist: true };
+    const base = candidate({ id: "ev-3", category: "relationship", involvedCharacterIds: ["npc-a", "npc-prof"] });
+    const codes = (c: ReturnType<typeof candidate>) => validateCandidate(sampleState(), samplePersona(), c, { seed }).map((i) => i.code);
+    expect(codes({ ...base, requiresPlayerDecision: true, decisionQuestion: "話す？" })).toEqual(["OUT_OF_SEED"]);
+    expect(codes({ ...base, requiresPlayerDecision: false, decisionQuestion: null })).toEqual([]);
+  });
+  it("生成のスキーマも、決断を求める候補を受け付けない", async () => {
+    const { buildSimulationOutputSchema } = await import("./simulation-schema");
+    const seed = { category: "relationship" as const, characterIds: ["npc-a", "npc-prof"], threadId: null, causeEventIds: [], withoutProtagonist: true };
+    const schema = buildSimulationOutputSchema(sampleState(), samplePersona(), { seed });
+    const base = candidate({ id: "ev-3", category: "relationship", involvedCharacterIds: ["npc-a", "npc-prof"] });
+    expect(schema.safeParse({ candidates: [{ ...base, requiresPlayerDecision: false, decisionQuestion: null }] }).success).toBe(true);
+    expect(schema.safeParse({ candidates: [{ ...base, requiresPlayerDecision: true, decisionQuestion: "話す？" }] }).success).toBe(false);
+  });
+});
+
+describe("スキーマの大きさ（長いゲームでも増えすぎない）", () => {
+  it("causeEventIds に使えるIDは、直近の出来事とタネの原因だけ", async () => {
+    const { buildSimulationOutputSchema } = await import("./simulation-schema");
+    const s = sampleState();
+    for (let i = 3; i <= 40; i++) s.eventHistory.push({ id: `ev-${i}`, turn: i, at: s.currentDate, title: "t", summary: "s", category: "daily", causeEventIds: [], outcome: null });
+    const seed = { category: "relationship" as const, characterIds: ["npc-a"], threadId: null, causeEventIds: ["ev-1"], withoutProtagonist: false };
+    const schema = buildSimulationOutputSchema(s, samplePersona(), { seed });
+    const ok = (causeEventIds: string[]) =>
+      schema.safeParse({ candidates: [{ ...candidate({ id: "ev-x", category: "relationship", involvedCharacterIds: ["npc-a"], requiresPlayerDecision: false, decisionQuestion: null }), causeEventIds }] }).success;
+    expect(ok(["ev-40"])).toBe(true);
+    expect(ok(["ev-1"])).toBe(true);
+    expect(ok(["ev-10"])).toBe(false);
+    const { z } = await import("zod");
+    const json = JSON.stringify(z.toJSONSchema(schema));
+    expect(json).not.toContain('"ev-10"');
   });
 });

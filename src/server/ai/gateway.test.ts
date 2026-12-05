@@ -184,6 +184,16 @@ describe("AiGateway.generateStructured", () => {
     expect(error.message).toContain("7秒");
   });
 
+  it("待つ秒数は、表示文を解析しなくても数値のまま受け取れる（小数も、不明なら null）", async () => {
+    for (const [retryAfter, expected] of [[12.5, 12.5], [null, null]] as const) {
+      const { gateway } = gatewayWith(async () => {
+        throw new ChatHttpError(429, retryAfter, "Rate limit reached");
+      });
+      const error = await gateway.generateStructured(prompt, Schema).catch((e) => e);
+      expect(error).toMatchObject({ code: "AI_BUSY", retryAfterSeconds: expected });
+    }
+  });
+
   it("認証の失敗（HTTP 401）なら AI_UNAVAILABLE。メッセージにAPIキーが含まれない", async () => {
     const spy = quiet();
     const { gateway } = gatewayWith(async () => {

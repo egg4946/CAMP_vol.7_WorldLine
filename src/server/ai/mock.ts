@@ -4,10 +4,11 @@
  * イベント候補は validateCandidate() を通る（mock.test.ts で検査している）。
  */
 import type { ChoicesOutput, InitialWorldOutput, PersonaInferenceOutput, WorldSetupOutput } from "@/contracts/ai";
-import type { EventCandidate, SimulationOutput } from "@/lib/engine/schema";
+import type { ActionApproach, ActionInterpretation, ActionKind, EventCandidate, OutcomeLevel, SimulationOutput } from "@/lib/engine/schema";
 import type { WorldLineAi } from "./port";
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** 遅延なし（テスト）のときはタイマーを使わない（Windows ではタイマーの最小単位が長く、何十ターンも回すテストが遅くなるため） */
+const sleep = (ms: number) => (ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve());
 
 export class MockWorldLineAi implements WorldLineAi {
   /** @param delayMs 応答の遅延（画面のローディング表示を確認するため。テストでは0） */
@@ -105,81 +106,111 @@ export class MockWorldLineAi implements WorldLineAi {
     };
   }
 
-  async proposeEvents({ state, persona }: Parameters<WorldLineAi["proposeEvents"]>[0]): Promise<SimulationOutput> {
+  /**
+   * 自由入力の簡易な読み替え。名前が出てくる登場人物を相手にし、言葉から行動の種類を決める。
+   * 人に向けた行動なのに相手が世界にいなければ、相手なし・その他にする（設計書 6.11）。
+   * ルールの判定は簡易：10秒を超えて時間を止める行動だけ feasible=false（固定データのルール「時間停止は最大10秒」を想定）
+   */
+  async interpretAction({ state, text }: Parameters<WorldLineAi["interpretAction"]>[0]): Promise<ActionInterpretation> {
     await sleep(this.delayMs);
-    const n = state.turn + 1;
-    const friend = state.characters[0];
-    const personaFactIds = persona.facts.filter((f) => f.status !== "rejected").map((f) => f.id).slice(0, 1);
-    const lastEvent = state.eventHistory.at(-1);
-    const openThread = state.threads.find((t) => !t.resolved);
-
-    const candidates: EventCandidate[] = [
-      {
-        id: `mock-ev-${n}-daily`,
-        title: "いつもの予定が迫る",
-        description: "変わってしまった世界でも、授業や課題の予定は待ってくれない。",
-        category: "daily",
-        causeEventIds: lastEvent ? [lastEvent.id] : [],
-        relatedPersonaFactIds: personaFactIds,
-        involvedCharacterIds: [],
-        requiredKnowledge: [],
-        effects: [{ type: "add_goal", goal: "目の前の予定をこなす" }],
-        requiresPlayerDecision: true,
-        decisionQuestion: "目の前の予定を優先する？",
-      },
-      {
-        id: `mock-ev-${n}-accident`,
-        title: "小さな違和感",
-        description: "ふとした瞬間、出来事の影響が思わぬ形で表に出かける。",
-        category: "accident",
-        causeEventIds: [],
-        relatedPersonaFactIds: [],
-        involvedCharacterIds: [],
-        requiredKnowledge: [],
-        effects: [{ type: "open_thread", thread: { id: `mock-th-${n}`, description: "誰かに気づかれたかもしれない" } }],
-        requiresPlayerDecision: false,
-        decisionQuestion: null,
-      },
-    ];
-
-    if (friend) {
-      candidates.push({
-        id: `mock-ev-${n}-relationship`,
-        title: `${friend.name}からの誘い`,
-        description: `${friend.name}が、自分の目的のために主人公に声をかけてくる。`,
-        category: "relationship",
-        causeEventIds: [],
-        relatedPersonaFactIds: personaFactIds,
-        involvedCharacterIds: [friend.id],
-        requiredKnowledge: [],
-        effects: [{ type: "relationship_change", characterId: friend.id, change: "一緒に過ごす時間が増えた" }],
-        requiresPlayerDecision: true,
-        decisionQuestion: `${friend.name}の誘いに乗る？`,
-      });
+    const target = state.characters.find((c) => text.includes(c.name)) ?? null;
+    let kind: ActionKind = "other";
+    for (const [pattern, k] of KIND_PATTERNS) {
+      if (pattern.test(text)) {
+        kind = k;
+        break;
+      }
     }
-
-    if (openThread) {
-      candidates.push({
-        id: `mock-ev-${n}-past`,
-        title: "以前の出来事がつながる",
-        description: `「${openThread.description}」が、今になって形になる。`,
-        category: "past_effect",
-        causeEventIds: [openThread.originEventId].filter((id) => state.eventHistory.some((e) => e.id === id)),
-        relatedPersonaFactIds: [],
-        involvedCharacterIds: [],
-        requiredKnowledge: [],
-        effects: [{ type: "resolve_thread", threadId: openThread.id }],
-        requiresPlayerDecision: true,
-        decisionQuestion: "この出来事にどう向き合う？",
-      });
-    }
-
-    return { candidates };
+    if (target === null && PERSONAL_KINDS.has(kind)) kind = "other";
+    const knownFact = state.facts.find((f) => f.knownByProtagonist);
+    const factId = kind === "reveal" && knownFact ? knownFact.id : null;
+    const approach: ActionApproach = /慎重|そっと|こっそり/.test(text) ? "careful" : /思い切|大胆|堂々/.test(text) ? "bold" : "normal";
+    const seconds = /(\d+)\s*秒/.exec(text);
+    const feasible = !(seconds && Number(seconds[1]) > 10);
+    return {
+      intent: { kind, targetCharacterId: target?.id ?? null, factId, approach, summary: text.slice(0, 100) },
+      feasible,
+    };
   }
 
-  async *narrateTurn({ event, choiceTaken, signal }: Parameters<WorldLineAi["narrateTurn"]>[0]): AsyncGenerator<string> {
-    const action = choiceTaken.type === "choice" ? choiceTaken.label : choiceTaken.text;
-    const text = `あなたは「${action}」と決めた。\nそして、${event.title}。${event.description}\nこの出来事は、これからの毎日に少しずつ影響していきそうだ。`;
+  /** タネに沿った出来事を2件（決断が要らないもの・要るもの）返す。人物・カテゴリ・伏線はタネの範囲だけ */
+  async proposeEvents({ state, persona, seed, action }: Parameters<WorldLineAi["proposeEvents"]>[0]): Promise<SimulationOutput> {
+    await sleep(this.delayMs);
+    const n = state.turn + 1;
+    const people = state.characters.filter((c) => seed.characterIds.includes(c.id));
+    const names = people.map((c) => c.name).join("と") || "誰か";
+    const known = new Set(state.eventHistory.map((e) => e.id));
+    const causeEventIds = seed.causeEventIds.filter((id) => known.has(id));
+    const personaFactIds = persona.facts.filter((f) => f.status !== "rejected").map((f) => f.id).slice(0, 1);
+    const thread = seed.threadId === null ? undefined : state.threads.find((t) => t.id === seed.threadId && !t.resolved);
+
+    const effects: EventCandidate["effects"] = [];
+    if (seed.withoutProtagonist && people.length >= 2) {
+      effects.push({ type: "change_bond", characterIds: [people[0].id, people[1].id], delta: 3 });
+    } else if (people[0]) {
+      effects.push({ type: "change_trust", characterId: people[0].id, delta: action.level === "failure" ? -2 : 2 });
+      effects.push({ type: "relationship_change", characterId: people[0].id, change: "一緒に過ごす時間が増えた" });
+    }
+    if (thread) effects.push({ type: "resolve_thread", threadId: thread.id });
+
+    const scene = seed.withoutProtagonist ? `あなたのいないところで、${names}があなたの様子について話していた。` : `${names}が、あなたの「${action.intent.summary}」をきっかけに動き出す。`;
+    return {
+      candidates: [
+        {
+          id: `mock-ev-${n}-a`,
+          title: seed.withoutProtagonist ? `${names}の会話` : `${names}の変化`,
+          description: scene,
+          category: seed.category,
+          causeEventIds,
+          relatedPersonaFactIds: personaFactIds,
+          involvedCharacterIds: people.map((c) => c.id),
+          requiredKnowledge: [],
+          effects,
+          requiresPlayerDecision: false,
+          decisionQuestion: null,
+        },
+        // 主人公のいないタネなら、2件目も主人公のいない場面にする（主人公に声をかけたり、決断を求めたりしない）
+        seed.withoutProtagonist
+          ? {
+              id: `mock-ev-${n}-b`,
+              title: `${names}の相談`,
+              description: `${names}が、あなたのいないところで何かを相談していた。`,
+              category: seed.category,
+              causeEventIds,
+              relatedPersonaFactIds: [],
+              involvedCharacterIds: people.map((c) => c.id),
+              requiredKnowledge: [],
+              effects: [{ type: "open_thread", thread: { id: `mock-th-${n}`, description: "相談の中身はまだわからない" } }],
+              requiresPlayerDecision: false,
+              decisionQuestion: null,
+            }
+          : {
+              id: `mock-ev-${n}-b`,
+              title: `${names}からの誘い`,
+              description: `${names}が、自分の目的のために主人公に声をかけてくる。`,
+              category: seed.category,
+              causeEventIds,
+              relatedPersonaFactIds: [],
+              involvedCharacterIds: people.map((c) => c.id),
+              requiredKnowledge: [],
+              effects: [{ type: "open_thread", thread: { id: `mock-th-${n}`, description: "誘いの本当の理由はまだわからない" } }],
+              requiresPlayerDecision: true,
+              decisionQuestion: `${names}の誘いに乗る？`,
+            },
+      ],
+    };
+  }
+
+  async *narrateTurn({ action, worldEvent, elapsedDays, choiceTaken, respondedDecision, signal }: Parameters<WorldLineAi["narrateTurn"]>[0]): AsyncGenerator<string> {
+    const taken = choiceTaken.type === "choice" ? choiceTaken.label : choiceTaken.text;
+    const lines = [
+      respondedDecision ? `「${respondedDecision.question}」——その問いに、あなたは行動で応えた。` : "",
+      `あなたは「${taken}」と決めた。結果は${LEVEL_LABELS[action.outcome.level]}だった。`,
+      `それから${formatDays(elapsedDays)}が過ぎた。`,
+      worldEvent ? `そして、${worldEvent.title}。${worldEvent.description}` : "大きな出来事はなく、日々が静かに流れた。",
+      "この出来事は、これからの毎日に少しずつ影響していきそうだ。",
+    ];
+    const text = lines.filter(Boolean).join("\n");
     // 文字を少しずつ返して、ストリーミング表示を確認できるようにする
     for (let i = 0; i < text.length; i += 8) {
       if (signal?.aborted) return;
@@ -193,27 +224,47 @@ export class MockWorldLineAi implements WorldLineAi {
     const n = state.turn;
     // 相談相手は、主人公への信頼がいちばん高い人物（いなければ相手なし）
     const confidant = [...state.characters].sort((a, b) => b.trust - a.trust)[0];
+    const question = state.pendingDecision?.question;
     return {
       choices: [
         {
           id: `c-${n}-careful`,
-          label: "慎重に様子を見る",
+          label: question ? `「${question}」には、慎重に様子を見る` : "慎重に様子を見る",
           kind: "persona_aligned",
           intent: { kind: "rest", targetCharacterId: null, factId: null, approach: "careful", summary: "様子を見る" },
         },
         {
           id: `c-${n}-friend`,
-          label: "信頼できる人に相談する",
+          label: question ? `「${question}」を、信頼できる人に相談する` : "信頼できる人に相談する",
           kind: "persona_aligned",
           intent: { kind: "talk", targetCharacterId: confidant?.id ?? null, factId: null, approach: "normal", summary: "信頼できる人に相談する" },
         },
         {
           id: `c-${n}-bold`,
-          label: "思い切って行動に出る",
+          label: question ? `「${question}」に、思い切って応じる` : "思い切って行動に出る",
           kind: "unexpected",
           intent: { kind: "other", targetCharacterId: null, factId: null, approach: "bold", summary: "思い切って行動に出る" },
         },
       ],
     };
   }
+}
+
+/** 言葉から行動の種類を決める（先に一致したものを使う） */
+const KIND_PATTERNS: [RegExp, ActionKind][] = [
+  [/打ち明け|告白|秘密を話/, "reveal"],
+  [/問い詰め|言い返|対立|怒/, "confront"],
+  [/助け|手伝/, "help"],
+  [/休|寝る|ゆっくり/, "rest"],
+  [/時間を止め|能力/, "use_ability"],
+  [/課題|勉強|働|バイト|授業/, "work"],
+  [/話|相談|誘/, "talk"],
+];
+/** 相手がいる前提の行動 */
+const PERSONAL_KINDS = new Set<ActionKind>(["talk", "reveal", "help", "confront"]);
+
+const LEVEL_LABELS: Record<OutcomeLevel, string> = { success: "成功", partial: "一部成功", failure: "失敗" };
+
+function formatDays(days: number): string {
+  return days < 1 ? `${Math.round(days * 24)}時間` : `${Math.round(days)}日`;
 }
