@@ -1,0 +1,309 @@
+import { describe, expect, it } from "vitest";
+import type { z } from "zod";
+import { TurnStreamEvent, type AdvanceRequest } from "@/contracts/schemas";
+import { applyEffects } from "@/lib/engine/apply";
+import { samplePersona, sampleState } from "@/lib/engine/fixtures";
+import { buildInitialState, charactersFromPeople } from "@/lib/engine/relations";
+import { WorldState, type Choice, type EventCandidate, type SimulationOutput } from "@/lib/engine/schema";
+import { seededRng } from "@/lib/engine/scoring";
+import { advanceTime } from "@/lib/engine/time";
+import { AiError } from "@/server/ai/errors";
+import { MockWorldLineAi } from "@/server/ai/mock";
+import type { ProposeEventsInput, WorldLineAi } from "@/server/ai/port";
+import { runTurn, type TurnInput, type TurnProgress, type TurnResult } from "./turn";
+
+type Action = z.infer<typeof AdvanceRequest>["action"];
+
+/** 呼び出しを数え、必要なら proposeEvents を差し替えられる mock */
+class SpyAi extends MockWorldLineAi {
+  calls = { interpretAction: 0, proposeEvents: 0, narrateTurn: 0, proposeChoices: 0 };
+  eventInputs: ProposeEventsInput[] = [];
+  narrateInputs: Parameters<WorldLineAi["narrateTurn"]>[0][] = [];
+  constructor(private readonly events?: (input: ProposeEventsInput) => Promise<SimulationOutput>) {
+    super(0);
+  }
+  override async interpretAction(input: Parameters<WorldLineAi["interpretAction"]>[0]) {
+    this.calls.interpretAction++;
+    return super.interpretAction(input);
+  }
+  override async proposeEvents(input: ProposeEventsInput) {
+    this.calls.proposeEvents++;
+    this.eventInputs.push(input);
+    return this.events ? this.events(input) : super.proposeEvents(input);
+  }
+  override async *narrateTurn(input: Parameters<WorldLineAi["narrateTurn"]>[0]) {
+    this.calls.narrateTurn++;
+    this.narrateInputs.push(input);
+    yield* super.narrateTurn(input);
+  }
+  override async proposeChoices(input: Parameters<WorldLineAi["proposeChoices"]>[0]) {
+    this.calls.proposeChoices++;
+    return super.proposeChoices(input);
+  }
+}
+
+const persona = samplePersona();
+
+function stateWithPeople(): WorldState {
+  const s = sampleState();
+  s.characters.push(...charactersFromPeople(persona.people));
+  return s;
+}
+
+const choices: Choice[] = [
+  { id: "c-talk", label: "友人Aと話す", kind: "persona_aligned", intent: { kind: "talk", targetCharacterId: "npc-a", factId: null, approach: "normal", summary: "友人Aと話す" } },
+  { id: "c-ghost", label: "幽霊に話しかける", kind: "unexpected", intent: { kind: "talk", targetCharacterId: "ghost", factId: null, approach: "bold", summary: "幽霊に話しかける" } },
+];
+
+function input(overrides: Partial<TurnInput> = {}): TurnInput {
+  return {
+    ai: new SpyAi(),
+    persona,
+    state: stateWithPeople(),
+    action: { type: "choice", choiceId: "c-talk" },
+    choices,
+    timeSkip: "week",
+    rng: seededRng(1),
+    worldEvent: "never",
+    ...overrides,
+  };
+}
+
+async function run(i: TurnInput): Promise<{ events: TurnProgress[]; result: TurnResult }> {
+  const gen = runTurn(i);
+  const events: TurnProgress[] = [];
+  for (;;) {
+    const next = await gen.next();
+    if (next.done) return { events, result: next.value };
+    events.push(next.value);
+  }
+}
+
+function eventCandidate(overrides: Partial<EventCandidate> = {}): EventCandidate {
+  return {
+    id: "ev-world",
+    title: "友人Aの相談",
+    description: "友人Aが相談してきた",
+    category: "relationship",
+    causeEventIds: [],
+    relatedPersonaFactIds: [],
+    involvedCharacterIds: [],
+    requiredKnowledge: [],
+    effects: [{ type: "change_stat", stat: "stamina", delta: 10 }],
+    requiresPlayerDecision: false,
+    decisionQuestion: null,
+    ...overrides,
+  };
+}
+
+/** タネに合わせて1件だけ返す proposeEvents */
+const oneEvent = (overrides: Partial<EventCandidate> = {}) => async (i: ProposeEventsInput) => ({
+  candidates: [eventCandidate({ category: i.seed.category, ...overrides })],
+});
+
+const daysBetween = (a: string, b: string) => (Date.parse(b) - Date.parse(a)) / 86_400_000;
+
+describe("runTurn", () => {
+  it("途中経過はすべて TurnStreamEvent のスキーマを通り、action_resolved →（event_selected）→ narrative_delta… の順", async () => {
+    const { events } = await run(input({ worldEvent: "always" }));
+    for (const e of events) TurnStreamEvent.parse(e);
+    const types = events.map((e) => e.type);
+    expect(types[0]).toBe("action_resolved");
+    expect(types[1]).toBe("event_selected");
+    expect(types.slice(2).every((t) => t === "narrative_delta")).toBe(true);
+    expect(types.length).toBeGreaterThan(3);
+  });
+
+  it("選択肢から進めると interpretAction を呼ばない。自由入力なら1回呼ぶ", async () => {
+    const a = new SpyAi();
+    await run(input({ ai: a }));
+    expect(a.calls.interpretAction).toBe(0);
+    const b = new SpyAi();
+    await run(input({ ai: b, action: { type: "free_text", text: "先生に相談する" } }));
+    expect(b.calls.interpretAction).toBe(1);
+  });
+
+  it("使えなくなった選択肢（相手がいない intent）なら、その文を interpretAction で読み替える", async () => {
+    const ai = new SpyAi();
+    const { result } = await run(input({ ai, action: { type: "choice", choiceId: "c-ghost" } }));
+    expect(ai.calls.interpretAction).toBe(1);
+    expect(result.choiceTaken).toEqual({ type: "choice", choiceId: "c-ghost", label: "幽霊に話しかける" });
+    const record = result.state.eventHistory.find((e) => e.id === `action-t${sampleState().turn + 1}`);
+    expect(record?.title).toBe("幽霊に話しかける");
+  });
+
+  it("主人公が知らない事実を打ち明ける自由入力でも、落ちずに相手・事実なしの other として進む", async () => {
+    const s = stateWithPeople();
+    s.facts = [{ id: "fact-secret", content: "秘密", knownByProtagonist: false }];
+    // 偽の読み替え：知らない事実を対象にした行動の形を返す
+    const ai = new SpyAi();
+    ai.interpretAction = async () => ({
+      intent: { kind: "reveal", targetCharacterId: "npc-a", factId: "fact-secret", approach: "normal", summary: "秘密を打ち明ける" },
+      feasible: true,
+    });
+    const { result } = await run(input({ ai, state: s, action: { type: "free_text", text: "秘密を打ち明ける" } }));
+    expect(ai.narrateInputs[0].action.intent).toMatchObject({ kind: "other", targetCharacterId: null, factId: null });
+    expect(() => WorldState.parse(result.state)).not.toThrow();
+  });
+
+  it("1ターンのAIの呼び出し：narrateTurn・proposeChoices は1回、proposeEvents は0か1回（1年進めても同じ）", async () => {
+    for (const worldEvent of ["auto", "always", "never"] as const) {
+      for (let seed = 0; seed < 5; seed++) {
+        const ai = new SpyAi();
+        await run(input({ ai, worldEvent, timeSkip: "year", rng: seededRng(seed) }));
+        expect(ai.calls.narrateTurn).toBe(1);
+        expect(ai.calls.proposeChoices).toBe(1);
+        expect(ai.calls.proposeEvents).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+
+  it('worldEvent: "never" なら proposeEvents を呼ばず、全日数が経過する。"always" なら1回呼ぶ', async () => {
+    const never = new SpyAi();
+    const { result } = await run(input({ ai: never, worldEvent: "never", timeSkip: "week" }));
+    expect(never.calls.proposeEvents).toBe(0);
+    expect(result.elapsedDays).toBe(7);
+    expect(daysBetween(sampleState().currentDate, result.state.currentDate)).toBe(7);
+    const always = new SpyAi();
+    await run(input({ ai: always, worldEvent: "always" }));
+    expect(always.calls.proposeEvents).toBe(1);
+  });
+
+  it("時間は日付の順：出来事の効果は、出来事の日までの経過のあとに適用され、残りの経過は出来事のあとにかかる（決断不要）", async () => {
+    for (let seed = 0; seed < 8; seed++) {
+      const s = stateWithPeople();
+      s.protagonist.stats.stamina = 0;
+      const ai = new SpyAi(oneEvent());
+      const { result } = await run(input({ ai, state: s, worldEvent: "always", timeSkip: "month", rng: seededRng(seed) }));
+      const { state: atEvent, at } = ai.eventInputs[0];
+      const day = daysBetween(s.currentDate, at);
+      const expected = advanceTime(applyEffects(atEvent, [{ type: "change_stat", stat: "stamina", delta: 10 }], "ev-world"), 30 - day);
+      expect(result.state.protagonist.stats).toEqual(expected.protagonist.stats);
+      expect(result.elapsedDays).toBe(30);
+    }
+  });
+
+  it("proposeEvents に渡す状態の日付と at は、開始日ではなく出来事の日", async () => {
+    let checked = 0;
+    for (let seed = 0; seed < 10; seed++) {
+      const ai = new SpyAi(oneEvent());
+      await run(input({ ai, worldEvent: "always", timeSkip: "month", rng: seededRng(seed) }));
+      const { state, at } = ai.eventInputs[0];
+      expect(state.currentDate).toBe(at);
+      if (at !== sampleState().currentDate) checked++;
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+
+  it("決断が必要な出来事なら、経過日数は出来事の日まで、pendingDecision の question は候補の decisionQuestion、次の選択肢はその問いに触れる", async () => {
+    const ai = new SpyAi(oneEvent({ requiresPlayerDecision: true, decisionQuestion: "友人Aの相談に乗る？" }));
+    const { events, result } = await run(input({ ai, worldEvent: "always", timeSkip: "month", rng: seededRng(3) }));
+    const { at, state: atEvent } = ai.eventInputs[0];
+    expect(result.elapsedDays).toBe(daysBetween(sampleState().currentDate, at));
+    expect(result.state.currentDate).toBe(at);
+    expect(result.state.pendingDecision).toEqual({ eventId: "ev-world", question: "友人Aの相談に乗る？" });
+    expect(result.state.protagonist.stats).toEqual(applyEffects(atEvent, eventCandidate().effects, "ev-world").protagonist.stats);
+    expect(result.choices.some((c) => c.label.includes("友人Aの相談に乗る？"))).toBe(true);
+    expect(events.some((e) => e.type === "event_selected")).toBe(true);
+  });
+
+  it("次のターン：pendingDecision は消え、行動の記録の causeEventIds に決断の出来事が入り、narrateTurn に respondedDecision が渡る（決断と関係のない行動でも同じ）", async () => {
+    const s = stateWithPeople();
+    s.pendingDecision = { eventId: "ev-2", question: "能力のことを話す？" };
+    const ai = new SpyAi();
+    const { result } = await run(input({ ai, state: s, action: { type: "free_text", text: "家でゆっくり休む" } }));
+    expect(result.state.pendingDecision).toBeNull();
+    expect(result.state.eventHistory.find((e) => e.id === `action-t${s.turn + 1}`)?.causeEventIds).toEqual(["ev-2"]);
+    expect(ai.narrateInputs[0].respondedDecision).toEqual({ eventId: "ev-2", question: "能力のことを話す？" });
+  });
+
+  it("選択肢から選んだ行動は、feasible によらず抽選される", async () => {
+    const levels = new Set<string>();
+    for (let seed = 0; seed < 30; seed++) {
+      const ai = new SpyAi();
+      ai.interpretAction = async () => {
+        throw new Error("呼ばれてはいけない");
+      };
+      const { result } = await run(input({ ai, rng: seededRng(seed) }));
+      levels.add(result.outcome);
+    }
+    expect(levels.has("success")).toBe(true);
+  });
+
+  it("ルールに反する自由入力（feasible=false）は、必ず failure", async () => {
+    for (let seed = 0; seed < 10; seed++) {
+      const { result } = await run(input({ action: { type: "free_text", text: "時間を100秒止める" }, rng: seededRng(seed) }));
+      expect(result.outcome).toBe("failure");
+    }
+  });
+
+  it("TurnResult の outcome は行動の記録の outcome と同じ。elapsedDays は実際に経過した日数", async () => {
+    const { events, result } = await run(input({ timeSkip: "hours" }));
+    const record = result.state.eventHistory.find((e) => e.id === `action-t${sampleState().turn + 1}`);
+    expect(result.outcome).toBe(record?.outcome);
+    expect(events[0]).toEqual({ type: "action_resolved", action: { summary: "友人Aと話す", level: result.outcome } });
+    expect(result.elapsedDays).toBe(0.25);
+    expect(result.state.turn).toBe(sampleState().turn + 1);
+  });
+
+  it("世界の出来事の候補がすべて検証で落ちたら、世界の出来事なしでターンが進む", async () => {
+    const ai = new SpyAi(async () => ({ candidates: [eventCandidate({ category: "society", involvedCharacterIds: ["ghost"] })] }));
+    const { events, result } = await run(input({ ai, worldEvent: "always", timeSkip: "week" }));
+    expect(ai.calls.proposeEvents).toBe(1);
+    expect(events.some((e) => e.type === "event_selected")).toBe(false);
+    expect(result.elapsedDays).toBe(7);
+    expect(result.state.eventHistory.some((e) => e.id === "ev-world")).toBe(false);
+  });
+
+  it("proposeEvents が AI_BUSY を投げたら、runTurn も AiError(AI_BUSY) で失敗する", async () => {
+    const ai = new SpyAi(async () => {
+      throw new AiError("AI_BUSY", "混雑しています");
+    });
+    await expect(run(input({ ai, worldEvent: "always" }))).rejects.toMatchObject({ name: "AiError", code: "AI_BUSY" });
+  });
+
+  it("結果の状態は WorldState のスキーマを通り、数値は0〜100の整数", async () => {
+    for (let seed = 0; seed < 10; seed++) {
+      const { result } = await run(input({ worldEvent: "auto", timeSkip: "year", rng: seededRng(seed) }));
+      const s = WorldState.parse(result.state);
+      for (const n of [...Object.values(s.protagonist.stats), ...s.characters.map((c) => c.trust), ...s.bonds.map((b) => b.closeness)]) {
+        expect(Number.isInteger(n)).toBe(true);
+      }
+    }
+  });
+
+  it("eventTitle：世界の出来事があればそのタイトル、なければ行動の要約", async () => {
+    expect((await run(input({ ai: new SpyAi(oneEvent()), worldEvent: "always" }))).result.eventTitle).toBe("友人Aの相談");
+    expect((await run(input({ worldEvent: "never" }))).result.eventTitle).toBe("友人Aと話す");
+  });
+
+  it("runTurn は persona と元の状態を変更しない", async () => {
+    const p = structuredClone(persona);
+    const s = stateWithPeople();
+    const before = structuredClone(s);
+    await run(input({ persona: p, state: s, worldEvent: "always" }));
+    expect(p).toEqual(persona);
+    expect(s).toEqual(before);
+  });
+
+  it("mock で30ターン続けても失敗せず、登録した人が世界の出来事に1回以上登場する", async () => {
+    const mock = new MockWorldLineAi(0);
+    const setup = { persona, title: "時間停止", premise: "時間を止められる", rules: [{ id: "r1", description: "10秒まで" }], startDate: "2026-12-02T08:00:00+09:00" };
+    const initial = await mock.createInitialWorld(setup);
+    let state = buildInitialState(initial, setup);
+    let current: Choice[] = initial.choices;
+    const ai = new SpyAi();
+    const rng = seededRng(5);
+    const registered = new Set(state.characters.filter((c) => c.registeredPersonId !== null).map((c) => c.id));
+    const skips = ["hours", "day", "week", "month", "year"] as const;
+    for (let i = 0; i < 30; i++) {
+      const action: Action = i % 3 === 2 ? { type: "free_text", text: "タクに能力のことを打ち明ける" } : { type: "choice", choiceId: current[i % current.length].id };
+      const { result } = await run({ ai, persona, state, action, choices: current, timeSkip: skips[i % skips.length], rng, worldEvent: "auto" });
+      state = WorldState.parse(result.state);
+      current = result.choices;
+    }
+    expect(state.turn).toBe(30);
+    expect(ai.calls.proposeEvents).toBeGreaterThan(0);
+    expect(ai.eventInputs.some((e) => e.seed.characterIds.some((id) => registered.has(id)))).toBe(true);
+  });
+});

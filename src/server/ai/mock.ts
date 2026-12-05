@@ -7,7 +7,8 @@ import type { ChoicesOutput, InitialWorldOutput, PersonaInferenceOutput, WorldSe
 import type { ActionApproach, ActionInterpretation, ActionKind, EventCandidate, OutcomeLevel, SimulationOutput } from "@/lib/engine/schema";
 import type { WorldLineAi } from "./port";
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** 遅延なし（テスト）のときはタイマーを使わない（Windows ではタイマーの最小単位が長く、何十ターンも回すテストが遅くなるため） */
+const sleep = (ms: number) => (ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve());
 
 export class MockWorldLineAi implements WorldLineAi {
   /** @param delayMs 応答の遅延（画面のローディング表示を確認するため。テストでは0） */

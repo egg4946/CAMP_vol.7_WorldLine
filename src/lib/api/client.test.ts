@@ -265,6 +265,13 @@ describe("streamApi", () => {
     expect(got.map((e) => e.type)).toEqual(["simulating", "action_resolved", "narrative_delta", "done"]);
   });
 
+  it("世界の出来事があるターン（action_resolved → event_selected → narrative_delta → done）も検証して返す", async () => {
+    const resolved = `data: ${JSON.stringify({ type: "action_resolved", action: { summary: "友人Aと話す", level: "partial" } })}\n\n`;
+    const selected = `data: ${JSON.stringify({ type: "event_selected", event: { id: "ev-3", title: "友人Aの相談", category: "relationship" } })}\n\n`;
+    const got = await advance(['data: {"type":"simulating"}\n\n', resolved, selected, 'data: {"type":"narrative_delta","text":"あ"}\n\n', done]);
+    expect(got.map((e) => e.type)).toEqual(["simulating", "action_resolved", "event_selected", "narrative_delta", "done"]);
+  });
+
   it("通常のターンで action_resolved が無いまま done が届いたら INVALID_RESPONSE（done だけの再送は受け付ける）", async () => {
     await expect(advance(['data: {"type":"simulating"}\n\n', 'data: {"type":"narrative_delta","text":"あ"}\n\n', done])).rejects.toMatchObject({
       code: "INVALID_RESPONSE",
