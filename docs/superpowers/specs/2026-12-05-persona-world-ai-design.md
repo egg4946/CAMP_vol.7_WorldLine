@@ -1,7 +1,7 @@
 # 設計：人物像の推測・世界線の提案・初期の世界（llm.ts の残り3つ）
 
 - 日付：2026-12-05
-- 状態：承認済み（2026-12-05、方針を人間が承認）
+- 状態：実装済み（2026-12-05。実装計画：[2026-12-05-persona-world-ai.md](../plans/2026-12-05-persona-world-ai.md)）
 - 担当：ホスト（H-8。[docs/tasks.md](../../tasks.md)）
 - 関連：[product.md](../../product.md)、[行動で未来が変わるターンの設計書](2026-12-03-action-driven-turn-design.md)
 

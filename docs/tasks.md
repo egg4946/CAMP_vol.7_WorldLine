@@ -38,7 +38,7 @@
 - `H-2` は実装計画の Task 3 なので、`H-1`（Task 2）のすぐあとに渡せる
 - **固定データの画面を全部作ってから結合しない。** `H-2` と `B-2`・`B-5`・`B-6` ができたら、mock で「プロフィール入力 → 世界線の作成 → 最初のターンの表示」までをつなぐ（`J-1`）。受け渡しのズレ（`PublicWorldState` への変換・選択肢から `intent` を外す、など）を早く見つけるため
 - 画面は、APIが `planned` の間は固定データで作り、`available` になったら順に `callApi` / `streamApi` に差し替える
-- Groqで最初から最後まで通すには、`H-8`（AIの残り3つ）も要る。今の `llm.ts` ではこの3つが未実装で、入口から先に進めない
+- Groqで最初から最後まで通すには、`H-8`（AIの残り3つ）も要る（2026-12-05 に実装。`npm run try:setup` で確認できる）
 
 ---
 
@@ -50,19 +50,19 @@
 
 | Task | 計画 | 作るもの | 状態 |
 |---|---|---|---|
-| `H-1` | Task 2 | 数値の丸めと上限・効果の適用（`applyEffects`・`appendEvent`）・新しい効果の検証 | 未着手 |
-| `H-2` | Task 3 | 身近な人から登場人物を作る・信頼と親しさの初期値・**`buildInitialState`**（`relations.ts`。`B-5` が使うので早めに渡す） | 未着手 |
-| `H-3` | Task 4 | 行動の形の検証・成功確率・抽選・行動の結果（`action.ts`） | 未着手 |
-| `H-4` | Task 5 | 時間の経過・世界の出来事を起こすか／いつ／タネ（`time.ts`・`world-events.ts`） | 未着手 |
-| `H-5` | Task 6 | AIに渡すスキーマ・`WorldLineAi` の変更・`llm.ts` の `narrateTurn` と `proposeChoices`・プロンプト・mock | 未着手 |
-| `H-6` | Task 7 | **1ターンの組み立て `runTurn`**（`B-7` が使う）・`action_resolved` を含むストリームのテスト | 未着手 |
-| `H-7` | Task 8 | 実機での確認スクリプト（`try-turn.mts`）と文書 | 未着手 |
+| `H-1` | Task 2 | 数値の丸めと上限・効果の適用（`applyEffects`・`appendEvent`）・新しい効果の検証 | 完了 |
+| `H-2` | Task 3 | 身近な人から登場人物を作る・信頼と親しさの初期値・**`buildInitialState`**（`relations.ts`。`B-5` が使うので早めに渡す） | 完了 |
+| `H-3` | Task 4 | 行動の形の検証・成功確率・抽選・行動の結果（`action.ts`） | 完了 |
+| `H-4` | Task 5 | 時間の経過・世界の出来事を起こすか／いつ／タネ（`time.ts`・`world-events.ts`） | 完了 |
+| `H-5` | Task 6 | AIに渡すスキーマ・`WorldLineAi` の変更・`llm.ts` の `narrateTurn` と `proposeChoices`・プロンプト・mock | 完了 |
+| `H-6` | Task 7 | **1ターンの組み立て `runTurn`**（`B-7` が使う）・`action_resolved` を含むストリームのテスト | 完了 |
+| `H-7` | Task 8 | 実機での確認スクリプト（`try-turn.mts`）と文書 | 完了 |
 
 ### AIの残り（実装計画の範囲外）
 
 | Task | 作るもの | 状態 |
 |---|---|---|
-| `H-8` | `llm.ts` の未実装3つ：`inferPersonaFacts`（人物像の推測）・`proposeWorldSetup`（世界のルールと質問の提案）・`createInitialWorld`（初期の世界）。先に設計書と実装計画を作る。`J-2`（Groqでの結合）に必須 | 未着手 |
+| `H-8` | `llm.ts` の未実装3つ：`inferPersonaFacts`（人物像の推測）・`proposeWorldSetup`（世界のルールと質問の提案）・`createInitialWorld`（初期の世界）。先に設計書と実装計画を作る。`J-2`（Groqでの結合）に必須 | 完了 |
 
 ### 画面
 
