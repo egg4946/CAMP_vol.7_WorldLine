@@ -8,6 +8,7 @@
  * 出力には、例外をまるごと出さない（コードと自分のメッセージだけ。入力や生成文を含みうるため）。
  */
 import "dotenv/config";
+import { CreateWorldRequest } from "@/contracts/schemas";
 import { validateIntent } from "@/lib/engine/action";
 import { samplePersona, sampleState } from "@/lib/engine/fixtures";
 import { buildInitialWorld } from "@/lib/engine/relations";
@@ -28,21 +29,31 @@ console.info = (...args: unknown[]) => {
   else usageLines.push({ prompt: Number(m[3]), completion: Number(m[5]) });
 };
 
+/** 使用量の表示。不明の試行があれば、分かっている分の小計で、完全な合計ではないことを書く */
+function usageSummary(): string {
+  const tries = usageLines.length + unknownUsage;
+  if (tries === 0) return "試行 0回 / 使用量 記録なし";
+  const prompt = usageLines.reduce((a, u) => a + u.prompt, 0);
+  const completion = usageLines.reduce((a, u) => a + u.completion, 0);
+  const known = prompt + completion;
+  const usage = unknownUsage === 0 ? `${known}（入力 ${prompt}・出力 ${completion}）` : `分かっている分 ${known}（ほかに不明 ${unknownUsage}件。完全な合計ではない）`;
+  return `試行 ${tries}回 / 使用量 ${usage}`;
+}
+
 async function measured<T>(label: string, fn: () => Promise<T>): Promise<T> {
   usageLines = [];
   unknownUsage = 0;
   const started = Date.now();
+  const elapsed = () => `${((Date.now() - started) / 1000).toFixed(1)}秒`;
   try {
     const result = await fn();
-    const prompt = usageLines.reduce((a, u) => a + u.prompt, 0);
-    const completion = usageLines.reduce((a, u) => a + u.completion, 0);
-    const usage = usageLines.length === 0 && unknownUsage === 0 ? "記録なし" : `${prompt + completion}（入力 ${prompt}・出力 ${completion}${unknownUsage ? `、ほかに不明 ${unknownUsage}件` : ""}）`;
-    console.log(`\n=== ${label}: 成功 / ${((Date.now() - started) / 1000).toFixed(1)}秒 / 使用量 ${usage} / 試行 ${usageLines.length + unknownUsage}回 ===`);
+    console.log(`\n=== ${label}: 成功 / ${elapsed()} / ${usageSummary()} ===`);
     return result;
   } catch (error) {
     const code = error instanceof AiError ? error.code : error instanceof Error ? error.name : "UNKNOWN";
     const message = error instanceof AiError ? error.message : "予期しないエラー";
-    console.error(`\n=== ${label}: 失敗 === ${code}: ${message}`);
+    // 失敗した呼び出しも、試行数・使用量・所要時間を残す（最初の失敗を隠さない）
+    console.error(`\n=== ${label}: 失敗 ${code}: ${message} / ${elapsed()} / ${usageSummary()} ===`);
     process.exit(1);
   }
 }
@@ -59,6 +70,20 @@ console.log(`  推測した項目 ${inferred.facts.length}件：${inferred.facts
 
 const proposal = await measured("世界線の提案（proposeWorldSetup）", () => ai.proposeWorldSetup({ persona, premise }));
 console.log(`  タイトル「${proposal.title}」 / ルール ${proposal.rules.length}件 / 質問 ${proposal.questions.length}問`);
+
+// 提案を編集せずに、そのまま作成リクエストへ渡せること（画面は提案をそのまま送れる。設計書 2026-12-05 5.3）
+const request = CreateWorldRequest.safeParse({
+  personaId: persona.id,
+  title: proposal.title,
+  premise,
+  rules: proposal.rules,
+  answers: proposal.questions.map((q) => ({ questionText: q.text, answer: q.options[0] })),
+});
+console.log(`  作成リクエストにそのまま渡せるか：${request.success ? "はい" : "いいえ"}`);
+if (!request.success) {
+  console.error("→ 失敗: 提案を作成リクエストにそのまま渡せません");
+  process.exit(1);
+}
 
 // 各質問の最初の選択肢を回答として、人物像の項目（本人の入力・確認済み）に足す（createWorld と同じ扱い）
 const answered: UserPersona = {
