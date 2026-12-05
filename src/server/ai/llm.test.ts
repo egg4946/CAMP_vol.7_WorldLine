@@ -54,6 +54,11 @@ describe("LlmWorldLineAi（人物像・世界線）", () => {
     expect(sentBody(fetchMock).response_format?.type).toBe("json_schema");
   });
 
+  it("inferPersonaFacts：空白だけの項目は返さない", async () => {
+    const { ai } = aiReturning({ facts: [{ category: "daily", content: "　" }, { category: "value", content: " \n " }, { category: "daily", content: "夜型" }] });
+    expect((await ai.inferPersonaFacts({ persona })).facts).toEqual([{ category: "daily", content: "夜型" }]);
+  });
+
   it("inferPersonaFacts：同じ応答の中で同じ内容が2回あれば、1件だけ返す", async () => {
     const { ai } = aiReturning({
       facts: [

@@ -240,6 +240,7 @@ ${ACTION_KINDS}
 - facts：世界の事実（秘密を含む）を最大10件。ID は fact-1 から順。knownByProtagonist は主人公が知っているか。人物の knownFactIds は、その人が知っている事実のID
 - openingNarrative：導入文。400〜600字、主人公を「あなた」とする二人称。出来事が起きた朝から始め、選択肢は書かない。世界の法則（rules）を守る
 - choices：最初の選択肢を3件。persona_aligned と unexpected を混ぜる。intent の相手は people の id か npc-… の ID、事実は主人公が知っている fact-… の ID（無ければ null）
+- talk・reveal・help・confront は相手が必須。reveal は主人公が知っている事実も必須（label と intent を一致させる）
 - 日本語`;
 
 export function buildInitialWorldPrompt(input: { persona: UserPersona; title: string; premise: string; rules: WorldRule[]; startDate: string }): Prompt {

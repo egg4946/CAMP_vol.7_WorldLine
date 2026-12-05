@@ -50,7 +50,8 @@ export class LlmWorldLineAi implements WorldLineAi {
     const known = new Set(persona.facts.map((f) => f.content.trim()));
     const facts = output.facts.filter((f) => {
       const content = f.content.trim();
-      if (known.has(content)) return false;
+      // 空白だけの項目は「AIが理解したあなた」の空欄になるので捨てる
+      if (!content || known.has(content)) return false;
       known.add(content);
       return true;
     });

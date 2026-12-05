@@ -69,7 +69,7 @@ describe("buildInitialWorldSchema", () => {
 
   it("身近な人が0人でも作れ、相手は npc 枠と null だけ", () => {
     const alone = buildInitialWorldSchema({ ...persona, people: [] });
-    expect(alone.safeParse(output({ choices: [output().choices[0], { ...output().choices[0], id: "c2" }] })).success).toBe(true);
+    expect(alone.safeParse(output({ choices: [output().choices[0], { ...output().choices[0], id: "c2", kind: "unexpected" }] })).success).toBe(true);
     expect(alone.safeParse(output()).success).toBe(false);
   });
 });
@@ -89,6 +89,34 @@ describe("buildInitialWorldSchema：作り直しに回す出力（生成時の�
     expect(schema.safeParse({ ...o, choices: [o.choices[0], broken] }).success).toBe(false);
     expect(schema.safeParse({ ...o, choices: [o.choices[0], { ...o.choices[0], id: "c2", intent: intent({ targetCharacterId: "npc-4" }) }] }).success).toBe(false);
     expect(schema.safeParse({ ...o, choices: [...o.choices, broken] }).success).toBe(true);
+  });
+});
+
+describe("buildInitialWorldSchema：選択肢の文言どおりに実行できるか", () => {
+  const schema = buildInitialWorldSchema(persona);
+  const o = output();
+  const withThird = (third: Partial<(typeof o.choices)[number]>) => sanitizeInitialWorld({ ...o, choices: [...o.choices, { ...o.choices[1], id: "c3", ...third }] }, persona);
+
+  it("打ち明ける選択肢は、相手と主人公が知っている事実の両方が要る（どちらかが null なら使えない）", () => {
+    expect(withThird({ intent: intent({ kind: "reveal", targetCharacterId: "p-p-1", factId: null }) }).choices.map((c) => c.id)).toEqual(["c1", "c2"]);
+    expect(withThird({ intent: intent({ kind: "reveal", targetCharacterId: null, factId: "fact-1" }) }).choices.map((c) => c.id)).toEqual(["c1", "c2"]);
+    expect(withThird({ intent: intent({ kind: "reveal", targetCharacterId: "p-p-2", factId: "fact-1" }) }).choices.map((c) => c.id)).toEqual(["c1", "c2", "c3"]);
+  });
+
+  it("話す・助ける・対立するは、相手が要る", () => {
+    for (const kind of ["talk", "help", "confront"] as const) {
+      expect(withThird({ intent: intent({ kind, targetCharacterId: null }) }).choices.map((c) => c.id), kind).toEqual(["c1", "c2"]);
+    }
+    for (const kind of ["use_ability", "work", "rest", "other"] as const) {
+      expect(withThird({ intent: intent({ kind, targetCharacterId: null }) }).choices.map((c) => c.id), kind).toEqual(["c1", "c2", "c3"]);
+    }
+  });
+
+  it("使える選択肢に「自分らしい」と「意外」の両方が無ければ受け付けない（作り直しに回す）", () => {
+    const broken = { ...o.choices[1], intent: intent({ kind: "reveal", targetCharacterId: "p-p-1", factId: null }) };
+    const third = { id: "c3", label: "課題を進める", kind: "persona_aligned" as const, intent: intent({ kind: "work", targetCharacterId: null }) };
+    expect(schema.safeParse({ ...o, choices: [o.choices[0], broken, third] }).success).toBe(false);
+    expect(schema.safeParse({ ...o, choices: [o.choices[0], o.choices[1], third] }).success).toBe(true);
   });
 });
 

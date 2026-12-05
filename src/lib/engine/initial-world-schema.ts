@@ -61,17 +61,28 @@ export function buildInitialWorldSchema(persona: UserPersona) {
       // 生成時の検証で弾けば、gateway の作り直しに回る
       if (!hasUniqueIds(output.characters)) ctx.addIssue({ code: "custom", path: ["characters"], message: "同じIDの人物が2回あります" });
       if (!hasUniqueIds(output.facts)) ctx.addIssue({ code: "custom", path: ["facts"], message: "同じIDの事実が2回あります" });
-      if (output.choices.filter((c) => isUsable(c.intent, output, persona)).length < 2) {
-        ctx.addIssue({ code: "custom", path: ["choices"], message: "相手と事実が実在する選択肢が2件ありません" });
+      const usable = output.choices.filter((c) => isUsable(c.intent, output, persona));
+      if (usable.length < 2) {
+        ctx.addIssue({ code: "custom", path: ["choices"], message: "文言どおりに実行できる選択肢が2件ありません" });
+      }
+      // 捨てたあとも「自分らしい」と「意外」の両方を残す（設計書 2026-12-05 5.4）
+      if (!usable.some((c) => c.kind === "persona_aligned") || !usable.some((c) => c.kind === "unexpected")) {
+        ctx.addIssue({ code: "custom", path: ["choices"], message: "実行できる選択肢に「自分らしい」と「意外」の両方がありません" });
       }
     });
 }
 
-/** 選択肢の行動の形が、作った世界で使えるか（相手は身近な人か作った人物、事実は作った事実のうち主人公が知っているもの） */
+/** 相手がいないと成り立たない行動 */
+const NEEDS_TARGET = new Set<ActionKind>(["talk", "reveal", "help", "confront"]);
+
+/**
+ * 選択肢を、文言どおりに実行できるか（相手は身近な人か作った人物、事実は作った事実のうち主人公が知っているもの）。
+ * 話す・打ち明ける・助ける・対立するは相手が要り、打ち明けるは事実も要る（無いと、成功しても相手に何も伝わらない）。
+ */
 function isUsable(intent: Choice["intent"], output: Pick<InitialWorldResult, "characters" | "facts">, persona: UserPersona): boolean {
   const targets = new Set([...charactersFromPeople(persona.people).map((c) => c.id), ...output.characters.map((c) => c.id)]);
-  if (intent.targetCharacterId !== null && !targets.has(intent.targetCharacterId)) return false;
-  if (intent.factId === null) return true;
+  if (intent.targetCharacterId === null ? NEEDS_TARGET.has(intent.kind) : !targets.has(intent.targetCharacterId)) return false;
+  if (intent.factId === null) return intent.kind !== "reveal";
   return output.facts.some((f) => f.id === intent.factId && f.knownByProtagonist);
 }
 
