@@ -3,7 +3,8 @@ import { ChoicesOutput, InitialWorldOutput, PersonaInferenceOutput, WorldSetupOu
 import { AdvanceRequest, CreateWorldRequest, WorldSetupProposal } from "@/contracts/schemas";
 import { applyEvent } from "@/lib/engine/apply";
 import { samplePersona, sampleState } from "@/lib/engine/fixtures";
-import { SimulationOutput, type UserPersona } from "@/lib/engine/schema";
+import { SimulationOutput, WorldState, type UserPersona } from "@/lib/engine/schema";
+import { buildInitialState } from "@/lib/engine/relations";
 import { selectEvent, seededRng } from "@/lib/engine/scoring";
 import { buildSimulationOutputSchema } from "@/lib/engine/simulation-schema";
 import { validateCandidate } from "@/lib/engine/validate";
@@ -59,6 +60,13 @@ describe("MockWorldLineAi は AI出力の契約を満たす", () => {
       }),
     );
     for (const c of out.choices) AdvanceRequest.parse({ requestId: crypto.randomUUID(), action: { type: "choice", choiceId: c.id } });
+  });
+
+  it("createInitialWorld の出力を buildInitialState に通すと、登録した人が全員いる", async () => {
+    const input = { persona, title: "時間停止", premise: "時間を止められる", rules: [{ id: "r1", description: "10秒まで" }], startDate: "2026-12-02T08:00:00+09:00" };
+    const out = InitialWorldOutput.parse(await ai.createInitialWorld(input));
+    const initial = WorldState.parse(buildInitialState(out, input));
+    expect(initial.characters.flatMap((c) => (c.registeredPersonId === null ? [] : [c.registeredPersonId]))).toEqual(persona.people.map((p) => p.id));
   });
 
   it("proposeEvents：契約・ターンごとのスキーマ・検証をすべて通る", async () => {

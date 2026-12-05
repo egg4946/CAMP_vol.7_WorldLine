@@ -21,7 +21,11 @@ export interface WorldLineAi {
   /** 起こす出来事（premise）から、世界のルール案と第2段階の質問を作る */
   proposeWorldSetup(input: { persona: UserPersona; premise: string; signal?: AbortSignal }): Promise<WorldSetupOutput>;
 
-  /** 確定したルールから、世界の初期状態・導入文・最初の選択肢を作る */
+  /**
+   * 確定したルールから、世界の初期状態の素材・導入文・最初の選択肢を作る。
+   * 登場人物は、身近な人（persona.people）以外の **追加の** 人物だけを出す（身近な人はプログラムが必ず登場人物にする）。
+   * 数値（主人公の数値・信頼・親しさ）は出さない。出力は buildInitialState（src/lib/engine/relations.ts）で最初の状態にする
+   */
   createInitialWorld(input: {
     persona: UserPersona;
     title: string;
