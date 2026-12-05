@@ -6,7 +6,7 @@
 |---|---|---|
 | **ホスト**（画面・AI） | `src/lib/engine/`・`src/server/ai/`・`src/server/simulation/`・画面 | `H-1` 〜 `H-13` |
 | **相方**（バックエンド） | `src/app/api/**/route.ts`・`prisma/`・APIの処理（`src/server/` のうちAI以外） | `B-1` 〜 `B-7` |
-| 2人 | 結合と展示の準備 | `J-1` 〜 `J-2` |
+| 2人 | 結合と展示の準備 | `J-1` 〜 `J-3` |
 
 **どちらも [AGENTS.md](../AGENTS.md) と契約（`src/contracts/`）を厳守する。** 契約を変えたくなったら、変えずに相手に相談する（変えるPRは必ず相手がレビューする。[workflow.md](workflow.md)）。
 
@@ -15,16 +15,30 @@
 ## 全体の流れ
 
 ```
-ホスト：H-1〜H-6（エンジン→AI→runTurn）──────────────┐
-                                                     ├─→ B-7 advanceWorldNode ─→ J-1 結合 ─→ J-2 展示の準備
-相方：B-1 DB → B-2〜B-6（人物像・世界線のAPI。mockで作る）┘
-ホスト：H-9 画面の設計 → H-10〜H-13 画面（固定データで作り、APIができたら差し替える）
-ホスト：H-8 AIの残り3つ（B-4・B-5 の実機の動きに必要）
+【前半】mockで最初のターンまでつなぐ
+  ホスト：H-1 → H-2（buildInitialState を渡す）
+  ホスト：H-9 画面の設計 → H-10〜H-12
+  相方  ：B-1 → B-2〜B-4・B-6・B-5（createWorld の仕上げは H-2 のあと）・B-7 の先に作れる部分
+          └→ J-1 mockで「プロフィール入力 → 世界線の作成 → 最初のターンの表示」
+
+【後半】ターンを動かし、Groqで最後まで通す
+  ホスト：H-3〜H-6（runTurn を渡す）→ H-7
+  ホスト：H-8 AIの残り3つ、H-13 ターン画面と分岐
+  相方  ：B-7 の仕上げ（runTurn をつなぐ）
+          └→ J-2 Groqで全体を結合 → J-3 展示の準備
 ```
 
-- **相方を待たせるのは `H-6`（`runTurn`）だけ。** ホストは `H-1`〜`H-6` を先に進める
-- 相方は `AI_PROVIDER=mock` で、`B-1`〜`B-6` をすぐ始められる
-- 画面は、APIが `planned` の間は固定データで作る。APIが `available` になったら `callApi` / `streamApi` に差し替える
+相方を待たせるところは2か所ある。ホストは、この2つを先に渡す。
+
+| 相方のTask | 待つもの | 待たずに進められる部分 |
+|---|---|---|
+| `B-5` の `createWorld` | `H-2` の `buildInitialState`（AIの出力に、登録した人と数値の初期値を組み込んで `WorldState` にする） | `createWorldSetup` すべて・`createWorld` の入力の確認と保存の形 |
+| `B-7` の `advanceWorldNode` | `H-6` の `runTurn`（接続部分だけ） | 持ち主の確認・`requestId` の重複判定・保存・`done` だけのストリーム（偽物の `runTurn` でテストする） |
+
+- `H-2` は実装計画の Task 3 なので、`H-1`（Task 2）のすぐあとに渡せる
+- **固定データの画面を全部作ってから結合しない。** `H-2` と `B-2`・`B-5`・`B-6` ができたら、mock で「プロフィール入力 → 世界線の作成 → 最初のターンの表示」までをつなぐ（`J-1`）。受け渡しのズレ（`PublicWorldState` への変換・選択肢から `intent` を外す、など）を早く見つけるため
+- 画面は、APIが `planned` の間は固定データで作り、`available` になったら順に `callApi` / `streamApi` に差し替える
+- Groqで最初から最後まで通すには、`H-8`（AIの残り3つ）も要る。今の `llm.ts` ではこの3つが未実装で、入口から先に進めない
 
 ---
 
@@ -37,7 +51,7 @@
 | Task | 計画 | 作るもの | 状態 |
 |---|---|---|---|
 | `H-1` | Task 2 | 数値の丸めと上限・効果の適用（`applyEffects`・`appendEvent`）・新しい効果の検証 | 未着手 |
-| `H-2` | Task 3 | 身近な人から登場人物を作る・信頼と親しさの初期値（`relations.ts`） | 未着手 |
+| `H-2` | Task 3 | 身近な人から登場人物を作る・信頼と親しさの初期値・**`buildInitialState`**（`relations.ts`。`B-5` が使うので早めに渡す） | 未着手 |
 | `H-3` | Task 4 | 行動の形の検証・成功確率・抽選・行動の結果（`action.ts`） | 未着手 |
 | `H-4` | Task 5 | 時間の経過・世界の出来事を起こすか／いつ／タネ（`time.ts`・`world-events.ts`） | 未着手 |
 | `H-5` | Task 6 | AIに渡すスキーマ・`WorldLineAi` の変更・`llm.ts` の `narrateTurn` と `proposeChoices`・プロンプト・mock | 未着手 |
@@ -48,11 +62,11 @@
 
 | Task | 作るもの | 状態 |
 |---|---|---|
-| `H-8` | `llm.ts` の未実装3つ：`inferPersonaFacts`（人物像の推測）・`proposeWorldSetup`（世界のルールと質問の提案）・`createInitialWorld`（初期の世界）。先に設計書と実装計画を作る | 未着手 |
+| `H-8` | `llm.ts` の未実装3つ：`inferPersonaFacts`（人物像の推測）・`proposeWorldSetup`（世界のルールと質問の提案）・`createInitialWorld`（初期の世界）。先に設計書と実装計画を作る。`J-2`（Groqでの結合）に必須 | 未着手 |
 
 ### 画面
 
-画面の設計書はまだない。`H-9` で作ってから `H-10` 以降を進める。
+画面の設計書はまだない。`H-9` で作ってから `H-10` 以降を進める。`H-10`〜`H-12` は全部を固定データで作り込む前に、`J-1` で相方のAPIにつなぐ。
 
 | Task | 作るもの | 状態 |
 |---|---|---|
@@ -72,13 +86,13 @@ APIの書き方は [AGENTS.md](../AGENTS.md) §2 と [api.md](api.md)。実装�
 
 | Task | 作るもの | 待つもの | 状態 |
 |---|---|---|---|
-| `B-1` | DBの更新：人物像の身近な人（`people`）・ターンの `requestId`（「世界線・親ターン・`requestId`」の組で一意）・選択肢を行動の形（`intent`）つきで保存。`npm run db:migrate` | なし | 未着手 |
+| `B-1` | DBの更新：人物像の身近な人（`people`）・ターンの `requestId`（「世界線・親ターン・`requestId`」の組で一意）・**再送の判定に使う、元のリクエストの `action` と `timeSkip`**（契約の `AdvanceRequest`：保存済みで内容が同じなら `done` だけ、違えば `CONFLICT`。`timeSkip` の省略は `"day"` と同じとみなす）・選択肢を行動の形（`intent`）つきで保存。`npm run db:migrate` | なし | 未着手 |
 | `B-2` | 人物像：`createPersona`・`getCurrentPersona`・`updatePersona`（`CONFLICT` を含む） | `B-1` | 未着手 |
 | `B-3` | 人物像の項目：`createPersonaFact`・`updatePersonaFact` | `B-1` | 未着手 |
 | `B-4` | 人物像の推測：`inferPersonaFacts`（否定された項目をAIに使わせない） | `B-1`。mockで作れる（実機は `H-8`） | 未着手 |
-| `B-5` | 世界線の作成：`createWorldSetup`・`createWorld` | `B-1`。mockで作れる（実機は `H-8`） | 未着手 |
+| `B-5` | 世界線の作成：`createWorldSetup`・`createWorld`（AIの出力を `buildInitialState` に通して最初のターンを保存する） | `B-1`。`createWorldSetup` は mock ですぐ作れる。`createWorld` の仕上げは `H-2`（実機は `H-8`） | 未着手 |
 | `B-6` | 世界線の参照：`listWorlds`・`getWorld`・`getWorldNode`（内部の `WorldState` を `PublicWorldState` に変換し、選択肢から `intent` を外して返す） | `B-1` | 未着手 |
-| `B-7` | ターン：`advanceWorldNode`（ストリーミング。設計書 [11章](superpowers/specs/2026-12-03-action-driven-turn-design.md#11-apiを実装するときの要件今回は範囲外) の要件すべて） | `H-6`（`runTurn`） | 未着手 |
+| `B-7` | ターン：`advanceWorldNode`（ストリーミング。設計書 [11章](superpowers/specs/2026-12-03-action-driven-turn-design.md#11-apiを実装するときの要件今回は範囲外) の要件すべて） | `B-1`。持ち主の確認・再送の判定・保存は先に作れる（偽物の `runTurn` でテスト）。`runTurn` の接続だけ `H-6` | 未着手 |
 
 `B-7` で必ず守ること（設計書11章）：
 
@@ -93,7 +107,8 @@ APIの書き方は [AGENTS.md](../AGENTS.md) §2 と [api.md](api.md)。実装�
 
 | Task | 内容 | 待つもの | 状態 |
 |---|---|---|---|
-| `J-1` | 結合：画面からプロフィール入力→世界線の作成→ターン→分岐まで、`AI_PROVIDER=groq` で通す | `H-13`・`B-7` | 未着手 |
-| `J-2` | 展示の準備：`AI_PROVIDER=lmstudio` でのリハーサル（[setup.md](setup.md)）・公開の確認 | `J-1` | 未着手 |
+| `J-1` | 最初の結合：`AI_PROVIDER=mock` で、画面から「プロフィール入力 → 世界線の作成 → 最初のターンの表示」までを通す | `H-2`・`H-10`〜`H-12`・`B-2`・`B-5`・`B-6` | 未着手 |
+| `J-2` | 全体の結合：画面からプロフィール入力→世界線の作成→ターン→分岐まで、`AI_PROVIDER=groq` で通す | `J-1`・`H-8`・`H-13`・`B-7` | 未着手 |
+| `J-3` | 展示の準備：`AI_PROVIDER=lmstudio` でのリハーサル（[setup.md](setup.md)）・公開の確認 | `J-2` | 未着手 |
 
 各Taskの完了の条件は [workflow.md](workflow.md)（`npm run typecheck`・`npm run lint`・`npm test` がすべて通る。画面はブラウザで確かめる）。
