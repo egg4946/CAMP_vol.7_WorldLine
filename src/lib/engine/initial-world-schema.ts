@@ -31,7 +31,7 @@ const PERSONAL_KINDS = new Set<ActionKind>(["talk", "reveal", "help", "confront"
 export function buildInitialWorldSchema(persona: UserPersona) {
   const characterId = z.enum(INITIAL_CHARACTER_IDS);
   const factId = z.enum(INITIAL_FACT_IDS);
-  const targetIds = [...charactersFromPeople(persona.people).map((c) => c.id), ...INITIAL_CHARACTER_IDS] as [string, ...string[]];
+  const targetIds: string[] = [...charactersFromPeople(persona.people).map((c) => c.id), ...INITIAL_CHARACTER_IDS];
 
   const character = Character.omit({ trust: true, registeredPersonId: true }).extend({
     id: characterId.describe("npc-1 から順に使う"),
@@ -39,7 +39,7 @@ export function buildInitialWorldSchema(persona: UserPersona) {
   });
   const intent = z.object({
     kind: ActionKind,
-    targetCharacterId: z.enum(targetIds).nullable().describe("相手の登場人物のID（身近な人か npc-…）。いなければ null"),
+    targetCharacterId: z.enum(targetIds as [string, ...string[]]).nullable().describe("相手の登場人物のID（身近な人か npc-…）。いなければ null"),
     factId: factId.nullable().describe("打ち明けるなどの対象の事実（主人公が知っている事実）。無ければ null"),
     approach: ActionApproach,
     summary: z.string().min(1).max(100),
