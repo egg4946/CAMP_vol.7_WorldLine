@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { appendEvent, applyEffects, applyEvent } from "./apply";
 import { candidate, samplePersona, sampleState } from "./fixtures";
-import { SimulationOutput, WorldState, type EventCategory } from "./schema";
+import { SimulationOutput, WorldState, type EventCategory, type WorldEffect } from "./schema";
 import { computeScores, scoreCandidate, seededRng, selectEvent } from "./scoring";
 import { validateCandidate } from "./validate";
 
@@ -431,7 +431,7 @@ describe("数値を変える効果", () => {
   });
 
   it("validateCandidate：存在しない人物の change_trust / change_bond は UNKNOWN_CHARACTER", () => {
-    const codes = (effects: Parameters<typeof candidate>[0]["effects"]) =>
+    const codes = (effects: WorldEffect[]) =>
       validateCandidate(sampleState(), samplePersona(), candidate({ effects })).map((i) => i.code);
     expect(codes([{ type: "change_trust", characterId: "ghost", delta: 5 }])).toEqual(["UNKNOWN_CHARACTER"]);
     expect(codes([{ type: "change_bond", characterIds: ["npc-a", "ghost"], delta: 5 }])).toEqual(["UNKNOWN_CHARACTER"]);
