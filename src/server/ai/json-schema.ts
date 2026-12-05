@@ -16,6 +16,8 @@ const STRICT_DROPPED = new Set(["minLength", "pattern", "format", "minItems", "m
  *   - すべての object に additionalProperties: false を付け、required をすべての欄にする
  *   - oneOf → anyOf、const → enum 1件
  *   - 空配列しか許さない欄（z.never の配列）→ 文字列の配列（空以外は生成後の zod が拒否する）
+ *   - null も取れる列挙（anyOf: [{ enum }, { type: "null" }]）→ type: ["string", "null"] と null を含む enum
+ *     （Groqのstrictは、列挙が1件の anyOf の形を正しく検証できず、列挙の値を出しても json_validate_failed にするため。2026-12-05に実機で確認）
  *
  * どちらでも、生成した出力は必ず zod で検証し、違反していれば作り直す。
  */
@@ -43,6 +45,14 @@ function convert(node: unknown, strict: boolean): unknown {
       out[key] = convert(value, strict);
     }
   }
+  if (strict) {
+    const nullableEnum = asNullableStringEnum(out.anyOf);
+    if (nullableEnum) {
+      delete out.anyOf;
+      out.type = ["string", "null"];
+      out.enum = [...nullableEnum, null];
+    }
+  }
   if (strict && out.type === "object" && out.properties && typeof out.properties === "object") {
     out.additionalProperties = false;
     out.required = Object.keys(out.properties);
@@ -59,3 +69,15 @@ function isNever(value: unknown): boolean {
     JSON.stringify((value as Node).not) === "{}"
   );
 }
+
+/** anyOf が「文字列の列挙」と「null」の2つだけなら、その列挙の値を返す */
+function asNullableStringEnum(anyOf: unknown): string[] | null {
+  if (!Array.isArray(anyOf) || anyOf.length !== 2) return null;
+  const isNull = (n: unknown) => n !== null && typeof n === "object" && JSON.stringify(n) === '{"type":"null"}';
+  const enumNode = anyOf.find((n) => !isNull(n)) as Node | undefined;
+  if (!enumNode || !anyOf.some(isNull)) return null;
+  const keys = Object.keys(enumNode).sort().join(",");
+  if (keys !== "enum,type" || enumNode.type !== "string" || !Array.isArray(enumNode.enum)) return null;
+  return enumNode.enum.every((v) => typeof v === "string") ? (enumNode.enum as string[]) : null;
+}
+

@@ -97,3 +97,25 @@ describe("toGenerationJsonSchema: strict=true（行動で未来が変わるタ�
     });
   }
 });
+
+describe("toGenerationJsonSchema: strict=true（null も取れる列挙）", () => {
+  // Groqのstrictは anyOf: [{ enum: [1件] }, { type: "null" }] を正しく検証できず、列挙の値を出しても json_validate_failed にする（2026-12-05に実機で確認）
+  it("null も取れる列挙は、anyOf ではなく type: [\"string\", \"null\"] と enum（null を含む）にする（値が1件でも）", () => {
+    for (const values of [["fact-ability"], ["a", "b"]] as [string, ...string[]][]) {
+      const got = toGenerationJsonSchema(z.object({ id: z.enum(values).nullable().describe("説明") }), { strict: true });
+      const id = (got.properties as Record<string, Node>).id;
+      expect(id).toEqual({ type: ["string", "null"], enum: [...values, null], description: "説明" });
+    }
+  });
+
+  it("strict=false では変えない（LM Studio の文法制約は anyOf のままで動く）", () => {
+    const got = toGenerationJsonSchema(z.object({ id: z.enum(["a"]).nullable() }), { strict: false });
+    expect((got.properties as Record<string, Node>).id.anyOf).toBeDefined();
+  });
+
+  it("行動の形のスキーマ（知っている事実が1件だけ）でも、anyOf が残らない", () => {
+    const text = JSON.stringify(toGenerationJsonSchema(buildActionIntentSchema(sampleState()), { strict: true }));
+    expect(text).not.toContain('"anyOf"');
+  });
+});
+
