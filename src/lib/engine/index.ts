@@ -7,3 +7,4 @@ export * from "./relations";
 export * from "./action";
 export * from "./time";
 export * from "./world-events";
+export * from "./action-schema";

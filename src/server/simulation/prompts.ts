@@ -1,60 +1,203 @@
-import type { Prompt } from "@/server/ai/gateway";
-import type { UserPersona, WorldState } from "@/lib/engine/schema";
-import { categoryCounts } from "@/lib/engine/scoring";
-
-/** 直近何件のイベントをプロンプトに含めるか（古いものは件数だけ渡す） */
-const RECENT_EVENTS = 8;
-
 /**
- * LLM呼び出し①：世界の状態から「次に起こり得る出来事」の候補を複数提案させる。
- * 物語の結末は考えさせない。選択・検証・適用はプログラム側で行う。
+ * LLMに渡すプロンプト（設計書 5章・6.4〜6.8）。
+ * どれも状態は字下げなしのJSON（空白や改行もトークンを使うため）で、その呼び出しに必要な人物・事実・伏線だけを入れる。
+ * システム部分は状態によらず同じにする（キャッシュに乗せるため）。
+ * 本人が否定した人物像（status: "rejected"）は、どのプロンプトにも入れない。
  */
-export function buildSimulationPrompt(state: WorldState, persona: UserPersona, candidateCount = 4): Prompt {
-  const usablePersonaFacts = persona.facts.filter((f) => f.status !== "rejected");
-  const rejected = persona.facts.filter((f) => f.status === "rejected");
+import { RELATION_LABELS } from "@/lib/engine/relations";
+import type { Character, OutcomeLevel, UserPersona, WorldState } from "@/lib/engine/schema";
+import type { Prompt } from "@/server/ai/gateway";
+import type { NarrateTurnInput, ProposeEventsInput } from "@/server/ai/port";
 
-  const system = `あなたは「WorldLine」の世界シミュレーターです。
-現実のユーザーを主人公に、非現実的な出来事が起きた世界で「次に起こり得る出来事」の候補を${candidateCount}件提案します。
+/** 直近何件のイベントをプロンプトに含めるか */
+const RECENT_EVENTS = 6;
+
+const LEVEL_LABELS: Record<OutcomeLevel, string> = { success: "成功", partial: "一部成功", failure: "失敗" };
+
+/** 人物像のうち、物語に使ってよいもの（否定されたものは除く） */
+function personaForPrompt(persona: UserPersona) {
+  return {
+    occupation: persona.occupation,
+    interests: persona.interests,
+    values: persona.values,
+    dailyLife: persona.dailyLife,
+    personaFacts: persona.facts
+      .filter((f) => f.status !== "rejected")
+      .map(({ id, category, content, status }) => ({ id, category, content, status })),
+  };
+}
+
+/** 人物の見た目の情報だけ（目的・記憶・知っている事実は入れない） */
+function publicCharacter(c: Character) {
+  return { id: c.id, name: c.name, role: c.role, relationship: c.relationship.description, trust: c.trust };
+}
+
+function knownFacts(state: WorldState) {
+  return state.facts.filter((f) => f.knownByProtagonist).map(({ id, content }) => ({ id, content }));
+}
+
+const ACTION_KINDS = `行動の種類（kind）：talk（話す）/ reveal（打ち明ける）/ help（助ける）/ confront（対立する）/ use_ability（能力を使う）/ work（学ぶ・働く）/ rest（休む）/ other（その他）
+やり方（approach）：careful（慎重に）/ normal（ふつう）/ bold（大胆に）`;
+
+// ───────── 自由入力の読み替え（interpretAction） ─────────
+
+const INTERPRET_SYSTEM = `あなたは「WorldLine」の行動の読み替え係です。プレイヤーが自由に書いた行動を、プログラムが扱える「行動の形」にします。
+
+${ACTION_KINDS}
+
+# 決まり
+- targetCharacterId は、登場人物（characters）の中で相手にあたる人のID。いなければ null（その場合 kind は other にしてよい）
+- factId は、打ち明けるなどの対象になる事実のID（knownFacts の中だけ）。無ければ null
+- summary は行動のひとことの要約（日本語）
+- feasible は世界のルールに反するかだけで決め、成功しそうかは考えない。ルール（rules）に反する行動だけ false にする
+- 成功・失敗は決めない（プログラムが決める）`;
+
+export function buildInterpretActionPrompt(state: WorldState, text: string): Prompt {
+  const user = JSON.stringify({
+    premise: state.premise,
+    rules: state.rules.map((r) => r.description),
+    protagonist: { occupation: state.protagonist.occupation, abilities: state.protagonist.abilities },
+    characters: state.characters.map(({ id, name, role }) => ({ id, name, role })),
+    knownFacts: knownFacts(state),
+    text,
+  });
+  return { system: INTERPRET_SYSTEM, user: `# 世界と行動\n${user}\n\n行動の形をJSONで出力してください。` };
+}
+
+// ───────── 世界の出来事（proposeEvents） ─────────
+
+const WORLD_EVENT_SYSTEM = `あなたは「WorldLine」の世界シミュレーターです。
+現実のユーザーを主人公に、非現実的な出来事が起きた世界で、プログラムが決めた「タネ」（seed）に沿った出来事の候補を1〜2件書きます。
 
 # 原則
-- 物語の結末や最終的な成功・失敗を決めない。今の世界の状態から、次の一歩として自然に起こることだけを考える
+- カテゴリは seed.category、関わる人物は seed の人物（characters）だけにする。seed.threadId があれば、その伏線を進めるか解決する
+- seed.withoutProtagonist が true なら、主人公がいない場面（登場人物どうしのやり取り）にする。主人公はまだそのことを知らない
+- このターンの主人公の行動と結果（thisTurnAction）を受けた出来事にしてよい。原因にするなら causeEventIds にその記録のIDを書く
+- 物語の結末や最終的な成功・失敗を決めない。今の世界の状態から、次の一歩として自然に起こることだけを書く
 - 世界の法則（rules）に違反しない
 - 登場人物は主人公のためだけに動かない。各人物の目的（goals）と、知っている事実（knownFactIds）に基づいて行動する
-- 人物が知らない事実を前提にする場合は、requiredKnowledgeに書く（知る経緯がなければその候補は不採用になる）
-- 壮大な事件ばかりにしない。日常（授業・バイト・友人との時間）がどう変化するかも出来事になる
-- 未解決の伏線（threads）や過去の出来事を原因に使う場合は、causeEventIdsに履歴のIDを書く
-- 主人公の人物像（personaFacts）が関係する場合は、relatedPersonaFactIdsにIDを書く。本人が否定した内容は使わない
-- 候補ごとにカテゴリを散らす。直近に多いカテゴリは避ける
-- 主人公の重要な決断を勝手に決めない。決断が必要な場面はrequiresPlayerDecision=trueにし、decisionQuestionに主人公への問いをひとことで書く（それ以外はnull）
-- effectsには、この出来事で世界の状態がどう変わるかを、許可された種類だけで書く。新しい事実・伏線のIDは英数字で一意にする
-- 候補の評価・選択はプログラムが行う。関係する履歴・伏線・人物像・登場人物のIDは、評価に使うので漏れなく正確に書く
+- 人物が知らない事実を前提にする場合は、requiredKnowledge に書く（知る経緯がなければその候補は不採用になる）
+- 主人公の人物像（personaFacts）が関係する場合は、relatedPersonaFactIds にIDを書く
+- 主人公の重要な決断を勝手に決めない。決断が必要な場面は requiresPlayerDecision=true にし、decisionQuestion に主人公への問いをひとことで書く（それ以外は null）
+- effects には、この出来事で世界の状態がどう変わるかを、許可された種類だけで書く。数値の変化（change_stat・change_trust・change_bond）は -15〜15 の小さな値にする。新しい事実・伏線のIDは英数字で一意にする
+- タイトルと要約は、その場面で描写される内容だけを書き、まだ明かさない秘密は add_fact と open_thread にだけ書く（タイトルと要約はプレイヤーに見せる。今後の展開の予定も書かない）
 - 文章は日本語`;
 
-  // 字下げなし：空白や改行もトークンを使うため
-  const user = JSON.stringify(
-    {
-      premise: state.premise,
-      currentDate: state.currentDate,
-      turn: state.turn,
-      rules: state.rules,
-      protagonist: state.protagonist,
-      persona: {
-        occupation: persona.occupation,
-        interests: persona.interests,
-        values: persona.values,
-        dailyLife: persona.dailyLife,
-        personaFacts: usablePersonaFacts.map(({ id, category, content, status }) => ({ id, category, content, status })),
-        rejectedByUser: rejected.map((f) => f.content),
-      },
-      storyPreference: persona.storyPreference,
-      characters: state.characters,
-      facts: state.facts,
-      openThreads: state.threads.filter((t) => !t.resolved),
-      recentEvents: state.eventHistory.slice(-RECENT_EVENTS),
-      olderEventCount: Math.max(0, state.eventHistory.length - RECENT_EVENTS),
-      categoryCounts: categoryCounts(state.eventHistory),
+export function buildWorldEventPrompt(input: Omit<ProposeEventsInput, "signal">): Prompt {
+  const { state, persona, seed, at, action } = input;
+  const seedIds = new Set(seed.characterIds);
+  const characters = state.characters.filter((c) => seedIds.has(c.id));
+  const thread = seed.threadId === null ? null : state.threads.find((t) => t.id === seed.threadId);
+  const user = JSON.stringify({
+    premise: state.premise,
+    currentDate: at,
+    rules: state.rules,
+    protagonist: state.protagonist,
+    persona: personaForPrompt(persona),
+    storyPreference: persona.storyPreference,
+    seed: {
+      category: seed.category,
+      withoutProtagonist: seed.withoutProtagonist,
+      thread: thread ? { id: thread.id, description: thread.description } : null,
+      causeEventIds: seed.causeEventIds,
     },
-  );
+    characters: characters.map((c) => ({ ...c, relation: relationLabel(c, persona) })),
+    bonds: state.bonds.filter((b) => seedIds.has(b.characterIds[0]) && seedIds.has(b.characterIds[1])),
+    facts: state.facts,
+    thisTurnAction: { eventId: action.eventId, summary: action.intent.summary, kind: action.intent.kind, level: action.level },
+    recentEvents: state.eventHistory.slice(-RECENT_EVENTS).map(({ id, title, summary, category, outcome }) => ({ id, title, summary, category, outcome })),
+  });
+  return { system: WORLD_EVENT_SYSTEM, user: `# 現在の世界とタネ\n${user}\n\nタネに沿った出来事の候補を1〜2件、JSONで出力してください。` };
+}
 
-  return { system, user: `# 現在の世界\n${user}\n\n次に起こり得る出来事の候補を${candidateCount}件、JSONで出力してください。` };
+/** 身近な人から作った人物なら、主人公との関係の区分 */
+function relationLabel(c: Character, persona: UserPersona): string | null {
+  const person = persona.people.find((p) => p.id === c.registeredPersonId);
+  return person ? RELATION_LABELS[person.relation] : null;
+}
+
+// ───────── 描写（narrateTurn） ─────────
+
+const NARRATION_SYSTEM = `あなたは「WorldLine」の語り手です。プログラムが確定した1ターンの出来事を、主人公「あなた」を二人称にした物語として描写します。
+
+# 決まり
+- 次の順に描写する：主人公の行動と、その結果（action.level：成功・一部成功・失敗）→ 時間の経過（elapsedDays）→ 世界の出来事（worldEvent があれば）
+- 結果は action.level のとおりに書く。成功・失敗を書き換えない。新しい出来事や設定を足さない
+- respondedDecision があれば、それは前のターンで主人公が迫られていた決断。行動がそれへの応答なら応答として、関係がなければ「見送った」として描写する
+- worldEvent が主人公のいない場面（登場人物どうしのやり取り）なら、そのように描写する（主人公はまだ知らない）
+- 数値の変化（statChanges・trustChanges）は、数字ではなく様子で表す
+- 400〜600字程度。最後に、次の行動を考えたくなる余白を残す（選択肢は書かない）
+- 日本語で、地の文だけを書く（見出し・箇条書き・JSONは書かない）`;
+
+export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): Prompt {
+  const { persona, before, after, action, worldEvent, elapsedDays, choiceTaken, respondedDecision } = input;
+  const involved = new Set<string>([
+    ...(action.intent.targetCharacterId ? [action.intent.targetCharacterId] : []),
+    ...(worldEvent?.involvedCharacterIds ?? []),
+  ]);
+  const beforeTrust = new Map(before.characters.map((c) => [c.id, c.trust]));
+  const revealed = action.intent.factId ? after.facts.find((f) => f.id === action.intent.factId && f.knownByProtagonist) : undefined;
+  const user = JSON.stringify({
+    premise: after.premise,
+    rules: after.rules.map((r) => r.description),
+    persona: personaForPrompt(persona),
+    protagonist: { occupation: after.protagonist.occupation, abilities: after.protagonist.abilities, currentGoals: after.protagonist.currentGoals },
+    characters: after.characters.filter((c) => involved.has(c.id)).map(publicCharacter),
+    choiceTaken: choiceTaken.type === "choice" ? choiceTaken.label : choiceTaken.text,
+    action: {
+      summary: action.intent.summary,
+      kind: action.intent.kind,
+      approach: action.intent.approach,
+      level: action.outcome.level,
+      levelLabel: LEVEL_LABELS[action.outcome.level],
+      revealedFact: revealed?.content ?? null,
+    },
+    respondedDecision: respondedDecision ? { question: respondedDecision.question } : null,
+    elapsedDays,
+    from: before.currentDate,
+    to: after.currentDate,
+    statChanges: Object.fromEntries(
+      Object.entries(after.protagonist.stats).map(([k, v]) => [k, v - before.protagonist.stats[k as keyof typeof before.protagonist.stats]]),
+    ),
+    trustChanges: after.characters
+      .filter((c) => involved.has(c.id))
+      .map((c) => ({ name: c.name, change: c.trust - (beforeTrust.get(c.id) ?? c.trust) })),
+    // 世界の出来事は、プレイヤーに見せる文（タイトルと要約）だけを渡す（効果の中身は渡さない。設計書 11章）
+    worldEvent: worldEvent ? { title: worldEvent.title, summary: worldEvent.description } : null,
+  });
+  return { system: NARRATION_SYSTEM, user: `# このターンに確定したこと\n${user}\n\n物語として描写してください。` };
+}
+
+// ───────── 選択肢（proposeChoices） ─────────
+
+const CHOICES_SYSTEM = `あなたは「WorldLine」の選択肢の作り手です。描写のあとに、主人公が次に取る行動の選択肢を2〜4件作ります。
+
+${ACTION_KINDS}
+
+# 決まり
+- 「自分らしい」（persona_aligned：主人公の人物像に沿う）と「意外」（unexpected：普段ならしないが、ありえる）を両方混ぜる
+- 各選択肢に、その行動の形（intent）を付ける。相手は characters のID、事実は knownFacts のIDだけを使う（無ければ null）
+- pendingDecision があれば、すべての選択肢をその問いに答えるものにする（応じる・断る・別の形で応える、など）
+- label は主人公の行動として短く書く（100文字以内）。結果は書かない
+- id は英数字で、選択肢の中で重複させない
+- 文章は日本語`;
+
+export function buildChoicesPrompt(input: { state: WorldState; persona: UserPersona; narrative: string }): Prompt {
+  const { state, persona, narrative } = input;
+  const user = JSON.stringify({
+    premise: state.premise,
+    rules: state.rules.map((r) => r.description),
+    persona: personaForPrompt(persona),
+    protagonist: {
+      occupation: state.protagonist.occupation,
+      abilities: state.protagonist.abilities,
+      currentGoals: state.protagonist.currentGoals,
+      stats: state.protagonist.stats,
+    },
+    characters: state.characters.map(publicCharacter),
+    knownFacts: knownFacts(state),
+    pendingDecision: state.pendingDecision ? { question: state.pendingDecision.question } : null,
+    narrative,
+  });
+  return { system: CHOICES_SYSTEM, user: `# 今の状況\n${user}\n\n次の行動の選択肢をJSONで出力してください。` };
 }

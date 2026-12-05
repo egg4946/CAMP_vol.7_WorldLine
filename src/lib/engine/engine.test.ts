@@ -439,3 +439,64 @@ describe("数値を変える効果", () => {
     expect(codes([{ type: "change_stat", stat: "mastery", delta: 5 }])).toEqual([]);
   });
 });
+
+describe("タネつきの出来事（buildSimulationOutputSchema・validateCandidate）", () => {
+  const seed = { category: "relationship" as const, characterIds: ["npc-a"], threadId: "th-1", causeEventIds: ["ev-2"], withoutProtagonist: false };
+  const ok = () => candidate({ id: "ev-3", category: "relationship", involvedCharacterIds: ["npc-a"], effects: [{ type: "change_trust", characterId: "npc-a", delta: 3 }] });
+
+  it("seed があると、別のカテゴリ・3件以上の候補・タネ以外の人物を対象にした効果や知識の条件を受け付けない", async () => {
+    const { buildSimulationOutputSchema } = await import("./simulation-schema");
+    const schema = buildSimulationOutputSchema(sampleState(), samplePersona(), { seed });
+    expect(schema.safeParse({ candidates: [ok()] }).success).toBe(true);
+    expect(schema.safeParse({ candidates: [ok(), { ...ok(), id: "ev-4" }] }).success).toBe(true);
+    expect(schema.safeParse({ candidates: [ok(), ok(), ok()] }).success).toBe(false);
+    expect(schema.safeParse({ candidates: [{ ...ok(), category: "daily" }] }).success).toBe(false);
+    expect(schema.safeParse({ candidates: [{ ...ok(), involvedCharacterIds: ["npc-prof"] }] }).success).toBe(false);
+    expect(schema.safeParse({ candidates: [{ ...ok(), effects: [{ type: "change_trust", characterId: "npc-prof", delta: 3 }] }] }).success).toBe(false);
+    expect(schema.safeParse({ candidates: [{ ...ok(), effects: [{ type: "add_memory", characterId: "npc-prof", memory: "x" }] }] }).success).toBe(false);
+    expect(schema.safeParse({ candidates: [{ ...ok(), requiredKnowledge: [{ characterId: "npc-prof", factId: "fact-ability" }] }] }).success).toBe(false);
+  });
+
+  it("seed があると、resolve_thread はタネの伏線だけ。数値を変える効果は使える", async () => {
+    const { buildSimulationOutputSchema } = await import("./simulation-schema");
+    const s = sampleState();
+    s.threads.push({ id: "th-2", description: "別の伏線", originEventId: "ev-1", resolved: false });
+    const schema = buildSimulationOutputSchema(s, samplePersona(), { seed });
+    expect(schema.safeParse({ candidates: [{ ...ok(), effects: [{ type: "resolve_thread", threadId: "th-1" }] }] }).success).toBe(true);
+    expect(schema.safeParse({ candidates: [{ ...ok(), effects: [{ type: "resolve_thread", threadId: "th-2" }] }] }).success).toBe(false);
+    expect(schema.safeParse({ candidates: [{ ...ok(), effects: [{ type: "change_stat", stat: "morale", delta: -5 }] }] }).success).toBe(true);
+  });
+
+  it("友人同士のタネなら、2人の親しさを変えられる", async () => {
+    const { buildSimulationOutputSchema } = await import("./simulation-schema");
+    const pair = { ...seed, characterIds: ["npc-a", "npc-prof"], withoutProtagonist: true };
+    const schema = buildSimulationOutputSchema(sampleState(), samplePersona(), { seed: pair });
+    const bond = { ...ok(), involvedCharacterIds: ["npc-a", "npc-prof"], effects: [{ type: "change_bond", characterIds: ["npc-a", "npc-prof"], delta: 4 }] };
+    const parsed = schema.parse({ candidates: [bond] });
+    expect(SimulationOutput.safeParse(parsed).success).toBe(true);
+    expect(schema.safeParse({ candidates: [{ ...bond, effects: [{ type: "change_bond", characterIds: ["npc-a"], delta: 4 }] }] }).success).toBe(false);
+  });
+
+  it("seed が無ければ今と同じく最大6件、数値を変える効果を含められる", async () => {
+    const { buildSimulationOutputSchema } = await import("./simulation-schema");
+    const schema = buildSimulationOutputSchema(sampleState(), samplePersona());
+    const many = Array.from({ length: 6 }, (_, i) => ({ ...ok(), id: `ev-x${i}`, category: "daily" }));
+    expect(schema.safeParse({ candidates: many }).success).toBe(true);
+    expect(schema.safeParse({ candidates: [...many, { ...ok(), id: "ev-x7" }] }).success).toBe(false);
+    expect(schema.safeParse({ candidates: [{ ...ok(), effects: [{ type: "change_trust", characterId: "npc-prof", delta: 3 }] }] }).success).toBe(true);
+  });
+
+  it("validateCandidate(seed つき)：タネ以外の人物への change_trust は OUT_OF_SEED", () => {
+    const codes = (c: ReturnType<typeof candidate>) => validateCandidate(sampleState(), samplePersona(), c, { seed }).map((i) => i.code);
+    expect(codes(ok())).toEqual([]);
+    expect(codes({ ...ok(), effects: [{ type: "change_trust", characterId: "npc-prof", delta: 3 }] })).toEqual(["OUT_OF_SEED"]);
+    expect(codes({ ...ok(), involvedCharacterIds: ["npc-prof"] })).toEqual(["OUT_OF_SEED"]);
+    expect(codes({ ...ok(), category: "daily" })).toEqual(["OUT_OF_SEED"]);
+    expect(validateCandidate(sampleState(), samplePersona(), { ...ok(), involvedCharacterIds: ["npc-prof"] })).toEqual([]);
+  });
+
+  it("決断が必要なのに decisionQuestion が null の候補は DECISION_QUESTION_MISSING", () => {
+    const codes = validateCandidate(sampleState(), samplePersona(), candidate({ requiresPlayerDecision: true, decisionQuestion: null })).map((i) => i.code);
+    expect(codes).toContain("DECISION_QUESTION_MISSING");
+  });
+});

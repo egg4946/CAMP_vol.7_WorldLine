@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { samplePersona, sampleState } from "@/lib/engine/fixtures";
+import { buildActionIntentSchema, buildChoicesOutputSchema, buildInterpretationSchema } from "@/lib/engine/action-schema";
 import { buildSimulationOutputSchema } from "@/lib/engine/simulation-schema";
 import { toGenerationJsonSchema } from "./json-schema";
 
@@ -71,4 +72,28 @@ describe("toGenerationJsonSchema: strict=true", () => {
     const got = toGenerationJsonSchema(z.object({ a: z.string(), b: z.string().optional() }), { strict: true });
     expect(got.required).toEqual(["a", "b"]);
   });
+});
+
+describe("toGenerationJsonSchema: strict=true（行動で未来が変わるターンのスキーマ）", () => {
+  const seed = { category: "relationship" as const, characterIds: ["npc-a", "npc-prof"], threadId: "th-1", causeEventIds: ["ev-2"], withoutProtagonist: true };
+  const schemas = {
+    seed: () => buildSimulationOutputSchema(sampleState(), samplePersona(), { seed }),
+    intent: () => buildActionIntentSchema(sampleState()),
+    choices: () => buildChoicesOutputSchema(sampleState()),
+    interpretation: () => buildInterpretationSchema(sampleState()),
+  };
+
+  for (const [name, build] of Object.entries(schemas)) {
+    it(`seed つきのスキーマ・行動の形・選択肢のスキーマを strict に変換しても、使えない記述が残らない（${name}）`, () => {
+      const json = toGenerationJsonSchema(build(), { strict: true });
+      const text = JSON.stringify(json);
+      for (const word of ['"oneOf"', '"const"', '"not"', '"minItems"', '"maxItems"', '"maxLength"', '"minLength"', '"$schema"', '"pattern"', '"format"', '"minimum"', '"maximum"', '"prefixItems"', '"items":false']) {
+        expect(text).not.toContain(word);
+      }
+      for (const node of [...walk(json)].filter((n) => n.type === "object")) {
+        expect(node.additionalProperties).toBe(false);
+        expect([...(node.required as string[])].sort()).toEqual(Object.keys(node.properties as Node).sort());
+      }
+    });
+  }
 });

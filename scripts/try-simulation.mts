@@ -1,6 +1,7 @@
 /**
- * 実機のLLMで、イベント候補の生成（呼び出し①）が使えるかを確かめる。
+ * 実機のLLMで、世界の出来事の生成（タネつきの proposeEvents）が使えるかを確かめる。
  * APIと同じ経路（getWorldLineAi() → WorldLineAi.proposeEvents）を通る。AI_PROVIDER=mock なら固定データで確認する。
+ * タネは試行ごとに chooseWorldEventSeed で作る（身近な人2人を登場人物に加えた固定データ）。
  *
  *   npm run try:simulation [-- 回数]
  *
@@ -8,27 +9,37 @@
  */
 import "dotenv/config";
 import { samplePersona, sampleState } from "@/lib/engine/fixtures";
-import { scoreCandidate, selectEvent } from "@/lib/engine/scoring";
+import { charactersFromPeople } from "@/lib/engine/relations";
+import { scoreCandidate, seededRng, selectEvent } from "@/lib/engine/scoring";
 import { validateCandidate } from "@/lib/engine/validate";
+import { chooseWorldEventSeed } from "@/lib/engine/world-events";
 import { AiError } from "@/server/ai/errors";
 import { aiProvider, getWorldLineAi } from "@/server/ai/provider";
 
 const runs = Number(process.argv[2] ?? 1);
 const ai = getWorldLineAi();
-const state = sampleState();
 const persona = samplePersona();
+const state = sampleState();
+state.characters.push(...charactersFromPeople(persona.people));
+const lastEventId = state.eventHistory.at(-1)?.id ?? "";
+const action = {
+  intent: { kind: "talk" as const, targetCharacterId: "npc-a", factId: null, approach: "normal" as const, summary: "友人Aと話す" },
+  level: "success" as const,
+  eventId: lastEventId,
+};
 console.log(`AI_PROVIDER=${aiProvider()} / ${runs}回`);
 
 let ok = 0;
 for (let i = 1; i <= runs; i++) {
   const started = Date.now();
+  const seed = chooseWorldEventSeed(state, persona, lastEventId, seededRng(i));
   try {
-    const output = await ai.proposeEvents({ persona, state });
+    const output = await ai.proposeEvents({ persona, state, seed, at: state.currentDate, action });
     const seconds = ((Date.now() - started) / 1000).toFixed(1);
-    console.log(`\n=== 試行 ${i}/${runs}: ${output.candidates.length}件 / ${seconds}秒 ===`);
+    console.log(`\n=== 試行 ${i}/${runs}: タネ ${seed.category}・人物${seed.characterIds.length}人 / ${output.candidates.length}件 / ${seconds}秒 ===`);
     const valid = [];
     for (const c of output.candidates) {
-      const issues = validateCandidate(state, persona, c);
+      const issues = validateCandidate(state, persona, c, { seed });
       const score = scoreCandidate(c, state, persona).toFixed(1);
       console.log(`- [${c.category}] ${c.title}（S=${score}）${issues.length ? " ✗ " + issues.map((x) => x.message).join(" / ") : " ✓"}`);
       if (issues.length === 0) valid.push(c);
