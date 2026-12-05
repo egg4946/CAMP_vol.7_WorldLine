@@ -118,6 +118,20 @@ describe("buildWorldEventPrompt", () => {
     expect(world).toContain("success");
   });
 
+  it("長いゲームでも増えすぎない：人物の記憶・最近の変化は直近3件、直近の出来事は4件だけ", () => {
+    const s = sampleState();
+    s.characters[0].memories = Array.from({ length: 20 }, (_, i) => `MEM${i}`);
+    s.characters[0].relationship.recentChanges = Array.from({ length: 20 }, (_, i) => `CHG${i}`);
+    for (let i = 3; i <= 30; i++) s.eventHistory.push({ id: `ev-${i}`, turn: i, at: s.currentDate, title: `T${i}`, summary: "s", category: "daily", causeEventIds: [], outcome: null });
+    const p = buildWorldEventPrompt({ state: s, persona: samplePersona(), seed, at: s.currentDate, action });
+    expect(p.user).toContain("MEM19");
+    expect(p.user).not.toContain("MEM16");
+    expect(p.user).toContain("CHG19");
+    expect(p.user).not.toContain("CHG16");
+    expect(p.user).toContain("ev-30");
+    expect(p.user).not.toContain("ev-26");
+  });
+
   it("システム部分に「タイトルと要約は、その場面で描写される内容だけを書き、まだ明かさない秘密は add_fact と open_thread にだけ書く」が入っている", () => {
     const p = buildWorldEventPrompt({ state: sampleState(), persona: samplePersona(), seed, at: sampleState().currentDate, action });
     expect(p.system).toContain("タイトルと要約は、その場面で描写される内容だけを書き、まだ明かさない秘密は add_fact と open_thread にだけ書く");

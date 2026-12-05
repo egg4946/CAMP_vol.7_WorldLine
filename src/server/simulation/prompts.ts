@@ -10,7 +10,9 @@ import type { Prompt } from "@/server/ai/gateway";
 import type { NarrateTurnInput, ProposeEventsInput } from "@/server/ai/port";
 
 /** 直近何件のイベントをプロンプトに含めるか */
-const RECENT_EVENTS = 6;
+const RECENT_EVENTS = 4;
+/** 人物の記憶・関係の最近の変化を何件まで含めるか（プレイ中に増え続けるため） */
+const RECENT_NOTES = 3;
 
 const LEVEL_LABELS: Record<OutcomeLevel, string> = { success: "成功", partial: "一部成功", failure: "失敗" };
 
@@ -41,16 +43,12 @@ const ACTION_KINDS = `行動の種類（kind）：talk（話す）/ reveal（打
 
 // ───────── 自由入力の読み替え（interpretAction） ─────────
 
-const INTERPRET_SYSTEM = `あなたは「WorldLine」の行動の読み替え係です。プレイヤーが自由に書いた行動を、プログラムが扱える「行動の形」にします。
-
+const INTERPRET_SYSTEM = `あなたは「WorldLine」の行動の読み替え係。プレイヤーが自由に書いた行動（text）を「行動の形」にする。
 ${ACTION_KINDS}
-
-# 決まり
-- targetCharacterId は、登場人物（characters）の中で相手にあたる人のID。いなければ null（その場合 kind は other にしてよい）
-- factId は、打ち明けるなどの対象になる事実のID（knownFacts の中だけ）。無ければ null
-- summary は行動のひとことの要約（日本語）
-- feasible は世界のルールに反するかだけで決め、成功しそうかは考えない。ルール（rules）に反する行動だけ false にする
-- 成功・失敗は決めない（プログラムが決める）`;
+- targetCharacterId：characters の中の相手のID。いなければ null（kind は other でよい）
+- factId：打ち明けるなどの対象の事実（knownFacts のID）。無ければ null
+- summary：ひとことの要約（日本語）
+- feasible は世界のルールに反するかだけで決め、成功しそうかは考えない（rules に反するときだけ false）`;
 
 export function buildInterpretActionPrompt(state: WorldState, text: string): Prompt {
   const user = JSON.stringify({
@@ -66,22 +64,17 @@ export function buildInterpretActionPrompt(state: WorldState, text: string): Pro
 
 // ───────── 世界の出来事（proposeEvents） ─────────
 
-const WORLD_EVENT_SYSTEM = `あなたは「WorldLine」の世界シミュレーターです。
-現実のユーザーを主人公に、非現実的な出来事が起きた世界で、プログラムが決めた「タネ」（seed）に沿った出来事の候補を1〜2件書きます。
-
-# 原則
-- カテゴリは seed.category、関わる人物は seed の人物（characters）だけにする。seed.threadId があれば、その伏線を進めるか解決する
-- seed.withoutProtagonist が true なら、主人公がいない場面（登場人物どうしのやり取り）にする。主人公はまだそのことを知らない
-- このターンの主人公の行動と結果（thisTurnAction）を受けた出来事にしてよい。原因にするなら causeEventIds にその記録のIDを書く
-- 物語の結末や最終的な成功・失敗を決めない。今の世界の状態から、次の一歩として自然に起こることだけを書く
-- 世界の法則（rules）に違反しない
-- 登場人物は主人公のためだけに動かない。各人物の目的（goals）と、知っている事実（knownFactIds）に基づいて行動する
-- 人物が知らない事実を前提にする場合は、requiredKnowledge に書く（知る経緯がなければその候補は不採用になる）
-- 主人公の人物像（personaFacts）が関係する場合は、relatedPersonaFactIds にIDを書く
-- 主人公の重要な決断を勝手に決めない。決断が必要な場面は requiresPlayerDecision=true にし、decisionQuestion に主人公への問いをひとことで書く（それ以外は null）
-- effects には、この出来事で世界の状態がどう変わるかを、許可された種類だけで書く。数値の変化（change_stat・change_trust・change_bond）は -15〜15 の小さな値にする。新しい事実・伏線のIDは英数字で一意にする
-- タイトルと要約は、その場面で描写される内容だけを書き、まだ明かさない秘密は add_fact と open_thread にだけ書く（タイトルと要約はプレイヤーに見せる。今後の展開の予定も書かない）
-- 文章は日本語`;
+const WORLD_EVENT_SYSTEM = `あなたは「WorldLine」の世界シミュレーター。現実のユーザーが主人公の、非現実的な出来事が起きた世界で、プログラムが決めたタネ（seed）に沿った出来事を1件書く。
+- カテゴリは seed.category、人物は characters（タネの人物）だけ。seed.thread があれば、それを進めるか解決する
+- seed.withoutProtagonist が true なら、主人公のいない登場人物どうしの場面にする（主人公はまだ知らない）
+- thisTurnAction（主人公の行動と結果）を受けてよい。原因にした出来事のIDは causeEventIds に書く
+- 結末や最終的な成否を決めず、次の一歩として自然に起こることだけ。世界の法則（rules）を守る
+- 人物は自分の目的（goals）と知っている事実（knownFactIds）で動く。知らない事実を前提にするなら requiredKnowledge に書く
+- 人物像（personaFacts）が関係するなら relatedPersonaFactIds にIDを書く
+- 主人公の重要な決断は決めない。必要なら requiresPlayerDecision=true と decisionQuestion（ひとことの問い）。不要なら false と null
+- effects は許可された種類だけ。数値の変化は -15〜15。新しい事実・伏線のIDは英数字で一意（action- で始めない）
+- タイトルと要約は、その場面で描写される内容だけを書き、まだ明かさない秘密は add_fact と open_thread にだけ書く（プレイヤーに見せる文。今後の予定も書かない）
+- 日本語`;
 
 export function buildWorldEventPrompt(input: Omit<ProposeEventsInput, "signal">): Prompt {
   const { state, persona, seed, at, action } = input;
@@ -91,23 +84,27 @@ export function buildWorldEventPrompt(input: Omit<ProposeEventsInput, "signal">)
   const user = JSON.stringify({
     premise: state.premise,
     currentDate: at,
-    rules: state.rules,
+    rules: state.rules.map((r) => r.description),
     protagonist: state.protagonist,
     persona: personaForPrompt(persona),
-    storyPreference: persona.storyPreference,
     seed: {
       category: seed.category,
       withoutProtagonist: seed.withoutProtagonist,
       thread: thread ? { id: thread.id, description: thread.description } : null,
       causeEventIds: seed.causeEventIds,
     },
-    characters: characters.map((c) => ({ ...c, relation: relationLabel(c, persona) })),
+    characters: characters.map((c) => ({
+      ...c,
+      memories: c.memories.slice(-RECENT_NOTES),
+      relationship: { description: c.relationship.description, recentChanges: c.relationship.recentChanges.slice(-RECENT_NOTES) },
+      relation: relationLabel(c, persona),
+    })),
     bonds: state.bonds.filter((b) => seedIds.has(b.characterIds[0]) && seedIds.has(b.characterIds[1])),
     facts: state.facts,
     thisTurnAction: { eventId: action.eventId, summary: action.intent.summary, kind: action.intent.kind, level: action.level },
-    recentEvents: state.eventHistory.slice(-RECENT_EVENTS).map(({ id, title, summary, category, outcome }) => ({ id, title, summary, category, outcome })),
+    recentEvents: state.eventHistory.slice(-RECENT_EVENTS).map(({ id, title, summary }) => ({ id, title, summary })),
   });
-  return { system: WORLD_EVENT_SYSTEM, user: `# 現在の世界とタネ\n${user}\n\nタネに沿った出来事の候補を1〜2件、JSONで出力してください。` };
+  return { system: WORLD_EVENT_SYSTEM, user: `# 現在の世界とタネ\n${user}\n\nタネに沿った出来事を1件、JSONで出力してください。` };
 }
 
 /** 身近な人から作った人物なら、主人公との関係の区分 */
@@ -118,16 +115,14 @@ function relationLabel(c: Character, persona: UserPersona): string | null {
 
 // ───────── 描写（narrateTurn） ─────────
 
-const NARRATION_SYSTEM = `あなたは「WorldLine」の語り手です。プログラムが確定した1ターンの出来事を、主人公「あなた」を二人称にした物語として描写します。
-
-# 決まり
-- 次の順に描写する：主人公の行動と、その結果（action.level：成功・一部成功・失敗）→ 時間の経過（elapsedDays）→ 世界の出来事（worldEvent があれば）
-- 結果は action.level のとおりに書く。成功・失敗を書き換えない。新しい出来事や設定を足さない
-- respondedDecision があれば、それは前のターンで主人公が迫られていた決断。行動がそれへの応答なら応答として、関係がなければ「見送った」として描写する
-- worldEvent が主人公のいない場面（登場人物どうしのやり取り）なら、そのように描写する（主人公はまだ知らない）
-- 数値の変化（statChanges・trustChanges）は、数字ではなく様子で表す
-- 400〜600字程度。最後に、次の行動を考えたくなる余白を残す（選択肢は書かない）
-- 日本語で、地の文だけを書く（見出し・箇条書き・JSONは書かない）`;
+const NARRATION_SYSTEM = `あなたは「WorldLine」の語り手。プログラムが確定した1ターンを、主人公を「あなた」とする二人称の物語にする。
+- 順に描く：行動とその結果（action.level のとおり。書き換えない）→ 時間の経過（elapsedDays）→ 世界の出来事（worldEvent があれば）
+- 新しい出来事や設定を足さない
+- respondedDecision は前のターンの決断の問い。行動がそれへの応答なら応答として、関係なければ「見送った」として描く
+- worldEvent が主人公のいない場面なら、そのように描く（主人公はまだ知らない）
+- 数値の変化（statChanges・trustChanges）は数字でなく様子で表す
+- 300〜450字。最後に次の行動を考えたくなる余白を残す（選択肢は書かない）
+- 日本語の地の文だけ（見出し・箇条書き・JSONなし）`;
 
 export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): Prompt {
   const { persona, before, after, action, worldEvent, elapsedDays, choiceTaken, respondedDecision } = input;
@@ -170,17 +165,13 @@ export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): P
 
 // ───────── 選択肢（proposeChoices） ─────────
 
-const CHOICES_SYSTEM = `あなたは「WorldLine」の選択肢の作り手です。描写のあとに、主人公が次に取る行動の選択肢を2〜4件作ります。
-
+const CHOICES_SYSTEM = `あなたは「WorldLine」の選択肢の作り手。描写（narrative）のあと、主人公が次に取る行動の選択肢を3件作る。
 ${ACTION_KINDS}
-
-# 決まり
-- 「自分らしい」（persona_aligned：主人公の人物像に沿う）と「意外」（unexpected：普段ならしないが、ありえる）を両方混ぜる
-- 各選択肢に、その行動の形（intent）を付ける。相手は characters のID、事実は knownFacts のIDだけを使う（無ければ null）
-- pendingDecision があれば、すべての選択肢をその問いに答えるものにする（応じる・断る・別の形で応える、など）
-- label は主人公の行動として短く書く（100文字以内）。結果は書かない
-- id は英数字で、選択肢の中で重複させない
-- 文章は日本語`;
+- persona_aligned（人物像に沿う）と unexpected（普段しないが、ありえる）を両方混ぜる
+- 各選択肢に行動の形（intent）を付ける。相手は characters、事実は knownFacts のIDだけ（無ければ null）
+- pendingDecision があれば、すべての選択肢をその問いへの答えにする（応じる・断る・別の形で応える など）
+- label は主人公の行動を短く（結果は書かない）。id は英数字で重複させない
+- 日本語`;
 
 export function buildChoicesPrompt(input: { state: WorldState; persona: UserPersona; narrative: string }): Prompt {
   const { state, persona, narrative } = input;
@@ -194,7 +185,7 @@ export function buildChoicesPrompt(input: { state: WorldState; persona: UserPers
       currentGoals: state.protagonist.currentGoals,
       stats: state.protagonist.stats,
     },
-    characters: state.characters.map(publicCharacter),
+    characters: state.characters.map(({ id, name, role, trust }) => ({ id, name, role, trust })),
     knownFacts: knownFacts(state),
     pendingDecision: state.pendingDecision ? { question: state.pendingDecision.question } : null,
     narrative,

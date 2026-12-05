@@ -539,3 +539,21 @@ describe("主人公のいないタネ（withoutProtagonist）", () => {
     expect(schema.safeParse({ candidates: [{ ...base, requiresPlayerDecision: true, decisionQuestion: "話す？" }] }).success).toBe(false);
   });
 });
+
+describe("スキーマの大きさ（長いゲームでも増えすぎない）", () => {
+  it("causeEventIds に使えるIDは、直近の出来事とタネの原因だけ", async () => {
+    const { buildSimulationOutputSchema } = await import("./simulation-schema");
+    const s = sampleState();
+    for (let i = 3; i <= 40; i++) s.eventHistory.push({ id: `ev-${i}`, turn: i, at: s.currentDate, title: "t", summary: "s", category: "daily", causeEventIds: [], outcome: null });
+    const seed = { category: "relationship" as const, characterIds: ["npc-a"], threadId: null, causeEventIds: ["ev-1"], withoutProtagonist: false };
+    const schema = buildSimulationOutputSchema(s, samplePersona(), { seed });
+    const ok = (causeEventIds: string[]) =>
+      schema.safeParse({ candidates: [{ ...candidate({ id: "ev-x", category: "relationship", involvedCharacterIds: ["npc-a"], requiresPlayerDecision: false, decisionQuestion: null }), causeEventIds }] }).success;
+    expect(ok(["ev-40"])).toBe(true);
+    expect(ok(["ev-1"])).toBe(true);
+    expect(ok(["ev-10"])).toBe(false);
+    const { z } = await import("zod");
+    const json = JSON.stringify(z.toJSONSchema(schema));
+    expect(json).not.toContain('"ev-10"');
+  });
+});

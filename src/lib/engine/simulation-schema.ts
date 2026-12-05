@@ -22,7 +22,15 @@ export function buildSimulationOutputSchema(
   const openThreadIds = state.threads.filter((t) => !t.resolved && (!seed || t.id === seed.threadId)).map((t) => t.id);
 
   const characterId = idOf(characterIds);
-  const eventId = idOf(state.eventHistory.map((e) => e.id));
+  // 原因に使える出来事は、直近のものとタネの原因だけ（履歴は毎ターン増えるので、全部を列挙するとスキーマ＝入力トークンが増え続ける）
+  const historyIds = new Set(state.eventHistory.map((e) => e.id));
+  const causeIds = [
+    ...new Set([
+      ...state.eventHistory.slice(-RECENT_CAUSE_EVENTS).map((e) => e.id),
+      ...(seed?.causeEventIds ?? []).filter((id) => historyIds.has(id)),
+    ]),
+  ];
+  const eventId = idOf(causeIds);
   const factId = idOf(state.facts.map((f) => f.id));
   const openThreadId = idOf(openThreadIds);
   const personaFactId = idOf(persona.facts.filter((f) => f.status !== "rejected").map((f) => f.id));
@@ -96,6 +104,9 @@ export function buildSimulationOutputSchema(
 
   return z.object({ candidates: z.array(candidate).min(1).max(maxCandidates) });
 }
+
+/** 原因に使える直近の出来事の数（プロンプトの recentEvents より少し多め） */
+const RECENT_CAUSE_EVENTS = 8;
 
 function idOf(ids: string[]) {
   return ids.length > 0 ? z.enum(ids as [string, ...string[]]) : null;
