@@ -296,6 +296,14 @@ export type ActionIntent = z.infer<typeof ActionIntent>;
 export const ActionInterpretation = z.object({ intent: ActionIntent, feasible: z.boolean() });
 export type ActionInterpretation = z.infer<typeof ActionInterpretation>;
 
+/** 行動の結果（プログラムが抽選で決める。chance は成功確率、effects は結果の表から決めた効果） */
+export const ActionOutcome = z.object({
+  level: OutcomeLevel,
+  chance: z.number().min(0).max(1),
+  effects: z.array(WorldEffect),
+});
+export type ActionOutcome = z.infer<typeof ActionOutcome>;
+
 // ───────── 選択肢（LLM呼び出し②の出力の一部） ─────────
 
 export const Choice = z.object({
