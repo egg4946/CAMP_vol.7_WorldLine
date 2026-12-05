@@ -236,11 +236,11 @@ const INITIAL_WORLD_SYSTEM = `あなたは「WorldLine」の世界の作り手�
 ${ACTION_KINDS}
 - protagonist：出来事の直後の主人公（職業・所持金（扱わないなら null）・能力・今の目標）
 - people（身近な人）は、すでに登場人物としている。characters には入れない
-- characters：身近な人以外に必要な人物を1〜5人。ID は npc-1 から順。各人物は自分の目的（goals）を持つ
+- characters：身近な人以外の人物を必ず1〜5人（0人にしない）。ID は npc-1 から順に重複なく。各人物は自分の目的（goals）を持つ
 - facts：世界の事実（秘密を含む）を最大10件。ID は fact-1 から順。knownByProtagonist は主人公が知っているか。人物の knownFactIds は、その人が知っている事実のID
 - openingNarrative：導入文。400〜600字、主人公を「あなた」とする二人称。出来事が起きた朝から始め、選択肢は書かない。世界の法則（rules）を守る
-- choices：最初の選択肢を3件。persona_aligned と unexpected を混ぜる。intent の相手は people の id か npc-… の ID、事実は主人公が知っている fact-… の ID（無ければ null）
-- talk・reveal・help・confront は相手が必須。reveal は主人公が知っている事実も必須（label と intent を一致させる）
+- choices：最初の選択肢を3件。persona_aligned と unexpected を必ず1件以上ずつ含める。intent の相手は people の id か、作った npc-… の ID
+- talk・reveal・help・confront は相手が必須。reveal は、knownByProtagonist が true の事実の ID も必須。相手のいない行動は use_ability・work・rest・other にする（label と intent を一致させる）
 - 日本語`;
 
 export function buildInitialWorldPrompt(input: { persona: UserPersona; title: string; premise: string; rules: WorldRule[]; startDate: string }): Prompt {
