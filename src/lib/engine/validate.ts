@@ -140,8 +140,21 @@ export function validateCandidate(
           threads.set(effect.thread.id, { resolved: false });
         }
         break;
+      case "change_trust":
+        if (!characters.has(effect.characterId)) {
+          issues.push({ code: "UNKNOWN_CHARACTER", message: `登場人物 ${effect.characterId} は存在しない` });
+        }
+        break;
+      case "change_bond":
+        for (const id of effect.characterIds) {
+          if (!characters.has(id)) {
+            issues.push({ code: "UNKNOWN_CHARACTER", message: `登場人物 ${id} は存在しない` });
+          }
+        }
+        break;
       case "add_goal":
       case "remove_goal":
+      case "change_stat":
         break;
     }
   }

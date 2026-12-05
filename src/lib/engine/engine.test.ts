@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEvent } from "./apply";
+import { appendEvent, applyEffects, applyEvent } from "./apply";
 import { candidate, samplePersona, sampleState } from "./fixtures";
 import { SimulationOutput, WorldState, type EventCategory } from "./schema";
 import { computeScores, scoreCandidate, seededRng, selectEvent } from "./scoring";
@@ -333,5 +333,109 @@ describe("SimulationOutput schema", () => {
     const json = z.toJSONSchema(SimulationOutput) as { type: string; properties: Record<string, unknown> };
     expect(json.type).toBe("object");
     expect(json.properties).toHaveProperty("candidates");
+  });
+});
+
+describe("数値を変える効果", () => {
+  const AT = "2026-12-06T12:00:00+09:00";
+  const stamina = (s: WorldState) => s.protagonist.stats.stamina;
+  const trust = (s: WorldState, id: string) => s.characters.find((c) => c.id === id)?.trust;
+
+  it("change_stat は値を足し、0〜100に丸める", () => {
+    const state = sampleState();
+    state.protagonist.stats.stamina = 50;
+    expect(stamina(applyEffects(state, [{ type: "change_stat", stat: "stamina", delta: 10 }], "x"))).toBe(60);
+    state.protagonist.stats.stamina = 95;
+    expect(stamina(applyEffects(state, [{ type: "change_stat", stat: "stamina", delta: 10 }], "x"))).toBe(100);
+    state.protagonist.stats.stamina = 5;
+    expect(stamina(applyEffects(state, [{ type: "change_stat", stat: "stamina", delta: -10 }], "x"))).toBe(0);
+  });
+
+  it("小数の変化でも、結果は整数になる", () => {
+    const next = applyEffects(sampleState(), [{ type: "change_stat", stat: "morale", delta: 2.6 }], "x");
+    expect(Number.isInteger(next.protagonist.stats.morale)).toBe(true);
+    expect(() => WorldState.parse(next)).not.toThrow();
+  });
+
+  it("1つの効果で動く量は15まで", () => {
+    const state = sampleState();
+    state.protagonist.stats.stamina = 50;
+    expect(stamina(applyEffects(state, [{ type: "change_stat", stat: "stamina", delta: 40 }], "x"))).toBe(65);
+    expect(stamina(applyEffects(state, [{ type: "change_stat", stat: "stamina", delta: -40 }], "x"))).toBe(35);
+  });
+
+  it("同じ対象への変化は合計で15まで", () => {
+    const state = sampleState();
+    const next = applyEffects(
+      state,
+      [
+        { type: "change_trust", characterId: "npc-prof", delta: 10 },
+        { type: "change_trust", characterId: "npc-prof", delta: 10 },
+      ],
+      "x",
+    );
+    expect(trust(next, "npc-prof")).toBe(65);
+  });
+
+  it("change_trust は指定した人物だけを変える", () => {
+    const next = applyEffects(sampleState(), [{ type: "change_trust", characterId: "npc-a", delta: -5 }], "x");
+    expect(trust(next, "npc-a")).toBe(65);
+    expect(trust(next, "npc-prof")).toBe(50);
+  });
+
+  it("change_bond はIDの順番が逆でも同じ組を変え、組が無ければ初期値40から作る", () => {
+    const state = sampleState();
+    const reversed = applyEffects(state, [{ type: "change_bond", characterIds: ["npc-prof", "npc-a"], delta: 5 }], "x");
+    expect(reversed.bonds).toEqual([{ characterIds: ["npc-a", "npc-prof"], closeness: 45 }]);
+
+    state.characters.push({ ...state.characters[0], id: "npc-b", name: "友人B" });
+    const created = applyEffects(state, [{ type: "change_bond", characterIds: ["npc-b", "npc-a"], delta: 5 }], "x");
+    expect(created.bonds).toContainEqual({ characterIds: ["npc-a", "npc-b"], closeness: 45 });
+    expect(created.bonds).toHaveLength(2);
+  });
+
+  it("applyEffects はターン・日付・履歴を変えない。元の状態も変えない", () => {
+    const state = sampleState();
+    const next = applyEffects(state, [{ type: "change_stat", stat: "stamina", delta: 5 }], "x");
+    expect(next.turn).toBe(state.turn);
+    expect(next.currentDate).toBe(state.currentDate);
+    expect(next.eventHistory).toEqual(state.eventHistory);
+    expect(stamina(state)).toBe(60);
+  });
+
+  it("applyEffects の open_thread は、渡した出来事のIDを起点にする", () => {
+    const next = applyEffects(sampleState(), [{ type: "open_thread", thread: { id: "th-2", description: "謎" } }], "ev-9");
+    expect(next.threads.at(-1)).toEqual({ id: "th-2", description: "謎", originEventId: "ev-9", resolved: false });
+  });
+
+  it("appendEvent は履歴に記録を足すだけで、ターンと日付は変えない", () => {
+    const state = sampleState();
+    const record = { id: "action-t3", turn: 3, at: AT, title: "話す", summary: "友人Aと話した", category: "relationship" as const, causeEventIds: [], outcome: "success" as const };
+    const next = appendEvent(state, record);
+    expect(next.eventHistory.at(-1)).toEqual(record);
+    expect(next.turn).toBe(state.turn);
+    expect(next.currentDate).toBe(state.currentDate);
+    expect(state.eventHistory).toHaveLength(2);
+  });
+
+  it("applyEvent は今までどおりターンを1進め、数値を変える効果も適用し、記録の outcome は null", () => {
+    const next = applyEvent(
+      sampleState(),
+      candidate({ id: "ev-3", effects: [{ type: "change_stat", stat: "morale", delta: 40 }] }),
+      AT,
+    );
+    expect(next.turn).toBe(3);
+    expect(next.currentDate).toBe(AT);
+    expect(next.protagonist.stats.morale).toBe(70);
+    expect(next.eventHistory.at(-1)?.outcome).toBeNull();
+  });
+
+  it("validateCandidate：存在しない人物の change_trust / change_bond は UNKNOWN_CHARACTER", () => {
+    const codes = (effects: Parameters<typeof candidate>[0]["effects"]) =>
+      validateCandidate(sampleState(), samplePersona(), candidate({ effects })).map((i) => i.code);
+    expect(codes([{ type: "change_trust", characterId: "ghost", delta: 5 }])).toEqual(["UNKNOWN_CHARACTER"]);
+    expect(codes([{ type: "change_bond", characterIds: ["npc-a", "ghost"], delta: 5 }])).toEqual(["UNKNOWN_CHARACTER"]);
+    expect(codes([{ type: "change_bond", characterIds: ["npc-a", "npc-prof"], delta: 5 }])).toEqual([]);
+    expect(codes([{ type: "change_stat", stat: "mastery", delta: 5 }])).toEqual([]);
   });
 });

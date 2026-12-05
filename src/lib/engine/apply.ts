@@ -1,15 +1,40 @@
-import type { EventCandidate, WorldState } from "./schema";
+import { MAX_EFFECT_DELTA, type Bond, type EventCandidate, type EventRecord, type WorldEffect, type WorldState } from "./schema";
+
+/** 組が無いときの親しさ（WorldState.bonds の説明と同じ） */
+export const DEFAULT_CLOSENESS = 40;
+
+/** 0〜100の整数に丸める */
+export function clampScore(value: number): number {
+  return Math.min(100, Math.max(0, Math.round(value)));
+}
+
+function clampDelta(delta: number): number {
+  return Math.min(MAX_EFFECT_DELTA, Math.max(-MAX_EFFECT_DELTA, delta));
+}
+
+/** 親しさの組のID（辞書順で小さい方が先） */
+export function bondKey(a: string, b: string): [string, string] {
+  return a < b ? [a, b] : [b, a];
+}
 
 /**
- * 検証済みのイベントを世界状態に適用し、新しい状態を返す（元の状態は変更しない）。
- * 状態の変更は WorldEffect で許可されたものだけ。
+ * 効果を順に適用し、新しい状態を返す（元の状態は変更しない）。ターン・日付・履歴は変えない。
+ * 数値は0〜100の整数に丸め、1つの効果で動く量も、この呼び出しの中で同じ対象が動く量の合計も ±MAX_EFFECT_DELTA に収める。
+ * originEventId は、開いた伏線の起点になる出来事のID。
  */
-export function applyEvent(state: WorldState, event: EventCandidate, at: string): WorldState {
+export function applyEffects(state: WorldState, effects: WorldEffect[], originEventId: string): WorldState {
   const next = structuredClone(state);
-  const turn = state.turn + 1;
   const characterById = new Map(next.characters.map((c) => [c.id, c]));
+  // 同じ対象への変化の合計（この呼び出しの中だけ）
+  const moved = new Map<string, number>();
+  const allowedDelta = (key: string, delta: number): number => {
+    const before = moved.get(key) ?? 0;
+    const after = clampDelta(before + clampDelta(delta));
+    moved.set(key, after);
+    return after - before;
+  };
 
-  for (const effect of event.effects) {
+  for (const effect of effects) {
     switch (effect.type) {
       case "reveal_fact": {
         for (const id of effect.characterIds) {
@@ -43,17 +68,53 @@ export function applyEvent(state: WorldState, event: EventCandidate, at: string)
         characterById.get(effect.characterId)?.relationship.recentChanges.push(effect.change);
         break;
       case "open_thread":
-        next.threads.push({ ...effect.thread, originEventId: event.id, resolved: false });
+        next.threads.push({ ...effect.thread, originEventId, resolved: false });
         break;
       case "resolve_thread": {
         const thread = next.threads.find((t) => t.id === effect.threadId);
         if (thread) thread.resolved = true;
         break;
       }
+      case "change_stat": {
+        const stats = next.protagonist.stats;
+        stats[effect.stat] = clampScore(stats[effect.stat] + allowedDelta(`stat:${effect.stat}`, effect.delta));
+        break;
+      }
+      case "change_trust": {
+        const c = characterById.get(effect.characterId);
+        if (c) c.trust = clampScore(c.trust + allowedDelta(`trust:${c.id}`, effect.delta));
+        break;
+      }
+      case "change_bond": {
+        const [a, b] = bondKey(effect.characterIds[0], effect.characterIds[1]);
+        if (a === b || !characterById.has(a) || !characterById.has(b)) break;
+        let bond: Bond | undefined = next.bonds.find((x) => x.characterIds[0] === a && x.characterIds[1] === b);
+        if (!bond) {
+          bond = { characterIds: [a, b], closeness: DEFAULT_CLOSENESS };
+          next.bonds.push(bond);
+        }
+        bond.closeness = clampScore(bond.closeness + allowedDelta(`bond:${a}|${b}`, effect.delta));
+        break;
+      }
     }
   }
+  return next;
+}
 
-  next.eventHistory.push({
+/** 出来事の記録を履歴に足す（元の状態は変更しない）。ターンと日付は変えない */
+export function appendEvent(state: WorldState, record: EventRecord): WorldState {
+  const next = structuredClone(state);
+  next.eventHistory.push(structuredClone(record));
+  return next;
+}
+
+/**
+ * 検証済みのイベントを世界状態に適用し、ターンと日付を進めた新しい状態を返す（元の状態は変更しない）。
+ * 状態の変更は WorldEffect で許可されたものだけ。
+ */
+export function applyEvent(state: WorldState, event: EventCandidate, at: string): WorldState {
+  const turn = state.turn + 1;
+  const next = appendEvent(applyEffects(state, event.effects, event.id), {
     id: event.id,
     turn,
     at,
