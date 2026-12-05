@@ -70,6 +70,27 @@ GROQ_MODEL_ID=openai/gpt-oss-120b
 - `AI_REASONING_EFFORT=low`（gpt-oss）で、推論に使うトークンが大きく減る
 - プロンプトキャッシュに乗った入力（ログの「キャッシュ」）は上限に数えられない、とGroqは説明している。ただし gpt-oss-120b では、計測した範囲ではキャッシュに乗らなかった（0）
 
+### 1ターンの使用量（計測）
+
+`npm run try:turn` で、1ターンを固定の2ケースで動かして測る（設計書 6.9）。`.env` は `AI_REASONING_EFFORT=low`・`AI_STRUCTURED_MAX_TOKENS=2048`。
+
+```powershell
+npm run try:turn -- normal 3 65   # ふつう：選択肢から・世界の出来事なし。各ターンの間を65秒あける
+npm run try:turn -- heavy 3 65    # いちばん重い：自由入力・世界の出来事あり
+npm run try:turn -- streak        # 間をあけずに交互に続け、最初の429で止める
+```
+
+- 呼び出しごとに「1回目」「作り直しを含む合計」「不明（429などで返らなかった）」の使用量・作り直しの回数・所要時間が出る。429ならログの利用上限の数字（`要求`）も出る
+- 目安：`normal` は1ターン約2,500〜3,000、`heavy` は約6,000以下。超えたら、どの呼び出しが重いかを記録し、プロンプトに入れる情報を減らす
+
+| ケース | 1ターンの使用量（1回目の合計） | 429 | 所要時間 |
+|---|---|---|---|
+| normal | 未計測 | 未計測 | 未計測 |
+| heavy | 未計測 | 未計測 | 未計測 |
+| streak（続けて遊べたターン数） | — | 未計測 | — |
+
+（2026-12-05：`runTurn` を実装した環境に `GROQ_API_KEY` が無かったため、Groqでは未計測。`AI_PROVIDER=mock` では3ケースとも最後まで進むことを確認済み）
+
 ## ホスト：公開する
 
 > **`tunnel` は、[vps-setup.md](vps-setup.md) の確認をすべて終えてから使う。**
@@ -117,7 +138,8 @@ LM Studioでは `AI_STRUCTURED_STRICT` の既定が `false`（スキーマの記
 
 1. `npm run dev`（本番は `npm run build && npm run start`）のあと、`/api/system/health` が `"aiProvider":"lmstudio"`・`"llm":"READY"`
 2. `npm run try:simulation -- 3` で3回とも「採用」が出る
-3. 画面から1ゲームを通して遊び、物語に思考部分が混ざらないこと
+3. `npm run try:turn -- normal` と `npm run try:turn -- heavy` が最後まで進み、表示される描写の先頭に思考部分（`<think>` など）が混ざらないこと
+4. 画面から1ゲームを通して遊び、物語に思考部分が混ざらないこと
 
 戻すときは `AI_PROVIDER=groq` にしてサーバーを再起動する。
 

@@ -45,7 +45,7 @@ src/
     ai/chat-completions.ts  OpenAI互換APIとの通信（1回の要求・SSE）
     ai/json-schema.ts   zod → 生成用のJSON Schema（Groqのstrict向けの変換）
     ai/config.ts        AIの設定（プロバイダーごとの接続先）
-    simulation/         プロンプト
+    simulation/         プロンプト（prompts.ts）と1ターンの組み立て（turn.ts の runTurn）
     db.ts               Prisma Client
 prisma/                 DBスキーマとマイグレーション
 docs/openapi.json       生成物（手で編集しない）
@@ -56,7 +56,8 @@ docs/openapi.json       生成物（手で編集しない）
 
 ## 1ターンの流れ（advanceWorldNode）
 
-詳しくは [設計書](superpowers/specs/2026-12-03-action-driven-turn-design.md)（5章）。実装は [実装計画](superpowers/plans/2026-12-03-action-driven-turn.md) で進める（2026-12-03時点では契約だけが新しい形で、ロジックは未実装）。
+詳しくは [設計書](superpowers/specs/2026-12-03-action-driven-turn-design.md)（5章）。1〜6は `runTurn`（`src/server/simulation/turn.ts`）が組み立てる（[実装計画](superpowers/plans/2026-12-03-action-driven-turn.md)。実装済み）。0と7（開始前の確認・保存・`done`）はAPIの実装が受け持つ。
+実機で1ターンを試すときは `npm run try:turn -- normal`（ふつうのターン）・`-- heavy`（いちばん重いターン）・`-- streak`（続けて何ターン遊べるか）。
 
 ```
 0. 入力の検証（契約）・持ち主・世界線と親ターン・選択肢・requestId の重複を確認（ストリームを始める前）
