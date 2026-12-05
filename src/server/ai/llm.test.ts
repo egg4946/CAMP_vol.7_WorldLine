@@ -64,21 +64,34 @@ describe("LlmWorldLineAi（人物像・世界線）", () => {
     expect(sentBody(fetchMock).response_format?.type).toBe("json_schema");
   });
 
-  it("createInitialWorld：作られなかった枠を指す選択肢を直して返し、InitialWorldOutput を通る", async () => {
-    const intent = { kind: "talk", targetCharacterId: "npc-3", factId: null, approach: "normal", summary: "話す" };
-    const { ai, fetchMock } = aiReturning({
+  const initialOutput = (overrides: Record<string, unknown> = {}) => {
+    const intent = { kind: "talk", targetCharacterId: "npc-1", factId: null, approach: "normal", summary: "話す" };
+    const teacher = { id: "npc-1", name: "先生", role: "先生", goals: [], knownFactIds: ["fact-1"], memories: [], relationship: { description: "担当", recentChanges: [] } };
+    return {
       protagonist: { occupation: "大学生", money: null, abilities: ["時間停止"], currentGoals: [] },
-      characters: [{ id: "npc-1", name: "先生", role: "先生", goals: [], knownFactIds: ["fact-1"], memories: [], relationship: { description: "担当", recentChanges: [] } }],
+      characters: [teacher],
       facts: [{ id: "fact-1", content: "主人公は時間を止められる", knownByProtagonist: true }],
       openingNarrative: "朝だった。",
       choices: [
-        { id: "c1", label: "誰かと話す", kind: "persona_aligned", intent },
+        { id: "c1", label: "先生と話す", kind: "persona_aligned", intent },
         { id: "c2", label: "タクに打ち明ける", kind: "unexpected", intent: { ...intent, kind: "reveal", targetCharacterId: "p-p-1", factId: "fact-1" } },
+        { id: "c3", label: "誰かと話す", kind: "unexpected", intent: { ...intent, targetCharacterId: "npc-3" } },
       ],
-    });
+      ...overrides,
+    };
+  };
+
+  it("createInitialWorld：作られなかった枠を指す選択肢は文言ごと捨てて返し、InitialWorldOutput を通る", async () => {
+    const { ai, fetchMock } = aiReturning(initialOutput());
     const out = InitialWorldOutput.parse(await ai.createInitialWorld(setup));
-    expect(out.choices[0].intent).toMatchObject({ kind: "other", targetCharacterId: null });
-    expect(out.choices[1].intent).toMatchObject({ kind: "reveal", targetCharacterId: "p-p-1", factId: "fact-1" });
+    expect(out.choices.map((c) => c.label)).toEqual(["先生と話す", "タクに打ち明ける"]);
     expect(sentBody(fetchMock).response_format?.type).toBe("json_schema");
+  });
+
+  it("createInitialWorld：同じIDの人物がいる出力は使わない（作り直しても直らなければ AI_INVALID_OUTPUT）", async () => {
+    const twin = { ...initialOutput().characters[0], name: "友人" };
+    const { ai } = aiReturning(initialOutput({ characters: [...initialOutput().characters, twin] }));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await expect(ai.createInitialWorld(setup)).rejects.toMatchObject({ code: "AI_INVALID_OUTPUT" });
   });
 });

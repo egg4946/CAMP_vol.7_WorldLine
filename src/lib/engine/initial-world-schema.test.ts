@@ -59,7 +59,8 @@ describe("buildInitialWorldSchema", () => {
 
   it("選択肢の相手は、身近な人の登場人物ID・npc 枠・null を受け付け、それ以外（ghost）は受け付けない", () => {
     const withTarget = (targetCharacterId: string | null) =>
-      schema.safeParse(output({ choices: [output().choices[0], { ...output().choices[1], intent: intent({ targetCharacterId }) }] })).success;
+      // 列挙の検査だけを見るため、使える選択肢を2件残したうえで3件目の相手を変える
+      schema.safeParse(output({ choices: [...output().choices, { ...output().choices[1], id: "c3", intent: intent({ targetCharacterId }) }] })).success;
     expect(withTarget("p-p-2")).toBe(true);
     expect(withTarget("npc-5")).toBe(true);
     expect(withTarget(null)).toBe(true);
@@ -73,80 +74,70 @@ describe("buildInitialWorldSchema", () => {
   });
 });
 
-describe("sanitizeInitialWorld", () => {
-  it("同じIDの人物・事実の2回目以降を捨てる", () => {
+describe("buildInitialWorldSchema：作り直しに回す出力（生成時の検証）", () => {
+  const schema = buildInitialWorldSchema(persona);
+
+  it("同じIDの人物・事実が2回あれば受け付けない（どちらを指すか分からず、選択肢の相手がすり替わるため）", () => {
     const o = output();
-    const fixed = sanitizeInitialWorld(
-      {
-        ...o,
-        characters: [...o.characters, { ...o.characters[0], name: "二人目" }],
-        facts: [...o.facts, { ...o.facts[0], content: "二つ目" }],
-      },
-      persona,
-    );
-    expect(fixed.characters.map((c) => c.name)).toEqual(["先生"]);
-    expect(fixed.facts.map((f) => f.content)).toEqual(["主人公は時間を止められる", "先生は何かを知っている"]);
+    expect(schema.safeParse({ ...o, characters: [...o.characters, { ...o.characters[0], name: "友人" }] }).success).toBe(false);
+    expect(schema.safeParse({ ...o, facts: [...o.facts, { ...o.facts[0], content: "別の事実" }] }).success).toBe(false);
   });
 
+  it("参照が使える選択肢が2件未満なら受け付けない", () => {
+    const o = output();
+    const broken = { ...o.choices[1], id: "c3", intent: intent({ kind: "reveal", targetCharacterId: "p-p-1", factId: "fact-2" }) };
+    expect(schema.safeParse({ ...o, choices: [o.choices[0], broken] }).success).toBe(false);
+    expect(schema.safeParse({ ...o, choices: [o.choices[0], { ...o.choices[0], id: "c2", intent: intent({ targetCharacterId: "npc-4" }) }] }).success).toBe(false);
+    expect(schema.safeParse({ ...o, choices: [...o.choices, broken] }).success).toBe(true);
+  });
+});
+
+describe("sanitizeInitialWorld", () => {
   it("knownFactIds から作られなかった事実を捨てる", () => {
     const o = output();
     const fixed = sanitizeInitialWorld({ ...o, characters: [{ ...o.characters[0], knownFactIds: ["fact-1", "fact-9"] }] }, persona);
     expect(fixed.characters[0].knownFactIds).toEqual(["fact-1"]);
   });
 
-  it("作られなかった枠を指す相手は null、人に向けた行動で相手も事実も無くなれば kind は other", () => {
+  it("参照が使えない選択肢（作られなかった枠・作られていない事実・主人公が知らない事実）は、文言ごと捨てる（表示と行動をずらさない）", () => {
     const o = output();
     const fixed = sanitizeInitialWorld(
       {
         ...o,
         choices: [
-          { ...o.choices[0], intent: intent({ targetCharacterId: "npc-3" }) },
-          { ...o.choices[1], intent: intent({ kind: "use_ability", targetCharacterId: "npc-4" }) },
+          ...o.choices,
+          { id: "c3", label: "誰かに話す", kind: "persona_aligned", intent: intent({ targetCharacterId: "npc-3" }) },
+          { id: "c4", label: "タクに秘密を明かす", kind: "unexpected", intent: intent({ kind: "reveal", targetCharacterId: "p-p-1", factId: "fact-2" }) },
+          { id: "c5", label: "ミナに話す", kind: "unexpected", intent: intent({ kind: "reveal", targetCharacterId: "p-p-2", factId: "fact-7" }) },
         ],
       },
       persona,
     );
-    expect(fixed.choices[0].intent).toMatchObject({ kind: "other", targetCharacterId: null, factId: null });
-    expect(fixed.choices[1].intent).toMatchObject({ kind: "use_ability", targetCharacterId: null });
-  });
-
-  it("作られていない事実・主人公が知らない事実を指す factId は null", () => {
-    const o = output();
-    const fixed = sanitizeInitialWorld(
-      {
-        ...o,
-        choices: [
-          { ...o.choices[0], intent: intent({ kind: "reveal", factId: "fact-2" }) },
-          { ...o.choices[1], intent: intent({ kind: "reveal", targetCharacterId: "p-p-1", factId: "fact-7" }) },
-        ],
-      },
-      persona,
-    );
-    expect(fixed.choices.map((c) => c.intent.factId)).toEqual([null, null]);
-    // 相手は残っているので、行動の種類はそのまま
-    expect(fixed.choices.map((c) => c.intent.kind)).toEqual(["reveal", "reveal"]);
+    expect(fixed.choices.map((c) => c.id)).toEqual(["c1", "c2"]);
+    expect(fixed.choices).toEqual(o.choices);
   });
 
   it("直したあとの出力は InitialWorldOutput を通り、buildInitialWorld のあと全選択肢の intent が validateIntent に問題なし", () => {
     const o = output();
     const messy: InitialWorldResult = {
       ...o,
-      characters: [...o.characters, { ...o.characters[0] }],
       choices: [
         { ...o.choices[0], intent: intent({ targetCharacterId: "npc-2", factId: "fact-2" }) },
         o.choices[1],
-        { id: "c3", label: "ミナと話す", kind: "persona_aligned", intent: intent({ targetCharacterId: "p-p-2", factId: "fact-10" }) },
+        { id: "c3", label: "ミナと話す", kind: "persona_aligned", intent: intent({ targetCharacterId: "p-p-2" }) },
       ],
     };
     const fixed = InitialWorldOutput.parse(sanitizeInitialWorld(messy, persona));
+    expect(fixed.choices.map((c) => c.id)).toEqual(["c2", "c3"]);
     const { state, choices } = buildInitialWorld(fixed, setup);
     for (const c of choices) expect(validateIntent(c.intent, state), c.id).toEqual([]);
   });
 
   it("元の出力を変えない", () => {
-    const o = output({ choices: [output().choices[0], { ...output().choices[1], intent: intent({ targetCharacterId: "npc-5" }) }] });
+    const o = output({ choices: [...output().choices, { ...output().choices[1], id: "c3", intent: intent({ targetCharacterId: "npc-5" }) }] });
     const before = structuredClone(o);
     sanitizeInitialWorld(o, persona);
     expect(o).toEqual(before);
   });
 });
+
