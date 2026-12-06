@@ -1,14 +1,17 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { DotGothic16, Noto_Sans_JP } from "next/font/google";
+import { ConsentProvider } from "@/components/consent/consent-provider";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+// 見出し・数値・ターン表示・ボタンはドット文字、本文は読みやすい日本語の文字（設計書 6.1）
+const dotGothic = DotGothic16({
+  variable: "--font-dotgothic",
+  weight: "400",
   subsets: ["latin"],
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const notoSansJp = Noto_Sans_JP({
+  variable: "--font-noto-sans-jp",
   subsets: ["latin"],
 });
 
@@ -19,11 +22,10 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html
-      lang="ja"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
-    >
-      <body className="min-h-full flex flex-col">{children}</body>
+    <html lang="ja" className={`${dotGothic.variable} ${notoSansJp.variable} h-full antialiased`}>
+      <body className="min-h-full flex flex-col">
+        <ConsentProvider>{children}</ConsentProvider>
+      </body>
     </html>
   );
 }
