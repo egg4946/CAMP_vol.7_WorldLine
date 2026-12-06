@@ -3,7 +3,7 @@ import { ApiClientError } from "@/lib/api/client";
 import { memoryStore } from "@/lib/browser-storage";
 import { ConsentMissingError } from "@/lib/errors/consent-missing";
 import type { TurnStreamEvent, WorldNode } from "@/lib/screen-api";
-import { applyEvent, initialView, IN_PROGRESS_RETRY_DELAY_MS, runAdvance } from "./advance";
+import { applyEvent, initialView, IN_PROGRESS_RETRY_DELAY_MS, runAdvance, type AdvanceView } from "./advance";
 import { loadPending, newPending, savePending, type PendingAdvance } from "./pending";
 
 type Input = { worldId: string; nodeId: string; body: unknown };
@@ -44,13 +44,15 @@ function pending(): PendingAdvance {
 }
 
 function deps(stream: ReturnType<typeof fakeStream>["stream"], overrides: Partial<Parameters<typeof runAdvance>[1]> = {}) {
-  return { stream, sleep: vi.fn(async () => {}), canSend: () => true, onView: vi.fn(), ...overrides };
+  const sleep = vi.fn(async (ms: number) => void ms);
+  const onView = vi.fn((v: AdvanceView) => void v);
+  return { sleep, onView, deps: { stream, sleep, canSend: () => true, onView, ...overrides } };
 }
 
 describe("runAdvance", () => {
   it("REQUEST_IN_PROGRESS が2回のあと成功 → 3回送り、3回とも body が完全に同じ", async () => {
     const { stream, inputs } = fakeStream([inProgress(), inProgress(), OK]);
-    const view = await runAdvance(pending(), deps(stream));
+    const view = await runAdvance(pending(), deps(stream).deps);
     expect(view.phase).toBe("done");
     expect(view.node).toBe(node);
     expect(inputs).toHaveLength(3);
@@ -62,7 +64,7 @@ describe("runAdvance", () => {
   it("REQUEST_IN_PROGRESS が6回続く → 5回送り直したあと failed、sleep は 2500ms で5回", async () => {
     const { stream, inputs } = fakeStream(Array.from({ length: 6 }, inProgress));
     const d = deps(stream);
-    const view = await runAdvance(pending(), d);
+    const view = await runAdvance(pending(), d.deps);
     expect(view.phase).toBe("failed");
     expect((view.error as ApiClientError).code).toBe("REQUEST_IN_PROGRESS");
     expect(inputs).toHaveLength(6);
@@ -73,7 +75,7 @@ describe("runAdvance", () => {
 
   it("REQUEST_IN_PROGRESS の待ちのあと canSend が false → 送り直さず、failed で ConsentMissingError", async () => {
     const { stream, inputs } = fakeStream([inProgress(), OK]);
-    const view = await runAdvance(pending(), deps(stream, { canSend: () => false }));
+    const view = await runAdvance(pending(), deps(stream, { canSend: () => false }).deps);
     expect(inputs).toHaveLength(1);
     expect(view.phase).toBe("failed");
     expect(view.error).toBeInstanceOf(ConsentMissingError);
@@ -83,7 +85,7 @@ describe("runAdvance", () => {
     const controller = new AbortController();
     const { stream, inputs } = fakeStream([inProgress(), OK]);
     const canSend = vi.fn(() => true);
-    const run = runAdvance(pending(), deps(stream, { signal: controller.signal, canSend, sleep: async () => controller.abort() }));
+    const run = runAdvance(pending(), deps(stream, { signal: controller.signal, canSend, sleep: async () => controller.abort() }).deps);
     await expect(run).rejects.toMatchObject({ name: "AbortError" });
     expect(canSend).not.toHaveBeenCalled();
     expect(inputs).toHaveLength(1);
@@ -93,7 +95,7 @@ describe("runAdvance", () => {
     const { stream, inputs } = fakeStream([
       { events: OK.slice(0, 3), thenThrow: new ApiClientError("STREAM_INTERRUPTED", "切れた", null) },
     ]);
-    const view = await runAdvance(pending(), deps(stream));
+    const view = await runAdvance(pending(), deps(stream).deps);
     expect(view.phase).toBe("failed");
     expect(view.text).toBe("");
     expect(view.outcome).toBeNull();
@@ -104,7 +106,7 @@ describe("runAdvance", () => {
     const { stream } = fakeStream([
       [OK[0], OK[1], { type: "narrative_delta", text: "途中" }, { type: "error", error: { code: "AI_BUSY", message: "混雑" } }],
     ]);
-    const view = await runAdvance(pending(), deps(stream));
+    const view = await runAdvance(pending(), deps(stream).deps);
     expect(view.phase).toBe("failed");
     expect(view.text).toBe("");
     expect(view.outcome).toBeNull();
@@ -123,7 +125,7 @@ describe("runAdvance", () => {
     for (let i = 0; i < 3; i++) {
       const loaded = loadPending(store, "w1", "n1");
       if (!loaded) throw new Error("一式が無い");
-      await runAdvance(loaded, deps(stream));
+      await runAdvance(loaded, deps(stream).deps);
     }
     expect(inputs).toHaveLength(3);
     expect(inputs[1].body).toEqual(inputs[0].body);
@@ -132,13 +134,13 @@ describe("runAdvance", () => {
 
   it("AbortError はそのまま投げる", async () => {
     const { stream } = fakeStream([new DOMException("止めた", "AbortError")]);
-    await expect(runAdvance(pending(), deps(stream))).rejects.toMatchObject({ name: "AbortError" });
+    await expect(runAdvance(pending(), deps(stream).deps)).rejects.toMatchObject({ name: "AbortError" });
   });
 
   it("届いたイベントごとに onView を呼ぶ", async () => {
     const { stream } = fakeStream([OK]);
     const d = deps(stream);
-    await runAdvance(pending(), d);
+    await runAdvance(pending(), d.deps);
     expect(d.onView.mock.calls.length).toBeGreaterThanOrEqual(OK.length);
     expect(d.onView.mock.calls.at(-1)?.[0].phase).toBe("done");
   });
