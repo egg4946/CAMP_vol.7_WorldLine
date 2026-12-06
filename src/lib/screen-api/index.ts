@@ -97,11 +97,14 @@ export function createScreenApi(deps: ScreenApiDeps) {
     return result;
   }
 
-  /** 固定データの経路：そのAPI向けの偽のエラーを1回分取り出し、待ってから動かす */
+  /**
+   * 固定データの経路：待ってから、そのAPI向けの偽のエラーを1回分取り出して動かす。
+   * 中断された呼び出しは偽のエラーを取り出さない（開発時の Strict Mode で捨てられる読み込みが消費しないように）
+   */
   async function fake<T>(endpointId: EndpointId, signal: AbortSignal | undefined, waitMs: number, run: () => T | Promise<T>): Promise<T> {
-    const code = takeFakeError(session, endpointId);
     await deps.sleep(waitMs);
     signal?.throwIfAborted();
+    const code = takeFakeError(session, endpointId);
     const afterCreate = code !== null && CREATE_ENDPOINTS.has(endpointId) && AFTER_CREATE_CODES.has(code);
     if (code !== null && !afterCreate) throw fakeErrorOf(code);
     const result = await run();
@@ -262,6 +265,7 @@ export function createScreenApi(deps: ScreenApiDeps) {
         yield* real.streamApi(endpoints.advanceWorldNode, { params: { worldId: input.worldId, nodeId: input.nodeId }, body: input.body, signal });
         return;
       }
+      signal?.throwIfAborted();
       const fakeError = takeFakeError(session, "advanceWorldNode");
       for await (const event of fakeAdvance({ session, sleep: deps.sleep, now, signal, fakeError }, input)) {
         yield TurnStreamEventSchema.parse(event);

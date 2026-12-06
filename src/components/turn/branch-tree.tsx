@@ -112,12 +112,13 @@ export function BranchTree({
         <div className="flex flex-wrap items-center gap-2 rounded-md bg-muted/40 px-3 py-2 text-sm" aria-live="polite">
           <span className="font-dot">ターン{turnOf.get(focused.id)}</span>
           <span className="text-muted-foreground">{focused.date}</span>
-          <span className="min-w-0 flex-1 truncate">{focused.label}</span>
           {!canHover && (
-            <Button size="sm" className="font-dot" onClick={() => onOpen(focused.id)}>
+            <Button size="sm" className="ml-auto font-dot" onClick={() => onOpen(focused.id)}>
               このターンを開く
             </Button>
           )}
+          {/* 狭い欄でも説明を切らないように、説明は1行を使う */}
+          <span className="basis-full break-words">{focused.label}</span>
         </div>
       )}
 

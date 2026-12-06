@@ -127,6 +127,26 @@ describe("窓口", () => {
     expect(ctx.realCall).not.toHaveBeenCalled();
   });
 
+  it("中断された呼び出しは偽のエラーを使わない（開発時の Strict Mode で捨てられた読み込みが消費しない）", async () => {
+    const ctx = setupApi();
+    ctx.fakeError("?fake-error=AI_BUSY&fake-error-endpoint=getCurrentPersona");
+    const controller = new AbortController();
+    controller.abort();
+    await expect(ctx.api.getCurrentPersona(controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    await expect(ctx.api.getCurrentPersona()).rejects.toMatchObject({ code: "AI_BUSY" });
+  });
+
+  it("中断された進める呼び出しも偽のエラーを使わない", async () => {
+    const ctx = setupApi();
+    ctx.fakeError("?fake-error=AI_BUSY&fake-error-endpoint=advanceWorldNode");
+    const controller = new AbortController();
+    controller.abort();
+    const input = { worldId: "w", nodeId: "n", body: { requestId: crypto.randomUUID(), action: { type: "choice" as const, choiceId: "c" }, timeSkip: "day" as const } };
+    const result = await collect(ctx.api.advanceWorldNode(input, controller.signal));
+    expect(result.error).toMatchObject({ name: "AbortError" });
+    expect(ctx.session.get("wl.fake.errors")).not.toBeNull();
+  });
+
   it("偽のエラーは本物の経路では使わない", async () => {
     const ctx = setupApi({ available: P_IDS, callApi: realP() });
     ctx.fakeError("?fake-error=AI_BUSY&fake-error-endpoint=getCurrentPersona");
