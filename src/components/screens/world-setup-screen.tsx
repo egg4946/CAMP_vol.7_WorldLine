@@ -28,7 +28,8 @@ type Phase =
   | { kind: "failed"; error: unknown; place: "persona" | "other" }
   | { kind: "editing" };
 
-type Unknown = { kind: "checking" } | { kind: "listed"; candidates: WorldSummary[] };
+/** readFailed：一覧そのものが読めなかった（候補が無いとは言えない） */
+type Unknown = { kind: "checking" } | { kind: "listed"; candidates: WorldSummary[]; readFailed: boolean };
 
 function isAbort(error: unknown) {
   return error instanceof DOMException && error.name === "AbortError";
@@ -55,10 +56,11 @@ export function WorldSetupScreen() {
   const sentAt = useRef<Date | null>(null);
 
   const propose = useCallback(
-    async (p: Persona, chosen: string) => {
+    async (p: Persona, chosen: string, signal?: AbortSignal) => {
       setPhase({ kind: "proposing" });
       try {
-        const result = await consentedCall("createWorldSetup", () => createWorldSetup({ personaId: p.id, premise: chosen }));
+        // 画面を離れたら止める（戻ったときに、終わっていない提案をもう一度頼まない）
+        const result = await consentedCall("createWorldSetup", () => createWorldSetup({ personaId: p.id, premise: chosen }, signal));
         if (result === "declined") return setPhase({ kind: "declined" });
         const next = draftFromProposal(chosen, result);
         writeJson(sessionStore(), SETUP_DRAFT_KEY, next);
@@ -74,14 +76,26 @@ export function WorldSetupScreen() {
   // 人物像を読み、下書きが無ければ提案を作る
   useEffect(() => {
     const controller = new AbortController();
-    void getCurrentPersona(controller.signal)
+    void Promise.resolve()
+      .then(() => {
+        // Next.js は離れたページを隠して状態を残す（Activity）。戻ってきたら「もしも」と下書きを sessionStorage から読み直し、
+        // 前の作成の結果やエラーを消す（作成済みの古い下書きから、もう一度作れてしまわないように）
+        const chosen = sessionStore().get(PREMISE_KEY);
+        setPremise(chosen);
+        setDraft(readDraft(chosen));
+        setPhase({ kind: "persona" });
+        setErrors({});
+        setCreateError(null);
+        setUnknown(null);
+        return getCurrentPersona(controller.signal);
+      })
       .then((p) => {
         if (controller.signal.aborted) return;
         setPersona(p);
         const chosen = sessionStore().get(PREMISE_KEY);
         if (chosen === null) return setPhase({ kind: "pick" });
         if (readDraft(chosen)) return setPhase({ kind: "editing" });
-        return propose(p, chosen);
+        return propose(p, chosen, controller.signal);
       })
       .catch((error: unknown) => {
         if (!isAbort(error)) setPhase({ kind: "failed", error, place: "persona" });
@@ -116,9 +130,9 @@ export function WorldSetupScreen() {
     setUnknown({ kind: "checking" });
     try {
       const { worlds } = await listWorlds();
-      setUnknown({ kind: "listed", candidates: worldCandidates(worlds, sentAt.current ?? new Date()) });
+      setUnknown({ kind: "listed", candidates: worldCandidates(worlds, sentAt.current ?? new Date()), readFailed: false });
     } catch {
-      setUnknown({ kind: "listed", candidates: [] });
+      setUnknown({ kind: "listed", candidates: [], readFailed: true });
     }
   };
 
@@ -138,6 +152,9 @@ export function WorldSetupScreen() {
       if (result === "declined") return;
       sessionStore().remove(SETUP_DRAFT_KEY);
       sessionStore().remove(PREMISE_KEY);
+      // 作成済みの下書きを画面に残さない（戻ったときに同じ世界線をもう一度作れないように）
+      setDraft(null);
+      setPhase({ kind: "persona" });
       router.push(`/worlds/${result.id}/nodes/${result.rootNodeId}`);
     } catch (error) {
       if (isAbort(error)) return;
@@ -295,6 +312,8 @@ export function WorldSetupScreen() {
                       ))}
                     </ul>
                   </div>
+                ) : unknown.readFailed ? (
+                  <p className="text-sm text-muted-foreground">世界線の一覧を読めませんでした。少し待ってから読み直してください。</p>
                 ) : (
                   <p className="text-sm text-muted-foreground">まだ一覧に出ていません。少し待ってから読み直してください。</p>
                 )}

@@ -3,13 +3,15 @@
  * 自動で再送も、自動で開くこともしない。候補を並べて、利用者が選ぶ。
  */
 import { ApiClientError } from "@/lib/api/client";
-import type { Persona, PersonaFact, WorldSummary } from "@/lib/screen-api";
+import { ScreenApiUnavailableError, type Persona, type PersonaFact, type WorldSummary } from "@/lib/screen-api";
 
 /** 端末とサーバーの時計のずれを見込んで、候補を広げる幅（自動では開かないので広げても害が無い） */
 export const CANDIDATE_CLOCK_MARGIN_MS = 120_000;
 
 export function isUnknownCreationResult(error: unknown): boolean {
   if (error instanceof DOMException && error.name === "AbortError") return false;
+  // 準備中は送る前に止めているので、結果不明ではない（「準備中」と出す）
+  if (error instanceof ScreenApiUnavailableError) return false;
   if (!(error instanceof ApiClientError)) return true;
   return error.code === "NETWORK_ERROR" || error.code === "INVALID_RESPONSE" || error.code === "INTERNAL_ERROR";
 }

@@ -42,11 +42,12 @@ export function MeScreen() {
   const [inferError, setInferError] = useState<unknown>(null);
 
   const runInfer = useCallback(
-    async (personaId: string) => {
+    async (personaId: string, signal?: AbortSignal) => {
       setInferError(null);
       setInferring(true);
       try {
-        const result = await consentedCall("inferPersonaFacts", () => inferPersonaFacts(personaId));
+        // 画面を離れたら止める（戻ったときに、終わっていない推測と二重にならないように）
+        const result = await consentedCall("inferPersonaFacts", () => inferPersonaFacts(personaId, signal));
         if (result === "declined") return setInferDeclined(true);
         setInferDeclined(false);
         setPersona(result);
@@ -66,7 +67,7 @@ export function MeScreen() {
         setPersona(p);
         setLoadError(null);
         // AIの推測が1つも無ければ、来たときに推測する（同意が無ければ、ここで同意を求める）
-        if (!p.facts.some((f) => f.source === "ai_inference") && !signal?.aborted) await runInfer(p.id);
+        if (!p.facts.some((f) => f.source === "ai_inference") && !signal?.aborted) await runInfer(p.id, signal);
       } catch (error) {
         if (!isAbort(error)) setLoadError(error);
       }

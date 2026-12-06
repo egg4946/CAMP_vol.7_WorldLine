@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiClientError, type ApiClientErrorCode } from "@/lib/api/client";
-import type { Persona, WorldSummary } from "@/lib/screen-api";
+import { ScreenApiUnavailableError, type Persona, type WorldSummary } from "@/lib/screen-api";
 import { CANDIDATE_CLOCK_MARGIN_MS, factCandidates, isUnknownCreationResult, worldCandidates } from "./creation";
 
 const SENT_AT = new Date("2026-12-06T10:00:00.000Z");
@@ -56,7 +56,15 @@ describe("isUnknownCreationResult", () => {
     for (const code of ["AI_BUSY", "VALIDATION_ERROR", "NOT_FOUND", "INVALID_REQUEST"] as const) expect(isUnknownCreationResult(err(code))).toBe(false);
   });
 
-  it("ApiClientError 以外は false（中断など）", () => {
+  it("中断（AbortError）は false", () => {
     expect(isUnknownCreationResult(new DOMException("x", "AbortError"))).toBe(false);
+  });
+
+  it("準備中（ScreenApiUnavailableError）は送っていないので false", () => {
+    expect(isUnknownCreationResult(new ScreenApiUnavailableError())).toBe(false);
+  });
+
+  it("ApiClientError 以外の想定外のエラーは true（契約違反と同じ扱い）", () => {
+    expect(isUnknownCreationResult(new TypeError("x"))).toBe(true);
   });
 });
