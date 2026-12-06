@@ -1,0 +1,151 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import type { WorldNodeSummary } from "@/lib/screen-api";
+import { buildTreeLayout, latestNodeIdOf } from "@/lib/turn/tree";
+import { cn } from "@/lib/utils";
+
+const CELL_X = 40;
+const CELL_Y = 28;
+const PAD = 14;
+const DOT = 8;
+
+/** マウスが使えるか（画面幅ではなく hover で分ける。設計書 7.3） */
+function useCanHover(): boolean {
+  const [canHover, setCanHover] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia("(hover: hover)");
+    const update = () => setCanHover(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  return canHover;
+}
+
+/** 分岐の木（点と線は SVG）。PC は乗せると説明・押すと移動、スマホは選んでから「このターンを開く」 */
+export function BranchTree({
+  nodes,
+  currentId,
+  onOpen,
+}: {
+  nodes: WorldNodeSummary[];
+  currentId: string;
+  onOpen: (nodeId: string) => void;
+}) {
+  const canHover = useCanHover();
+  const [focusId, setFocusId] = useState<string | null>(null);
+  if (nodes.length === 0) return null;
+
+  const layout = buildTreeLayout(nodes);
+  const latestId = latestNodeIdOf(nodes);
+  const pos = new Map(layout.points.map((p) => [p.id, { cx: PAD + p.x * CELL_X, cy: PAD + p.y * CELL_Y }]));
+  const width = PAD * 2 + (layout.width - 1) * CELL_X;
+  const height = PAD * 2 + (layout.height - 1) * CELL_Y;
+  const focused = layout.points.find((p) => p.id === focusId) ?? null;
+  const turnOf = new Map(nodes.map((n) => [n.id, n.turn]));
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="overflow-x-auto rounded-md border border-border bg-background/40">
+        <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} shapeRendering="crispEdges" role="group" aria-label="分岐の木">
+          {layout.edges.map(({ from, to }) => {
+            const a = pos.get(from);
+            const b = pos.get(to);
+            if (!a || !b) return null;
+            // 下へ降りてから横へ（ドット風の折れ線）
+            return (
+              <polyline
+                key={`${from}-${to}`}
+                points={`${a.cx},${a.cy} ${a.cx},${b.cy} ${b.cx},${b.cy}`}
+                fill="none"
+                stroke="var(--muted-foreground)"
+                strokeWidth={2}
+              />
+            );
+          })}
+          {layout.points.map((p) => {
+            const c = pos.get(p.id);
+            if (!c) return null;
+            const isCurrent = p.id === currentId;
+            const isFocused = p.id === focusId;
+            return (
+              <g
+                key={p.id}
+                role="button"
+                tabIndex={0}
+                aria-label={`ターン${turnOf.get(p.id)}：${p.label}（${p.date}）`}
+                className="cursor-pointer outline-none"
+                onMouseEnter={() => canHover && setFocusId(p.id)}
+                onMouseLeave={() => canHover && setFocusId(null)}
+                onFocus={() => setFocusId(p.id)}
+                onClick={() => (canHover ? onOpen(p.id) : setFocusId(p.id))}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onOpen(p.id);
+                  }
+                }}
+              >
+                {/* 押しやすいように透明の広い当たり */}
+                <rect x={c.cx - 12} y={c.cy - 12} width={24} height={24} fill="transparent" />
+                {isCurrent && (
+                  <rect x={c.cx - DOT} y={c.cy - DOT} width={DOT * 2} height={DOT * 2} fill="var(--primary)" opacity={0.3} />
+                )}
+                <rect
+                  x={c.cx - DOT / 2}
+                  y={c.cy - DOT / 2}
+                  width={DOT}
+                  height={DOT}
+                  fill={isCurrent ? "var(--primary)" : p.id === latestId ? "var(--accent)" : "var(--foreground)"}
+                  stroke={isFocused ? "var(--accent)" : "none"}
+                  strokeWidth={2}
+                />
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+
+      {focused && (
+        <div className="flex flex-wrap items-center gap-2 rounded-md bg-muted/40 px-3 py-2 text-sm" aria-live="polite">
+          <span className="font-dot">ターン{turnOf.get(focused.id)}</span>
+          <span className="text-muted-foreground">{focused.date}</span>
+          <span className="min-w-0 flex-1 truncate">{focused.label}</span>
+          {!canHover && (
+            <Button size="sm" className="font-dot" onClick={() => onOpen(focused.id)}>
+              このターンを開く
+            </Button>
+          )}
+        </div>
+      )}
+
+      <ol className="flex flex-col gap-1">
+        {[...nodes]
+          .sort((a, b) => a.turn - b.turn || Date.parse(a.createdAt) - Date.parse(b.createdAt))
+          .map((n) => {
+            const point = layout.points.find((p) => p.id === n.id);
+            return (
+              <li key={n.id}>
+                <button
+                  type="button"
+                  onClick={() => onOpen(n.id)}
+                  className={cn(
+                    "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-muted/50",
+                    n.id === currentId && "bg-primary/10",
+                  )}
+                >
+                  <span className="w-14 shrink-0 font-dot">ターン{n.turn}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">{point?.date}</span>
+                  <span className="min-w-0 flex-1 truncate">{point?.label}</span>
+                  {n.id === currentId && <span className="shrink-0 font-dot text-xs text-primary">いま</span>}
+                  {n.id === latestId && <span className="shrink-0 font-dot text-xs text-accent">最新</span>}
+                </button>
+              </li>
+            );
+          })}
+      </ol>
+    </div>
+  );
+}
