@@ -1,0 +1,352 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
+import { useConsent, useConsentedCall } from "@/components/consent/consent-provider";
+import { ErrorNotice } from "@/components/error-notice";
+import { LoadingScene } from "@/components/loading-scene";
+import { Button } from "@/components/ui/button";
+import type { PersonaFactCategory } from "@/lib/engine/schema";
+import type { z } from "zod";
+import { FACT_CATEGORY_LABELS, PRIVACY_NOTICE } from "@/lib/copy";
+import { factCandidates, isUnknownCreationResult } from "@/lib/errors/creation";
+import type { ErrorAction } from "@/lib/errors/describe";
+import {
+  createPersonaFact,
+  getCurrentPersona,
+  inferPersonaFacts,
+  updatePersonaFact,
+  type Persona,
+  type PersonaFact,
+} from "@/lib/screen-api";
+import { cn } from "@/lib/utils";
+import { Chip, FieldError, fieldClass, Panel } from "./form-bits";
+
+type Category = z.infer<typeof PersonaFactCategory>;
+const CATEGORIES = Object.keys(FACT_CATEGORY_LABELS) as Category[];
+
+type FactBody = { action: "confirm" } | { action: "reject" } | { action: "edit"; content: string };
+
+function isAbort(error: unknown) {
+  return error instanceof DOMException && error.name === "AbortError";
+}
+
+/** AIが理解したあなた（設計書 5.3） */
+export function MeScreen() {
+  const router = useRouter();
+  const consentedCall = useConsentedCall();
+  const [persona, setPersona] = useState<Persona | null>(null);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [inferring, setInferring] = useState(false);
+  const [inferDeclined, setInferDeclined] = useState(false);
+  const [inferError, setInferError] = useState<unknown>(null);
+
+  const runInfer = useCallback(
+    async (personaId: string) => {
+      setInferError(null);
+      setInferring(true);
+      try {
+        const result = await consentedCall("inferPersonaFacts", () => inferPersonaFacts(personaId));
+        if (result === "declined") return setInferDeclined(true);
+        setInferDeclined(false);
+        setPersona(result);
+      } catch (error) {
+        if (!isAbort(error)) setInferError(error);
+      } finally {
+        setInferring(false);
+      }
+    },
+    [consentedCall],
+  );
+
+  const load = useCallback(
+    async (signal?: AbortSignal) => {
+      try {
+        const p = await getCurrentPersona(signal);
+        setPersona(p);
+        setLoadError(null);
+        // AIの推測が1つも無ければ、来たときに推測する（同意が無ければ、ここで同意を求める）
+        if (!p.facts.some((f) => f.source === "ai_inference") && !signal?.aborted) await runInfer(p.id);
+      } catch (error) {
+        if (!isAbort(error)) setLoadError(error);
+      }
+    },
+    [runInfer],
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void Promise.resolve().then(() => load(controller.signal));
+    return () => controller.abort();
+  }, [load]);
+
+  const replaceFact = (fact: PersonaFact) =>
+    setPersona((p) => (p ? { ...p, facts: p.facts.some((f) => f.id === fact.id) ? p.facts.map((f) => (f.id === fact.id ? fact : f)) : [...p.facts, fact] } : p));
+
+  if (loadError !== null) {
+    return (
+      <ErrorNotice
+        error={loadError}
+        place="persona"
+        onAction={(a) => {
+          if (a === "go_start") router.push("/start");
+          else if (a === "reload_page") window.location.reload();
+          else void load();
+        }}
+      />
+    );
+  }
+  if (!persona || inferring) return <LoadingScene message="AIがあなたを読み取っています…" />;
+
+  const visible = persona.facts.filter((f) => f.status !== "rejected");
+  const rejected = persona.facts.filter((f) => f.status === "rejected");
+
+  return (
+    <div className="flex flex-col gap-8">
+      {inferDeclined && (
+        <Panel className="flex flex-col gap-3">
+          <p className="text-sm leading-relaxed">同意していただければ、AIがあなたのことを推測します。</p>
+          <Button size="lg" className="self-start font-dot" onClick={() => void runInfer(persona.id)}>
+            推測する
+          </Button>
+        </Panel>
+      )}
+      {inferError !== null && <ErrorNotice error={inferError} place="other" onAction={(a) => (a === "reload_page" ? window.location.reload() : void runInfer(persona.id))} />}
+
+      {CATEGORIES.map((category) => {
+        const facts = visible.filter((f) => f.category === category);
+        if (facts.length === 0) return null;
+        return (
+          <section key={category} className="flex flex-col gap-3">
+            <h2 className="font-dot text-base text-muted-foreground">{FACT_CATEGORY_LABELS[category]}</h2>
+            <ul className="flex flex-col gap-2">
+              {facts.map((fact) => (
+                <FactCard key={fact.id} personaId={persona.id} fact={fact} onChanged={replaceFact} />
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+
+      {visible.length === 0 && !inferDeclined && <p className="text-muted-foreground">まだ項目がありません。</p>}
+
+      {rejected.length > 0 && (
+        <details className="rounded-lg border border-border bg-card/60 p-4">
+          <summary className="cursor-pointer text-sm text-muted-foreground">違うと答えた項目（物語には使いません）</summary>
+          <ul className="mt-3 flex flex-col gap-1 text-sm text-muted-foreground line-through">
+            {rejected.map((f) => (
+              <li key={f.id}>{f.content}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+
+      <AddFact personaId={persona.id} onAdded={replaceFact} onReloaded={setPersona} />
+
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-6">
+        <Button variant="outline" size="lg" className="font-dot" onClick={() => void runInfer(persona.id)}>
+          もう一度推測する
+        </Button>
+        <Button size="lg" className="h-11 px-6 font-dot text-base" onClick={() => router.push("/worlds/new")}>
+          この内容で進む
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function FactCard({ personaId, fact, onChanged }: { personaId: string; fact: PersonaFact; onChanged: (f: PersonaFact) => void }) {
+  const { ensureConsent } = useConsent();
+  const consentedCall = useConsentedCall();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(fact.content);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [lastBody, setLastBody] = useState<FactBody | null>(null);
+
+  const send = async (body: FactBody) => {
+    setError(null);
+    setBusy(true);
+    setLastBody(body);
+    try {
+      const result = await consentedCall("updatePersonaFact", () => updatePersonaFact(personaId, fact.id, body));
+      if (result === "declined") return;
+      onChanged(result);
+      setEditing(false);
+    } catch (e) {
+      if (!isAbort(e)) setError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openEdit = async () => {
+    if (await ensureConsent()) {
+      setDraft(fact.content);
+      setEditing(true);
+    }
+  };
+
+  const onAction = (action: ErrorAction) => {
+    if (action === "reload_page") return window.location.reload();
+    if (action === "retry" && lastBody) void send(lastBody);
+  };
+
+  return (
+    <li className={cn("flex flex-col gap-3 rounded-lg border bg-card p-4", fact.status === "confirmed" ? "border-primary/40" : "border-border")}>
+      <div className="flex items-start gap-3">
+        <p className="flex-1 leading-relaxed">{fact.content}</p>
+        {fact.status === "confirmed" && (
+          <span className="font-dot text-sm text-primary" aria-label="確認済み">
+            ✓
+          </span>
+        )}
+      </div>
+      <p className="text-xs text-muted-foreground">{fact.source === "ai_inference" ? "AIの推測" : "あなたが書いた"}</p>
+      {editing ? (
+        <div className="flex flex-col gap-2">
+          <textarea className={cn(fieldClass, "min-h-20")} value={draft} maxLength={200} onChange={(e) => setDraft(e.target.value)} autoFocus />
+          <FieldError message={draft.trim().length === 0 ? "1〜200字で書いてください" : undefined} />
+          <div className="flex gap-2">
+            <Button size="sm" className="font-dot" disabled={busy || draft.trim().length === 0} onClick={() => void send({ action: "edit", content: draft })}>
+              保存
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
+              やめる
+            </Button>
+          </div>
+        </div>
+      ) : (
+        fact.status === "unconfirmed" && (
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" className="font-dot" disabled={busy} onClick={() => void send({ action: "confirm" })}>
+              合ってる
+            </Button>
+            <Button size="sm" variant="outline" className="font-dot" disabled={busy} onClick={() => void send({ action: "reject" })}>
+              違う
+            </Button>
+            <Button size="sm" variant="ghost" className="font-dot" disabled={busy} onClick={() => void openEdit()}>
+              直す
+            </Button>
+          </div>
+        )
+      )}
+      {error !== null && <ErrorNotice error={error} place="other" onAction={onAction} />}
+    </li>
+  );
+}
+
+type AddUnknown = { kind: "checking" } | { kind: "found"; facts: PersonaFact[] } | { kind: "not_confirmed" };
+
+function AddFact({
+  personaId,
+  onAdded,
+  onReloaded,
+}: {
+  personaId: string;
+  onAdded: (f: PersonaFact) => void;
+  onReloaded: (p: Persona) => void;
+}) {
+  const { ensureConsent } = useConsent();
+  const consentedCall = useConsentedCall();
+  const [open, setOpen] = useState(false);
+  const [category, setCategory] = useState<Category>("daily");
+  const [content, setContent] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [unknown, setUnknown] = useState<AddUnknown | null>(null);
+
+  const openForm = async () => {
+    if (await ensureConsent()) setOpen(true);
+  };
+
+  const checkCreated = async (sent: string) => {
+    setUnknown({ kind: "checking" });
+    try {
+      // 結果不明のあとは、読み直した人物像で同じ内容の項目を探す
+      const reloaded = await getCurrentPersona();
+      onReloaded(reloaded);
+      const found = factCandidates(reloaded, sent);
+      setUnknown(found.length > 0 ? { kind: "found", facts: found } : { kind: "not_confirmed" });
+    } catch {
+      setUnknown({ kind: "not_confirmed" });
+    }
+  };
+
+  const submit = async () => {
+    setError(null);
+    setUnknown(null);
+    setBusy(true);
+    const sent = content;
+    try {
+      const result = await consentedCall("createPersonaFact", () => createPersonaFact(personaId, { category, content: sent }));
+      if (result === "declined") return;
+      onAdded(result);
+      setContent("");
+      setOpen(false);
+    } catch (e) {
+      if (isAbort(e)) return;
+      if (isUnknownCreationResult(e)) void checkCreated(sent);
+      else setError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!open) {
+    return (
+      <Button variant="outline" size="lg" className="self-start font-dot" onClick={() => void openForm()}>
+        ＋ 自分で書き足す
+      </Button>
+    );
+  }
+
+  return (
+    <Panel className="flex flex-col gap-3">
+      <p className="text-xs text-accent">{PRIVACY_NOTICE}</p>
+      <div className="flex flex-wrap gap-2">
+        {CATEGORIES.map((c) => (
+          <Chip key={c} selected={category === c} onClick={() => setCategory(c)}>
+            {FACT_CATEGORY_LABELS[c]}
+          </Chip>
+        ))}
+      </div>
+      <textarea
+        className={cn(fieldClass, "min-h-20")}
+        value={content}
+        maxLength={200}
+        placeholder="例：朝は弱いけど、夜は集中できる"
+        aria-label="書き足す内容"
+        onChange={(e) => setContent(e.target.value)}
+      />
+      <div className="flex gap-2">
+        <Button size="lg" className="font-dot" disabled={busy || content.trim().length === 0} onClick={() => void submit()}>
+          追加する
+        </Button>
+        <Button size="lg" variant="ghost" onClick={() => setOpen(false)}>
+          閉じる
+        </Button>
+      </div>
+      {error !== null && <ErrorNotice error={error} place="create" onAction={(a) => (a === "retry" ? void submit() : undefined)} />}
+      {unknown && (
+        <div className="flex flex-col gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3" role="alert">
+          <p className="text-sm">作成できたか分かりませんでした。</p>
+          {unknown.kind === "checking" && <p className="text-xs text-muted-foreground">確かめています…</p>}
+          {unknown.kind === "found" && (
+            <p className="text-sm text-muted-foreground">
+              同じ内容の項目が見つかりました：{unknown.facts.map((f) => `「${f.content}」`).join("、")}
+            </p>
+          )}
+          {unknown.kind !== "checking" && (
+            <>
+              <Button size="sm" variant="outline" className="self-start font-dot" onClick={() => void submit()}>
+                作り直す
+              </Button>
+              <p className="text-xs text-muted-foreground">二重にできることがあります。</p>
+            </>
+          )}
+        </div>
+      )}
+    </Panel>
+  );
+}
