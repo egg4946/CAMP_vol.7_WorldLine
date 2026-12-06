@@ -11,6 +11,7 @@ import type { z } from "zod";
 import { FACT_CATEGORY_LABELS, PRIVACY_NOTICE } from "@/lib/copy";
 import { factCandidates, isUnknownCreationResult } from "@/lib/errors/creation";
 import type { ErrorAction } from "@/lib/errors/describe";
+import { createLatestRequest } from "@/lib/latest-request";
 import {
   createPersonaFact,
   getCurrentPersona,
@@ -40,34 +41,40 @@ export function MeScreen() {
   const [inferring, setInferring] = useState(false);
   const [inferDeclined, setInferDeclined] = useState(false);
   const [inferError, setInferError] = useState<unknown>(null);
+  // 推測は最新の1件だけを生かす。手動（もう一度推測する）でも、画面を離れたら止め、遅れて返った結果は反映しない
+  const [latest] = useState(createLatestRequest);
 
   const runInfer = useCallback(
-    async (personaId: string, signal?: AbortSignal) => {
+    async (personaId: string) => {
+      const signal = latest.start();
       setInferError(null);
       setInferring(true);
       try {
-        // 画面を離れたら止める（戻ったときに、終わっていない推測と二重にならないように）
         const result = await consentedCall("inferPersonaFacts", () => inferPersonaFacts(personaId, signal));
+        if (signal.aborted) return;
         if (result === "declined") return setInferDeclined(true);
         setInferDeclined(false);
         setPersona(result);
       } catch (error) {
-        if (!isAbort(error)) setInferError(error);
+        if (!signal.aborted && !isAbort(error)) setInferError(error);
       } finally {
-        setInferring(false);
+        // 新しい推測に置き換わった・画面を離れたときは、待ち表示をそちらに任せる
+        if (!signal.aborted) setInferring(false);
       }
     },
-    [consentedCall],
+    [consentedCall, latest],
   );
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
+      setInferring(false);
       try {
         const p = await getCurrentPersona(signal);
+        if (signal?.aborted) return;
         setPersona(p);
         setLoadError(null);
         // AIの推測が1つも無ければ、来たときに推測する（同意が無ければ、ここで同意を求める）
-        if (!p.facts.some((f) => f.source === "ai_inference") && !signal?.aborted) await runInfer(p.id, signal);
+        if (!p.facts.some((f) => f.source === "ai_inference")) await runInfer(p.id);
       } catch (error) {
         if (!isAbort(error)) setLoadError(error);
       }
@@ -78,8 +85,11 @@ export function MeScreen() {
   useEffect(() => {
     const controller = new AbortController();
     void Promise.resolve().then(() => load(controller.signal));
-    return () => controller.abort();
-  }, [load]);
+    return () => {
+      controller.abort();
+      latest.abort();
+    };
+  }, [load, latest]);
 
   const replaceFact = (fact: PersonaFact) =>
     setPersona((p) => (p ? { ...p, facts: p.facts.some((f) => f.id === fact.id) ? p.facts.map((f) => (f.id === fact.id ? fact : f)) : [...p.facts, fact] } : p));
@@ -274,7 +284,9 @@ function AddFact({
     }
   };
 
-  const submit = async () => {
+  /** 結果不明のあいだは、警告つきの「作り直す」（recreate）からだけ送り直す */
+  const submit = async (recreate = false) => {
+    if (unknown !== null && !recreate) return;
     setError(null);
     setUnknown(null);
     setBusy(true);
@@ -321,7 +333,7 @@ function AddFact({
         onChange={(e) => setContent(e.target.value)}
       />
       <div className="flex gap-2">
-        <Button size="lg" className="font-dot" disabled={busy || content.trim().length === 0} onClick={() => void submit()}>
+        <Button size="lg" className="font-dot" disabled={busy || unknown !== null || content.trim().length === 0} onClick={() => void submit()}>
           追加する
         </Button>
         <Button size="lg" variant="ghost" onClick={() => setOpen(false)}>
@@ -340,7 +352,7 @@ function AddFact({
           )}
           {unknown.kind !== "checking" && (
             <>
-              <Button size="sm" variant="outline" className="self-start font-dot" onClick={() => void submit()}>
+              <Button size="sm" variant="outline" className="self-start font-dot" onClick={() => void submit(true)}>
                 作り直す
               </Button>
               <p className="text-xs text-muted-foreground">二重にできることがあります。</p>

@@ -108,7 +108,10 @@ export function PersonaFormScreen() {
     }
   };
 
-  const submit = async () => {
+  /** 結果不明のあいだは、警告つきの「作り直す」（recreate）からだけ送り直す（「次へ」や Enter では送らない） */
+  const submit = async (recreate = false) => {
+    if (unknown !== null && !recreate) return;
+    setUnknown(null);
     setSendError(null);
     setNotice(null);
     const found = validatePersonaForm(values, original ? "update" : "create");
@@ -331,17 +334,14 @@ export function PersonaFormScreen() {
 
       <div className="flex flex-col gap-3">
         {Object.keys(errors).length > 0 && <p className="text-sm text-destructive">入力内容を確かめてください</p>}
-        <Button type="submit" size="lg" className="h-11 self-end px-6 font-dot text-base" disabled={sending}>
+        <Button type="submit" size="lg" className="h-11 self-end px-6 font-dot text-base" disabled={sending || unknown !== null}>
           {sending ? "送っています…" : "次へ"}
         </Button>
         {unknown ? (
           <UnknownCreation
             state={unknown}
             onContinue={() => router.push("/me")}
-            onRecreate={() => {
-              setUnknown(null);
-              void submit();
-            }}
+            onRecreate={() => void submit(true)}
           />
         ) : (
           sendError !== null && <ErrorNotice error={sendError} place={original ? "update_persona" : "create"} onAction={onErrorAction} />

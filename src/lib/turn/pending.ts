@@ -46,8 +46,10 @@ export function loadPending(store: KeyValueStore, worldId: string, nodeId: strin
   return p;
 }
 
-export function clearPending(store: KeyValueStore): void {
-  store.remove(PENDING_KEY);
+/** 保存している一式の requestId が一致するときだけ消す（古い画面の完了や CONFLICT で、別のターンの一式を消さない） */
+export function clearPending(store: KeyValueStore, requestId: string): void {
+  const p = readJson(store, PENDING_KEY, PendingSchema);
+  if (p && p.requestId === requestId) store.remove(PENDING_KEY);
 }
 
 export function toAdvanceInput(p: PendingAdvance) {

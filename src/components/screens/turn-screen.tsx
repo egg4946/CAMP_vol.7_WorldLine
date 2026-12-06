@@ -89,6 +89,7 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
       // Next.js は離れたページを隠して状態を残す（Activity）。戻ってきたとき、前に進めた様子や選択を残さない
       setView(initialView());
       setSelectedChoiceId(null);
+      setPending(null);
       return load(controller.signal);
     });
     return () => controller.abort();
@@ -122,14 +123,15 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
       // 同意を断られたら送らない。保存した一式は残す
       if (result === "declined") return;
       if (result.phase === "done" && result.node) {
-        clearPending(sessionStore());
+        clearPending(sessionStore(), p.requestId);
+        setPending(null);
         setTurnHandoff({ worldId, node: result.node, prevStats });
         router.replace(`/worlds/${worldId}/nodes/${result.node.id}`);
         return;
       }
       // CONFLICT ならこの一式はもう使えない（設計書 7.2）
       if (result.phase === "failed" && isConflict(result.error)) {
-        clearPending(sessionStore());
+        clearPending(sessionStore(), p.requestId);
         setPending(null);
       }
     } catch (e) {
@@ -170,8 +172,10 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
     void send(p, state.protagonist.stats);
   };
 
+  /** 保存した一式を、押したときに読み直して送る（画面に残った古い一式は使わない） */
   const resend = () => {
     const p = loadPending(sessionStore(), worldId, node.id);
+    setPending(p);
     if (p) void send(p, state.protagonist.stats);
     else setView(initialView());
   };
@@ -235,7 +239,7 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
             {!advanceUnavailable && pending && view.phase === "idle" && (
               <div className="flex flex-wrap items-center gap-2 rounded-lg border border-accent/50 bg-accent/10 p-3 text-sm">
                 <span className="flex-1">前に選んだ行動の結果が、まだ届いていません。</span>
-                <Button size="sm" className="font-dot" onClick={() => void send(pending, state.protagonist.stats)}>
+                <Button size="sm" className="font-dot" onClick={resend}>
                   前の行動の結果を取りに行く
                 </Button>
               </div>

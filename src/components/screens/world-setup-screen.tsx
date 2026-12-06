@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import { browser } from "react-dom";
-import { useConsentedCall } from "@/components/consent/consent-provider";
+import { useConsent, useConsentedCall } from "@/components/consent/consent-provider";
 import { ErrorNotice } from "@/components/error-notice";
 import { LoadingScene } from "@/components/loading-scene";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,7 @@ import { ApiClientError } from "@/lib/api/client";
 import { readJson, sessionStore, writeJson } from "@/lib/browser-storage";
 import { PRIVACY_NOTICE } from "@/lib/copy";
 import { isUnknownCreationResult, worldCandidates } from "@/lib/errors/creation";
+import { createLatestRequest } from "@/lib/latest-request";
 import { PREMISE_KEY } from "@/lib/persona-form";
 import { createWorld, createWorldSetup, getCurrentPersona, listWorlds, type Persona, type WorldSummary } from "@/lib/screen-api";
 import { draftFromProposal, SETUP_DRAFT_KEY, SetupDraftSchema, toCreateWorldBody, validateDraft, type SetupDraft } from "@/lib/setup-draft";
@@ -25,7 +26,10 @@ type Phase =
   | { kind: "pick" }
   | { kind: "proposing" }
   | { kind: "declined" }
-  | { kind: "failed"; error: unknown; place: "persona" | "other" }
+  /** 下書きはあるが、同意の記録が無い（欄は開かない。下書きは残す） */
+  | { kind: "consent_needed" }
+  /** step：やり直す処理（人物像の読み込みか、提案か） */
+  | { kind: "failed"; error: unknown; place: "persona" | "other"; step: "load" | "propose" }
   | { kind: "editing" };
 
 /** readFailed：一覧そのものが読めなかった（候補が無いとは言えない） */
@@ -45,6 +49,10 @@ export function WorldSetupScreen() {
   use(browser("選んだ「もしも」と下書きは sessionStorage にある"));
   const router = useRouter();
   const consentedCall = useConsentedCall();
+  const { ensureConsent } = useConsent();
+  // 提案（AI）は最新の1件だけを生かす。画面を離れるか作り直すと前のものを止め、遅れて返った結果は反映しない
+  const [latest] = useState(createLatestRequest);
+  const life = useRef<AbortController | null>(null);
   const [premise, setPremise] = useState<string | null>(() => sessionStore().get(PREMISE_KEY));
   const [draft, setDraft] = useState<SetupDraft | null>(() => readDraft(sessionStore().get(PREMISE_KEY)));
   const [persona, setPersona] = useState<Persona | null>(null);
@@ -56,52 +64,67 @@ export function WorldSetupScreen() {
   const sentAt = useRef<Date | null>(null);
 
   const propose = useCallback(
-    async (p: Persona, chosen: string, signal?: AbortSignal) => {
+    async (p: Persona, chosen: string) => {
+      const signal = latest.start();
       setPhase({ kind: "proposing" });
       try {
-        // 画面を離れたら止める（戻ったときに、終わっていない提案をもう一度頼まない）
         const result = await consentedCall("createWorldSetup", () => createWorldSetup({ personaId: p.id, premise: chosen }, signal));
+        if (signal.aborted) return;
         if (result === "declined") return setPhase({ kind: "declined" });
         const next = draftFromProposal(chosen, result);
         writeJson(sessionStore(), SETUP_DRAFT_KEY, next);
         setDraft(next);
         setPhase({ kind: "editing" });
       } catch (error) {
-        if (!isAbort(error)) setPhase({ kind: "failed", error, place: error instanceof ApiClientError && error.code === "NOT_FOUND" ? "persona" : "other" });
+        if (signal.aborted || isAbort(error)) return;
+        const place = error instanceof ApiClientError && error.code === "NOT_FOUND" ? "persona" : "other";
+        setPhase({ kind: "failed", error, place, step: "propose" });
       }
     },
-    [consentedCall],
+    [consentedCall, latest],
   );
 
-  // 人物像を読み、下書きが無ければ提案を作る
+  /** 人物像を読み、下書きがあれば（同意を確かめて）編集へ、無ければ提案を作る */
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      // Next.js は離れたページを隠して状態を残す（Activity）。戻ってきたら「もしも」と下書きを sessionStorage から読み直し、
+      // 前の作成の結果やエラーを消す（作成済みの古い下書きから、もう一度作れてしまわないように）
+      const chosen = sessionStore().get(PREMISE_KEY);
+      setPremise(chosen);
+      setDraft(readDraft(chosen));
+      setPhase({ kind: "persona" });
+      setErrors({});
+      setCreateError(null);
+      setUnknown(null);
+      try {
+        const p = await getCurrentPersona(signal);
+        if (signal.aborted) return;
+        setPersona(p);
+        const current = sessionStore().get(PREMISE_KEY);
+        if (current === null) return setPhase({ kind: "pick" });
+        if (readDraft(current)) {
+          // 下書きの欄も、開く前に同意を求める（設計書 5.0）。断られたら下書きは残し、欄は開かない
+          const agreed = await ensureConsent();
+          if (signal.aborted) return;
+          return setPhase(agreed ? { kind: "editing" } : { kind: "consent_needed" });
+        }
+        return propose(p, current);
+      } catch (error) {
+        if (!signal.aborted && !isAbort(error)) setPhase({ kind: "failed", error, place: "persona", step: "load" });
+      }
+    },
+    [ensureConsent, propose],
+  );
+
   useEffect(() => {
     const controller = new AbortController();
-    void Promise.resolve()
-      .then(() => {
-        // Next.js は離れたページを隠して状態を残す（Activity）。戻ってきたら「もしも」と下書きを sessionStorage から読み直し、
-        // 前の作成の結果やエラーを消す（作成済みの古い下書きから、もう一度作れてしまわないように）
-        const chosen = sessionStore().get(PREMISE_KEY);
-        setPremise(chosen);
-        setDraft(readDraft(chosen));
-        setPhase({ kind: "persona" });
-        setErrors({});
-        setCreateError(null);
-        setUnknown(null);
-        return getCurrentPersona(controller.signal);
-      })
-      .then((p) => {
-        if (controller.signal.aborted) return;
-        setPersona(p);
-        const chosen = sessionStore().get(PREMISE_KEY);
-        if (chosen === null) return setPhase({ kind: "pick" });
-        if (readDraft(chosen)) return setPhase({ kind: "editing" });
-        return propose(p, chosen, controller.signal);
-      })
-      .catch((error: unknown) => {
-        if (!isAbort(error)) setPhase({ kind: "failed", error, place: "persona" });
-      });
-    return () => controller.abort();
-  }, [propose]);
+    life.current = controller;
+    void Promise.resolve().then(() => load(controller.signal));
+    return () => {
+      controller.abort();
+      latest.abort();
+    };
+  }, [load, latest]);
 
   const change = (next: SetupDraft) => {
     setDraft(next);
@@ -136,8 +159,10 @@ export function WorldSetupScreen() {
     }
   };
 
-  const start = async () => {
+  /** recreate：結果不明のあとの「作り直す」だけが true（通常の送信は、結果不明のあいだ止める） */
+  const start = async (recreate = false) => {
     if (!draft || !persona) return;
+    if (unknown !== null && !recreate) return;
     const found = validateDraft(draft);
     setErrors(found);
     if (Object.keys(found).length > 0) return;
@@ -175,6 +200,7 @@ export function WorldSetupScreen() {
         onAction={(a) => {
           if (a === "go_start") router.push("/start");
           else if (a === "reload_page") window.location.reload();
+          else if (a === "retry" && phase.step === "load") void load(life.current?.signal ?? new AbortController().signal);
           else if (a === "retry" && persona && premise) void propose(persona, premise);
         }}
       />
@@ -188,6 +214,20 @@ export function WorldSetupScreen() {
         <p className="text-sm leading-relaxed">同意していただければ、AIがこの世界のルールを提案します。</p>
         <Button size="lg" className="self-start font-dot" onClick={() => persona && void propose(persona, premise)}>
           提案を作る
+        </Button>
+      </Panel>
+    );
+  }
+  if (phase.kind === "consent_needed") {
+    return (
+      <Panel className="flex flex-col gap-3">
+        <p className="text-sm leading-relaxed">同意していただければ、下書きの続きを編集できます。下書きはそのまま残っています。</p>
+        <Button
+          size="lg"
+          className="self-start font-dot"
+          onClick={() => void ensureConsent().then((agreed) => agreed && setPhase({ kind: "editing" }))}
+        >
+          同意して続ける
         </Button>
       </Panel>
     );
@@ -277,7 +317,7 @@ export function WorldSetupScreen() {
 
       <div className="flex flex-col gap-3 border-t border-border pt-6">
         {Object.keys(errors).length > 0 && <p className="text-sm text-destructive">入力内容を確かめてください</p>}
-        <Button size="lg" className="h-11 self-end px-6 font-dot text-base" onClick={() => void start()}>
+        <Button size="lg" className="h-11 self-end px-6 font-dot text-base" disabled={unknown !== null} onClick={() => void start()}>
           この世界で始める
         </Button>
         {createError !== null && (
@@ -321,7 +361,7 @@ export function WorldSetupScreen() {
                   <Button size="sm" variant="outline" className="font-dot" onClick={() => void checkCreated()}>
                     少し待ってから一覧を読み直す
                   </Button>
-                  <Button size="sm" variant="outline" className="font-dot" onClick={() => void start()}>
+                  <Button size="sm" variant="outline" className="font-dot" onClick={() => void start(true)}>
                     作り直す
                   </Button>
                 </div>

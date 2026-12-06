@@ -21,13 +21,25 @@ describe("pending", () => {
 
   it("別のターンでは null、壊れた値は null、clear のあとは null", () => {
     const store = memoryStore();
-    savePending(store, newPending("w1", "n1", { type: "choice", choiceId: "c1" }, "week"));
+    const p = newPending("w1", "n1", { type: "choice", choiceId: "c1" }, "week");
+    savePending(store, p);
     expect(loadPending(store, "w1", "n2")).toBeNull();
     expect(loadPending(store, "w2", "n1")).toBeNull();
     expect(loadPending(store, "w1", "n1")).not.toBeNull();
-    clearPending(store);
+    clearPending(store, p.requestId);
     expect(loadPending(store, "w1", "n1")).toBeNull();
     store.set("wl.pendingAdvance", "{broken");
     expect(loadPending(store, "w1", "n1")).toBeNull();
+  });
+
+  it("clearPending は requestId が一致するときだけ消す（別のターンの一式を、古い画面の完了で消さない）", () => {
+    const store = memoryStore();
+    const a = newPending("w1", "nA", { type: "choice", choiceId: "c1" }, "day");
+    const b = newPending("w1", "nB", { type: "choice", choiceId: "c2" }, "day");
+    savePending(store, b);
+    clearPending(store, a.requestId);
+    expect(loadPending(store, "w1", "nB")).toEqual(b);
+    clearPending(store, b.requestId);
+    expect(loadPending(store, "w1", "nB")).toBeNull();
   });
 });

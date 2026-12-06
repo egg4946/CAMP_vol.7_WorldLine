@@ -53,8 +53,23 @@ describe("isGroupReady", () => {
     expect(isGroupReady("T", availableOnly([...P_IDS, ...W_IDS, "advanceWorldNode"]))).toBe(true);
   });
 
-  it("今の契約（getHealth だけ available）ではどのグループも false", () => {
-    for (const g of ["P", "F", "W", "T"] as const) expect(isGroupReady(g)).toBe(false);
+  it("どのAPIも available でなければ、どのグループも false（今の契約に頼らない）", () => {
+    for (const g of ["P", "F", "W", "T"] as const) expect(isGroupReady(g, availableOnly([]))).toBe(false);
+  });
+});
+
+describe("J-1 の組み合わせ（P と W だけ available）", () => {
+  const P_IDS: EndpointId[] = ["createPersona", "getCurrentPersona", "updatePersona"];
+  const W_IDS: EndpointId[] = ["createWorldSetup", "createWorld", "listWorlds", "getWorld", "getWorldNode"];
+  const availabilityOf = availableOnly([...P_IDS, ...W_IDS]);
+  const ready = { P: isGroupReady("P", availabilityOf), F: isGroupReady("F", availabilityOf), W: isGroupReady("W", availabilityOf), T: isGroupReady("T", availabilityOf) };
+  const modeOf = (group: ApiGroup) => decideMode({ group, ready, production: false, forceFake: false });
+
+  it("P・W は本物、F は固定データ、T は準備中", () => {
+    expect(modeOf("P")).toBe("real");
+    expect(modeOf("W")).toBe("real");
+    expect(modeOf("F")).toBe("fake");
+    expect(modeOf("T")).toBe("unavailable");
   });
 });
 
