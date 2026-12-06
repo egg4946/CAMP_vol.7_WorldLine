@@ -26,9 +26,9 @@ model Persona {
   interests  String[]
   values     String[]
   dailyLife  String   @default("") @map("daily_life")
-  /// StoryPreference（realism / surprise / conflict）
   /// 人物像の身近な人（people）
-  people          Json @default("[]")
+  people     Json     @default("[]")
+  /// StoryPreference（realism / surprise / conflict）
   storyPreference Json @map("story_preference")
   createdAt  DateTime @default(now()) @map("created_at")
   updatedAt  DateTime @updatedAt @map("updated_at")
@@ -54,6 +54,17 @@ enum PersonaFactStatus {
   REJECTED
 
   @@map("persona_fact_status")
+}
+
+/// 1ターンの再送判定に使う timeSkip（設計書11章。省略時は DAY と同じとみなす。契約の TimeSkip と対応）
+enum TimeSkip {
+  HOURS
+  DAY
+  WEEK
+  MONTH
+  YEAR
+
+  @@map("time_skip")
 }
 
 /// 人物像の1項目。本人入力とAI推測を区別し、否定されたものも再推測防止のため残す
@@ -84,9 +95,10 @@ model World {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  player  Player      @relation(fields: [playerId], references: [id], onDelete: Cascade)
-  persona Persona     @relation(fields: [personaId], references: [id], onDelete: Restrict)
-  nodes   WorldNode[]
+  player           Player            @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  persona          Persona           @relation(fields: [personaId], references: [id], onDelete: Restrict)
+  nodes            WorldNode[]
+  turnRequestLocks TurnRequestLock[]
 
   @@index([playerId])
   @@map("worlds")
@@ -103,25 +115,45 @@ model WorldNode {
   state     Json
   /// 確定したイベントの描写
   narrative String   @default("")
-  /// 次の選択肢（Choice[]）
   /// 次の選択肢（行動の形 intent つきで保存）
   choices   Json     @default("[]")
   /// 再送判定用のリクエストID（世界線・親ターン・requestId で一意）
-  requestId       String? @map("request_id")
+  requestId       String?   @map("request_id")
   /// 再送判定用の元リクエスト action
-  requestAction   Json?   @map("request_action")
-  /// 再送判定用の元リクエスト timeSkip（省略時は "day"）
-  requestTimeSkip String? @map("request_time_skip")
+  requestAction   Json?     @map("request_action")
+  /// 再送判定用の元リクエスト timeSkip（省略時は DAY と同じとみなす）
+  requestTimeSkip TimeSkip? @map("request_time_skip")
   /// このノードに至るためにプレイヤーが選んだ行動
   choiceTaken Json?  @map("choice_taken")
   createdAt DateTime @default(now()) @map("created_at")
 
-  world    World       @relation(fields: [worldId], references: [id], onDelete: Cascade)
-  parent   WorldNode?  @relation("WorldNodeTree", fields: [parentId], references: [id], onDelete: Cascade)
-  children WorldNode[] @relation("WorldNodeTree")
-  
+  world            World             @relation(fields: [worldId], references: [id], onDelete: Cascade)
+  parent           WorldNode?        @relation("WorldNodeTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children         WorldNode[]       @relation("WorldNodeTree")
+  turnRequestLocks TurnRequestLock[]
+
   @@unique([worldId, parentId, requestId])
   @@index([worldId])
   @@index([parentId])
   @@map("world_nodes")
+}
+
+/// advanceWorldNode の処理中を覚えておくための行（設計書11章）。
+/// 「世界線・親ターン・requestId」の組で一意にし、同じ組の再送が同時に来たら
+/// 2回目はこの一意制約違反（P2002）になるので、API側でそれを 409 REQUEST_IN_PROGRESS に変換する。
+/// 処理が終わったら（成功・失敗どちらでも）必ず削除する。生き残ったままの行は、保存済みのターンの有無で判定したあと、
+/// 一定時間より古ければ異常終了とみなして消してよい
+model TurnRequestLock {
+  id        String   @id @default(uuid())
+  worldId   String   @map("world_id")
+  /// 進める元のターン（advanceWorldNode のパスの nodeId。常に既存のターン）
+  parentId  String   @map("parent_id")
+  requestId String   @map("request_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  world  World     @relation(fields: [worldId], references: [id], onDelete: Cascade)
+  parent WorldNode @relation(fields: [parentId], references: [id], onDelete: Cascade)
+
+  @@unique([worldId, parentId, requestId])
+  @@map("turn_request_locks")
 }
