@@ -200,11 +200,17 @@ export function WorldSetupScreen() {
     setErrors(found);
     if (Object.keys(found).length > 0) return;
     setCreateError(null);
-    setUnknown(null);
     setCreating(true);
+    // この送信の前から結果不明だったか（作り直し）。そのときは、この送信が作られなかったと分かっても印を外さない
+    const before = draft.createSentAt;
     try {
       const result = await consentedCall("createWorld", () => {
-        sentAt.current = new Date();
+        // 同意のあと、送る直前に結果不明の印を下書きに残す（応答の前に再読み込みしても、通常の送信からは送らない）。
+        // 結果不明の表示を消すのもここ（同意を断ったら、復旧の表示はそのまま残す）
+        const marked = markCreateSent(draft, new Date());
+        change(marked);
+        sentAt.current = new Date(marked.createSentAt ?? Date.now());
+        setUnknown(null);
         return createWorld(toCreateWorldBody(persona.id, draft));
       });
       if (result === "declined") return;
@@ -215,20 +221,18 @@ export function WorldSetupScreen() {
       setPhase({ kind: "persona" });
       router.push(`/worlds/${result.id}/nodes/${result.rootNodeId}`);
     } catch (error) {
+      // 送ったあとに画面を離れた：作れたか分からないので、印は残す
       if (isAbort(error)) return;
-      // 結果不明：自動で再送しない・自動で開かない（設計書 8）
-      if (isUnknownCreationResult(error)) {
-        // 再読み込みしても結果不明が消えないように、下書きに残す（最初に送った時刻を保つ）
-        const marked = markCreateSent(draft, sentAt.current ?? new Date());
-        sentAt.current = new Date(marked.createSentAt ?? Date.now());
-        change(marked);
-        void checkCreated();
-      } else {
+      // 結果不明：自動で再送しない・自動で開かない（設計書 8）。印は送る前に残してある
+      if (isUnknownCreationResult(error)) void checkCreated();
+      else {
         setCreateError(error);
-        // 前の送信の結果はまだ分からない：「作り直す」を出したままにする
-        if (draft.createSentAt !== undefined) {
-          sentAt.current = new Date(draft.createSentAt);
+        if (before !== undefined) {
+          // 前の送信の結果はまだ分からない：「作り直す」を出したままにする
           void checkCreated();
+        } else {
+          // 作られていないと分かった：送る前の下書き（印なし）に戻す
+          change(draft);
         }
       }
     } finally {
