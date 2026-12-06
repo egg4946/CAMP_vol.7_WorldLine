@@ -173,7 +173,8 @@ export function PersonaFormScreen() {
     );
   }
   if (load.kind === "failed") {
-    return <ErrorNotice error={load.error} place="persona" onAction={(a) => (a === "go_start" ? void loadPersona() : onErrorAction(a))} />;
+    // 読み込みの失敗は、読み込みをやり直す（送信には回さない。original が無いまま作成を送らないように）
+    return <ErrorNotice error={load.error} place="persona" onAction={(a) => (a === "reload_page" ? window.location.reload() : void loadPersona())} />;
   }
 
   const setPerson = (index: number, patch: Partial<PersonaFormValues["people"][number]>) =>

@@ -181,7 +181,8 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
   };
 
   const onAdvanceError = (action: ErrorAction) => {
-    if (action === "retry_same_request") resend();
+    // 「もう一度」（入力エラーの共通の再試行・設計書 8）も、保存した一式を送り直す
+    if (action === "retry_same_request" || action === "retry") resend();
     else if (action === "choose_again") {
       // 選び直し：ターンを読み直す。選んでいた行動と書いた文は残す
       setView(initialView());

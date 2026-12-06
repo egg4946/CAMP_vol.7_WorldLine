@@ -38,17 +38,18 @@ export function MeScreen() {
   const consentedCall = useConsentedCall();
   const [persona, setPersona] = useState<Persona | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
-  const [inferring, setInferring] = useState(false);
+  // full：来たときの最初の推測（全面の待ち表示）。inline：「もう一度推測する」（一覧と書きかけの内容は外さない）
+  const [inferring, setInferring] = useState<"full" | "inline" | null>(null);
   const [inferDeclined, setInferDeclined] = useState(false);
   const [inferError, setInferError] = useState<unknown>(null);
   // 推測は最新の1件だけを生かす。手動（もう一度推測する）でも、画面を離れたら止め、遅れて返った結果は反映しない
   const [latest] = useState(createLatestRequest);
 
   const runInfer = useCallback(
-    async (personaId: string) => {
+    async (personaId: string, show: "full" | "inline" = "inline") => {
       const signal = latest.start();
       setInferError(null);
-      setInferring(true);
+      setInferring(show);
       try {
         const result = await consentedCall("inferPersonaFacts", () => inferPersonaFacts(personaId, signal));
         if (signal.aborted) return;
@@ -59,7 +60,7 @@ export function MeScreen() {
         if (!signal.aborted && !isAbort(error)) setInferError(error);
       } finally {
         // 新しい推測に置き換わった・画面を離れたときは、待ち表示をそちらに任せる
-        if (!signal.aborted) setInferring(false);
+        if (!signal.aborted) setInferring(null);
       }
     },
     [consentedCall, latest],
@@ -67,14 +68,14 @@ export function MeScreen() {
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
-      setInferring(false);
+      setInferring(null);
       try {
         const p = await getCurrentPersona(signal);
         if (signal?.aborted) return;
         setPersona(p);
         setLoadError(null);
         // AIの推測が1つも無ければ、来たときに推測する（同意が無ければ、ここで同意を求める）
-        if (!p.facts.some((f) => f.source === "ai_inference")) await runInfer(p.id);
+        if (!p.facts.some((f) => f.source === "ai_inference")) await runInfer(p.id, "full");
       } catch (error) {
         if (!isAbort(error)) setLoadError(error);
       }
@@ -107,13 +108,18 @@ export function MeScreen() {
       />
     );
   }
-  if (!persona || inferring) return <LoadingScene message="AIがあなたを読み取っています…" />;
+  if (!persona || inferring === "full") return <LoadingScene message="AIがあなたを読み取っています…" />;
 
   const visible = persona.facts.filter((f) => f.status !== "rejected");
   const rejected = persona.facts.filter((f) => f.status === "rejected");
 
   return (
     <div className="flex flex-col gap-8">
+      {inferring === "inline" && (
+        <p className="text-sm text-muted-foreground" role="status">
+          AIがあなたを読み取っています…（書きかけの内容はそのまま残ります）
+        </p>
+      )}
       {inferDeclined && (
         <Panel className="flex flex-col gap-3">
           <p className="text-sm leading-relaxed">同意していただければ、AIがあなたのことを推測します。</p>
@@ -155,8 +161,8 @@ export function MeScreen() {
       <AddFact personaId={persona.id} onAdded={replaceFact} onReloaded={setPersona} />
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-6">
-        <Button variant="outline" size="lg" className="font-dot" onClick={() => void runInfer(persona.id)}>
-          もう一度推測する
+        <Button variant="outline" size="lg" className="font-dot" disabled={inferring !== null} onClick={() => void runInfer(persona.id)}>
+          {inferring === "inline" ? "推測しています…" : "もう一度推測する"}
         </Button>
         <Button size="lg" className="h-11 px-6 font-dot text-base" onClick={() => router.push("/worlds/new")}>
           この内容で進む

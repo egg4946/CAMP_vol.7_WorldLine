@@ -13,8 +13,18 @@ import { PRIVACY_NOTICE } from "@/lib/copy";
 import { isUnknownCreationResult, worldCandidates } from "@/lib/errors/creation";
 import { createLatestRequest } from "@/lib/latest-request";
 import { PREMISE_KEY } from "@/lib/persona-form";
-import { createWorld, createWorldSetup, getCurrentPersona, listWorlds, type Persona, type WorldSummary } from "@/lib/screen-api";
-import { draftFromProposal, SETUP_DRAFT_KEY, SetupDraftSchema, toCreateWorldBody, validateDraft, type SetupDraft } from "@/lib/setup-draft";
+import { apiModeOf, createWorld, createWorldSetup, getCurrentPersona, listWorlds, type Persona, type WorldSummary } from "@/lib/screen-api";
+import {
+  draftFromProposal,
+  markCreateSent,
+  matchesDraft,
+  SETUP_DRAFT_KEY,
+  SetupDraftSchema,
+  toCreateWorldBody,
+  validateDraft,
+  type DraftOwner,
+  type SetupDraft,
+} from "@/lib/setup-draft";
 import { cn } from "@/lib/utils";
 import { Chip, FieldError, fieldClass, Panel, Section } from "./form-bits";
 import { PremisePicker } from "./premise-picker";
@@ -39,9 +49,17 @@ function isAbort(error: unknown) {
   return error instanceof DOMException && error.name === "AbortError";
 }
 
-function readDraft(premise: string | null): SetupDraft | null {
+/** 世界線を作る先（本物のAPIか固定データか）。準備中なら null */
+function currentSource(): DraftOwner["source"] | null {
+  const mode = apiModeOf("createWorld");
+  return mode === "unavailable" ? null : mode;
+}
+
+/** 今の「もしも」・人物像・作成元と一致する下書きだけを読む（固定データの下書きを本物のAPIに送らない） */
+function readDraft(premise: string, personaId: string): SetupDraft | null {
   const draft = readJson(sessionStore(), SETUP_DRAFT_KEY, SetupDraftSchema);
-  return draft && draft.premise === premise ? draft : null;
+  const source = currentSource();
+  return draft && source && matchesDraft(draft, { premise, personaId, source }) ? draft : null;
 }
 
 /** 世界のルールと質問（設計書 5.4）。提案と編集中の内容は sessionStorage に置き、再読み込みでAIを呼び直さない */
@@ -54,7 +72,7 @@ export function WorldSetupScreen() {
   const [latest] = useState(createLatestRequest);
   const life = useRef<AbortController | null>(null);
   const [premise, setPremise] = useState<string | null>(() => sessionStore().get(PREMISE_KEY));
-  const [draft, setDraft] = useState<SetupDraft | null>(() => readDraft(sessionStore().get(PREMISE_KEY)));
+  const [draft, setDraft] = useState<SetupDraft | null>(null);
   const [persona, setPersona] = useState<Persona | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "persona" });
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -71,7 +89,9 @@ export function WorldSetupScreen() {
         const result = await consentedCall("createWorldSetup", () => createWorldSetup({ personaId: p.id, premise: chosen }, signal));
         if (signal.aborted) return;
         if (result === "declined") return setPhase({ kind: "declined" });
-        const next = draftFromProposal(chosen, result);
+        const source = currentSource();
+        if (source === null) return;
+        const next = draftFromProposal(chosen, result, { personaId: p.id, source });
         writeJson(sessionStore(), SETUP_DRAFT_KEY, next);
         setDraft(next);
         setPhase({ kind: "editing" });
@@ -84,6 +104,16 @@ export function WorldSetupScreen() {
     [consentedCall, latest],
   );
 
+  const checkCreated = useCallback(async () => {
+    setUnknown({ kind: "checking" });
+    try {
+      const { worlds } = await listWorlds();
+      setUnknown({ kind: "listed", candidates: worldCandidates(worlds, sentAt.current ?? new Date()), readFailed: false });
+    } catch {
+      setUnknown({ kind: "listed", candidates: [], readFailed: true });
+    }
+  }, []);
+
   /** 人物像を読み、下書きがあれば（同意を確かめて）編集へ、無ければ提案を作る */
   const load = useCallback(
     async (signal: AbortSignal) => {
@@ -91,7 +121,7 @@ export function WorldSetupScreen() {
       // 前の作成の結果やエラーを消す（作成済みの古い下書きから、もう一度作れてしまわないように）
       const chosen = sessionStore().get(PREMISE_KEY);
       setPremise(chosen);
-      setDraft(readDraft(chosen));
+      setDraft(null);
       setPhase({ kind: "persona" });
       setErrors({});
       setCreateError(null);
@@ -102,7 +132,14 @@ export function WorldSetupScreen() {
         setPersona(p);
         const current = sessionStore().get(PREMISE_KEY);
         if (current === null) return setPhase({ kind: "pick" });
-        if (readDraft(current)) {
+        const saved = readDraft(current, p.id);
+        if (saved) {
+          setDraft(saved);
+          // 前の作成の結果が分からないまま再読み込みした：結果不明のまま続ける（通常の送信は止め、一覧を確かめる）
+          if (saved.createSentAt) {
+            sentAt.current = new Date(saved.createSentAt);
+            void checkCreated();
+          }
           // 下書きの欄も、開く前に同意を求める（設計書 5.0）。断られたら下書きは残し、欄は開かない
           const agreed = await ensureConsent();
           if (signal.aborted) return;
@@ -113,7 +150,7 @@ export function WorldSetupScreen() {
         if (!signal.aborted && !isAbort(error)) setPhase({ kind: "failed", error, place: "persona", step: "load" });
       }
     },
-    [ensureConsent, propose],
+    [checkCreated, ensureConsent, propose],
   );
 
   useEffect(() => {
@@ -149,20 +186,16 @@ export function WorldSetupScreen() {
     setPhase({ kind: "pick" });
   };
 
-  const checkCreated = async () => {
-    setUnknown({ kind: "checking" });
-    try {
-      const { worlds } = await listWorlds();
-      setUnknown({ kind: "listed", candidates: worldCandidates(worlds, sentAt.current ?? new Date()), readFailed: false });
-    } catch {
-      setUnknown({ kind: "listed", candidates: [], readFailed: true });
-    }
-  };
-
   /** recreate：結果不明のあとの「作り直す」だけが true（通常の送信は、結果不明のあいだ止める） */
   const start = async (recreate = false) => {
     if (!draft || !persona) return;
-    if (unknown !== null && !recreate) return;
+    if ((unknown !== null || draft.createSentAt !== undefined) && !recreate) return;
+    const source = currentSource();
+    if (source === null || !matchesDraft(draft, { premise: draft.premise, personaId: persona.id, source })) {
+      // 作成元（本物か固定データか）が変わった：この下書きは送らず、読み直す
+      void load(life.current?.signal ?? new AbortController().signal);
+      return;
+    }
     const found = validateDraft(draft);
     setErrors(found);
     if (Object.keys(found).length > 0) return;
@@ -184,8 +217,20 @@ export function WorldSetupScreen() {
     } catch (error) {
       if (isAbort(error)) return;
       // 結果不明：自動で再送しない・自動で開かない（設計書 8）
-      if (isUnknownCreationResult(error)) void checkCreated();
-      else setCreateError(error);
+      if (isUnknownCreationResult(error)) {
+        // 再読み込みしても結果不明が消えないように、下書きに残す（最初に送った時刻を保つ）
+        const marked = markCreateSent(draft, sentAt.current ?? new Date());
+        sentAt.current = new Date(marked.createSentAt ?? Date.now());
+        change(marked);
+        void checkCreated();
+      } else {
+        setCreateError(error);
+        // 前の送信の結果はまだ分からない：「作り直す」を出したままにする
+        if (draft.createSentAt !== undefined) {
+          sentAt.current = new Date(draft.createSentAt);
+          void checkCreated();
+        }
+      }
     } finally {
       setCreating(false);
     }
@@ -317,7 +362,7 @@ export function WorldSetupScreen() {
 
       <div className="flex flex-col gap-3 border-t border-border pt-6">
         {Object.keys(errors).length > 0 && <p className="text-sm text-destructive">入力内容を確かめてください</p>}
-        <Button size="lg" className="h-11 self-end px-6 font-dot text-base" disabled={unknown !== null} onClick={() => void start()}>
+        <Button size="lg" className="h-11 self-end px-6 font-dot text-base" disabled={unknown !== null || draft.createSentAt !== undefined} onClick={() => void start()}>
           この世界で始める
         </Button>
         {createError !== null && (
