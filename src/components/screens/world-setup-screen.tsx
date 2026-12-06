@@ -210,6 +210,8 @@ export function WorldSetupScreen() {
     const sentIsStored = () => sent.draft !== null && isSentDraft(readJson(sessionStore(), SETUP_DRAFT_KEY, SetupDraftSchema), sent.draft);
     try {
       const result = await consentedCall("createWorld", () => {
+        // 同意のダイアログを開いたまま画面を離れていたら、送らない（離れた画面から世界線を作らない）
+        if (visit !== life.current || visit?.signal.aborted) throw new DOMException("画面を離れたので送りません", "AbortError");
         // 同意のあと、送る直前に結果不明の印を下書きに残す（応答の前に再読み込みしても、通常の送信からは送らない）。
         // 結果不明の表示を消すのもここ（同意を断ったら、復旧の表示はそのまま残す）
         const marked = markCreateSent(draft, new Date());
