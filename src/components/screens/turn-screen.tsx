@@ -1,10 +1,12 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { z } from "zod";
+import { useConsentedCall } from "@/components/consent/consent-provider";
 import { ErrorNotice } from "@/components/error-notice";
 import { SceneView } from "@/components/pixel/scene-view";
+import { AdvanceProgress } from "@/components/turn/advance-progress";
 import { BranchTree } from "@/components/turn/branch-tree";
 import { CharactersPanel, RulesPanel } from "@/components/turn/characters-panel";
 import { ChoiceList } from "@/components/turn/choice-list";
@@ -13,11 +15,16 @@ import { MobileDock } from "@/components/turn/mobile-dock";
 import { ProtagonistPanel, StatLine } from "@/components/turn/protagonist-panel";
 import { StoryView } from "@/components/turn/story-view";
 import { Button } from "@/components/ui/button";
+import { ApiClientError } from "@/lib/api/client";
 import type { TimeSkip } from "@/lib/engine/schema";
-import { sessionStore } from "@/lib/browser-storage";
+import { localStore, sessionStore } from "@/lib/browser-storage";
+import { hasConsent } from "@/lib/consent";
+import type { ErrorAction } from "@/lib/errors/describe";
 import { formatGameDate } from "@/lib/pixel/game-date";
-import { apiModeOf, getWorld, getWorldNode, type WorldDetail, type WorldNode } from "@/lib/screen-api";
-import { clearTurnHandoff, loadTurnNode, peekTurnHandoff } from "@/lib/turn/handoff";
+import { advanceWorldNode, apiModeOf, getWorld, getWorldNode, type WorldDetail, type WorldNode } from "@/lib/screen-api";
+import { initialView, runAdvance, type AdvanceView } from "@/lib/turn/advance";
+import { clearTurnHandoff, loadTurnNode, peekTurnHandoff, setTurnHandoff } from "@/lib/turn/handoff";
+import { clearPending, loadPending, newPending, savePending, type PendingAdvance } from "@/lib/turn/pending";
 import { statDeltas, type Stats } from "@/lib/turn/stat-delta";
 import { bannerFor, latestNodeIdOf } from "@/lib/turn/tree";
 
@@ -28,6 +35,12 @@ type Loaded = { node: WorldNode; prevStats: Stats | null; fromHandoff: boolean }
 function isAbort(error: unknown) {
   return error instanceof DOMException && error.name === "AbortError";
 }
+
+function isConflict(error: unknown) {
+  return error instanceof ApiClientError && error.code === "CONFLICT";
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 const BANNER_TEXT = {
   branch_point: "過去のターンを見ています。ここから選ぶと、新しい世界線に分かれます",
@@ -42,6 +55,12 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
   const [error, setError] = useState<unknown>(null);
   const [showIntro, setShowIntro] = useState(false);
   const [timeSkip, setTimeSkip] = useState<z.infer<typeof TimeSkip>>("day");
+  const [view, setView] = useState<AdvanceView>(initialView);
+  // このターンから送った（または再読み込み前に送っていた）入力一式。「前の行動の結果を取りに行く」に使う
+  const [pending, setPending] = useState<PendingAdvance | null>(null);
+  const [selectedChoiceId, setSelectedChoiceId] = useState<string | null>(null);
+  const advanceAbort = useRef<AbortController | null>(null);
+  const consentedCall = useConsentedCall();
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -56,6 +75,7 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
         setWorld(detail);
         setError(null);
         setShowIntro(turn.node.parentId === null && sessionStore().get(introKey(worldId)) === null);
+        setPending(loadPending(sessionStore(), worldId, turn.node.id));
       } catch (e) {
         if (!isAbort(e)) setError(e);
       }
@@ -65,7 +85,12 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
 
   useEffect(() => {
     const controller = new AbortController();
-    void Promise.resolve().then(() => load(controller.signal));
+    void Promise.resolve().then(() => {
+      // Next.js は離れたページを隠して状態を残す（Activity）。戻ってきたとき、前に進めた様子や選択を残さない
+      setView(initialView());
+      setSelectedChoiceId(null);
+      return load(controller.signal);
+    });
     return () => controller.abort();
   }, [load]);
 
@@ -74,7 +99,43 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
     if (loaded?.fromHandoff) clearTurnHandoff(worldId, loaded.node.id);
   }, [loaded, worldId]);
 
+  // 画面を離れる（部品が外れる）ときは、進めている途中の通信を止める
+  useEffect(() => () => advanceAbort.current?.abort(), []);
+
   const openNode = (id: string) => router.push(`/worlds/${worldId}/nodes/${id}`);
+
+  /** 保存した入力一式で送る（最初の送信・自動の送り直し・「もう一度」・再読み込み後のすべて） */
+  const send = async (p: PendingAdvance, prevStats: Stats) => {
+    advanceAbort.current?.abort();
+    const controller = new AbortController();
+    advanceAbort.current = controller;
+    try {
+      const result = await consentedCall("advanceWorldNode", () =>
+        runAdvance(p, {
+          stream: (input, signal) => advanceWorldNode(input, signal),
+          sleep,
+          canSend: () => hasConsent(localStore()),
+          onView: setView,
+          signal: controller.signal,
+        }),
+      );
+      // 同意を断られたら送らない。保存した一式は残す
+      if (result === "declined") return;
+      if (result.phase === "done" && result.node) {
+        clearPending(sessionStore());
+        setTurnHandoff({ worldId, node: result.node, prevStats });
+        router.replace(`/worlds/${worldId}/nodes/${result.node.id}`);
+        return;
+      }
+      // CONFLICT ならこの一式はもう使えない（設計書 7.2）
+      if (result.phase === "failed" && isConflict(result.error)) {
+        clearPending(sessionStore());
+        setPending(null);
+      }
+    } catch (e) {
+      if (!isAbort(e)) setView((v) => ({ ...v, phase: "failed", text: "", outcome: null, eventTitle: null, tentative: false, error: e }));
+    }
+  };
 
   if (error !== null) {
     return (
@@ -99,6 +160,34 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
   const banner = bannerFor(node.id, world.nodes);
   const latestId = world.nodes.length > 0 ? latestNodeIdOf(world.nodes) : node.id;
   const advanceUnavailable = apiModeOf("advanceWorldNode") === "unavailable";
+
+  const choose = (action: PendingAdvance["action"]) => {
+    // 別の行動を選んだら、新しい requestId の新しい一式。送る前に保存する
+    const p = newPending(worldId, node.id, action, timeSkip);
+    savePending(sessionStore(), p);
+    setPending(p);
+    setSelectedChoiceId(action.type === "choice" ? action.choiceId : null);
+    void send(p, state.protagonist.stats);
+  };
+
+  const resend = () => {
+    const p = loadPending(sessionStore(), worldId, node.id);
+    if (p) void send(p, state.protagonist.stats);
+    else setView(initialView());
+  };
+
+  const onAdvanceError = (action: ErrorAction) => {
+    if (action === "retry_same_request") resend();
+    else if (action === "choose_again") {
+      // 選び直し：ターンを読み直す。選んでいた行動と書いた文は残す
+      setView(initialView());
+      void load();
+    } else if (action === "go_worlds") router.push("/worlds");
+    else if (action === "reload_page") window.location.reload();
+    else setView(initialView());
+  };
+
+  const running = view.phase === "running" || view.phase === "done";
 
   const closeIntro = () => {
     sessionStore().set(introKey(worldId), "1");
@@ -139,14 +228,26 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
 
           <StoryView text={node.narrative} />
 
-          <div className="border-t border-border pt-4">
-            {advanceUnavailable && <p className="mb-3 text-sm text-muted-foreground">行動して進めるのは準備中です。</p>}
+          <AdvanceProgress view={view} />
+
+          <div className="flex flex-col gap-3 border-t border-border pt-4">
+            {advanceUnavailable && <p className="text-sm text-muted-foreground">行動して進めるのは準備中です。</p>}
+            {!advanceUnavailable && pending && view.phase === "idle" && (
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-accent/50 bg-accent/10 p-3 text-sm">
+                <span className="flex-1">前に選んだ行動の結果が、まだ届いていません。</span>
+                <Button size="sm" className="font-dot" onClick={() => void send(pending, state.protagonist.stats)}>
+                  前の行動の結果を取りに行く
+                </Button>
+              </div>
+            )}
+            {view.phase === "failed" && view.error !== null && <ErrorNotice error={view.error} place="turn" onAction={onAdvanceError} />}
             <ChoiceList
               choices={node.choices}
               pendingDecision={state.pendingDecision}
-              disabled={advanceUnavailable}
-              onChoose={() => {}}
-              onFreeText={() => {}}
+              disabled={advanceUnavailable || running}
+              selectedChoiceId={selectedChoiceId}
+              onChoose={(choiceId) => choose({ type: "choice", choiceId })}
+              onFreeText={(text) => choose({ type: "free_text", text })}
               timeSkip={timeSkip}
               onTimeSkip={setTimeSkip}
             />

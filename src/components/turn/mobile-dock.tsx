@@ -1,7 +1,7 @@
 "use client";
 
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 export type DockTab = { id: string; label: string; content: ReactNode };
 
@@ -9,6 +9,8 @@ export type DockTab = { id: string; label: string; content: ReactNode };
 export function MobileDock({ tabs }: { tabs: DockTab[] }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const open = tabs.find((t) => t.id === openId) ?? null;
+  // 分岐の木から別のターンへ移ると、Next.js はこのページを隠して状態を残す。戻ったときにシートが開いたままにならないよう、離れるときに閉じる
+  useEffect(() => () => setOpenId(null), []);
 
   return (
     <>
