@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { DotGothic16, Noto_Sans_JP } from "next/font/google";
+import { ConsentProvider } from "@/components/consent/consent-provider";
 import "./globals.css";
 
 // 見出し・数値・ターン表示・ボタンはドット文字、本文は読みやすい日本語の文字（設計書 6.1）
@@ -22,7 +23,9 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="ja" className={`${dotGothic.variable} ${notoSansJp.variable} h-full antialiased`}>
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">
+        <ConsentProvider>{children}</ConsentProvider>
+      </body>
     </html>
   );
 }
