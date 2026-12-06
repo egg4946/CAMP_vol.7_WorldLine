@@ -16,6 +16,7 @@ import { PREMISE_KEY } from "@/lib/persona-form";
 import { apiModeOf, createWorld, createWorldSetup, getCurrentPersona, listWorlds, type Persona, type WorldSummary } from "@/lib/screen-api";
 import {
   draftFromProposal,
+  isSentDraft,
   markCreateSent,
   matchesDraft,
   SETUP_DRAFT_KEY,
@@ -203,20 +204,30 @@ export function WorldSetupScreen() {
     setCreating(true);
     // この送信の前から結果不明だったか（作り直し）。そのときは、この送信が作られなかったと分かっても印を外さない
     const before = draft.createSentAt;
+    // 送った画面の表示（離れると life が止まり、戻ると新しくなる）と、送った下書き。遅れて返った応答は、これがまだ有効なときだけ反映する
+    const visit = life.current;
+    const sent: { draft: SetupDraft | null } = { draft: null };
+    const sentIsStored = () => sent.draft !== null && isSentDraft(readJson(sessionStore(), SETUP_DRAFT_KEY, SetupDraftSchema), sent.draft);
     try {
       const result = await consentedCall("createWorld", () => {
         // 同意のあと、送る直前に結果不明の印を下書きに残す（応答の前に再読み込みしても、通常の送信からは送らない）。
         // 結果不明の表示を消すのもここ（同意を断ったら、復旧の表示はそのまま残す）
         const marked = markCreateSent(draft, new Date());
+        sent.draft = marked;
         change(marked);
         sentAt.current = new Date(marked.createSentAt ?? Date.now());
         setUnknown(null);
         return createWorld(toCreateWorldBody(persona.id, draft));
       });
       if (result === "declined") return;
-      sessionStore().remove(SETUP_DRAFT_KEY);
-      sessionStore().remove(PREMISE_KEY);
-      // 作成済みの下書きを画面に残さない（戻ったときに同じ世界線をもう一度作れないように）
+      // 作成済みの下書きを残さない（戻ったときに同じ世界線をもう一度作れないように）。
+      // ただし、離れたあとに選び始めた別の下書きと「もしも」は消さない
+      if (sentIsStored() && sent.draft) {
+        sessionStore().remove(SETUP_DRAFT_KEY);
+        if (sessionStore().get(PREMISE_KEY) === sent.draft.premise) sessionStore().remove(PREMISE_KEY);
+      }
+      // 送った画面をもう離れた（戻って別の操作を始めたかもしれない）：画面を移らない。世界線は一覧から開ける
+      if (visit !== life.current || visit?.signal.aborted) return;
       setDraft(null);
       setPhase({ kind: "persona" });
       router.push(`/worlds/${result.id}/nodes/${result.rootNodeId}`);
@@ -230,8 +241,8 @@ export function WorldSetupScreen() {
         if (before !== undefined) {
           // 前の送信の結果はまだ分からない：「作り直す」を出したままにする
           void checkCreated();
-        } else {
-          // 作られていないと分かった：送る前の下書き（印なし）に戻す
+        } else if (sentIsStored()) {
+          // 作られていないと分かった：送る前の下書き（印なし）に戻す（離れたあとの別の下書きは上書きしない）
           change(draft);
         }
       }
@@ -373,6 +384,8 @@ export function WorldSetupScreen() {
           <ErrorNotice
             error={createError}
             place="create"
+            // 結果不明のあいだは、送り直しを警告つきの「作り直す」だけにする（「もう一度」は出さない）
+            hideAction={draft.createSentAt !== undefined}
             onAction={(a) => {
               if (a === "retry") void start();
               else if (a === "go_start") router.push("/start");

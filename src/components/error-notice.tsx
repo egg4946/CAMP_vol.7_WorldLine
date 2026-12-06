@@ -11,16 +11,19 @@ export function ErrorNotice({
   error,
   place,
   onAction,
+  hideAction = false,
   className,
 }: {
   error: unknown;
   place: ErrorPlace;
   onAction: (action: ErrorAction) => void;
+  /** 文言だけを出し、ボタンを出さない（ほかの場所に、代わりの操作があるとき） */
+  hideAction?: boolean;
   className?: string;
 }) {
   const described = describeError(error, place);
   if (!described) return null;
-  const label = actionLabel(described.action, error);
+  const label = hideAction ? null : actionLabel(described.action, error);
 
   return (
     <div role="alert" className={cn("flex items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-3", className)}>

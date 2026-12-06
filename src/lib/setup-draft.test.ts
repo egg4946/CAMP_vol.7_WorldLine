@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CreateWorldRequest } from "@/contracts/schemas";
 import type { WorldSetupProposal } from "@/lib/screen-api";
-import { draftFromProposal, markCreateSent, matchesDraft, SetupDraftSchema, toCreateWorldBody, validateDraft } from "./setup-draft";
+import { draftFromProposal, isSentDraft, markCreateSent, matchesDraft, SetupDraftSchema, toCreateWorldBody, validateDraft } from "./setup-draft";
 
 const PREMISE = "明日から10秒間だけ時間を止められるようになる";
 const OWNER = { personaId: "p-1", source: "fake" } as const;
@@ -91,5 +91,24 @@ describe("validateDraft", () => {
     expect(validateDraft({ ...base, rules: ["ok", " "] })["rules.1"]).toBeDefined();
     expect(validateDraft({ ...base, rules: ["あ".repeat(201)] })["rules.0"]).toBeDefined();
     expect(validateDraft({ ...base, answers: { q2: "あ".repeat(201) } })["answers.q2"]).toBeDefined();
+  });
+});
+
+describe("isSentDraft（保存中の下書きが、送ったときのものか）", () => {
+  const sent = markCreateSent(draftFromProposal(PREMISE, proposal, OWNER), new Date("2026-12-07T10:00:00.000Z"));
+  it("送ったときの下書き（同じ「もしも」・人物像・作成元・送った時刻）なら true", () => {
+    expect(isSentDraft({ ...sent, title: "あとで直したタイトル" }, sent)).toBe(true);
+  });
+  it("下書きが無ければ false", () => {
+    expect(isSentDraft(null, sent)).toBe(false);
+  });
+  it("画面を離れて別の「もしも」を選び始めた下書きは false（消したり、古い下書きで上書きしたりしない）", () => {
+    expect(isSentDraft(draftFromProposal("別のもしも", proposal, OWNER), sent)).toBe(false);
+  });
+  it("同じ「もしも」でも、選び直して作った新しい下書き（送った印が無い）は false", () => {
+    expect(isSentDraft(draftFromProposal(PREMISE, proposal, OWNER), sent)).toBe(false);
+  });
+  it("作成元が違えば false", () => {
+    expect(isSentDraft({ ...sent, source: "real" }, sent)).toBe(false);
   });
 });

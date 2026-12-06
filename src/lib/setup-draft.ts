@@ -41,6 +41,19 @@ export function matchesDraft(d: SetupDraft, current: DraftOwner & { premise: str
   return d.premise === current.premise && d.personaId === current.personaId && d.source === current.source;
 }
 
+/**
+ * 保存中の下書きが、送ったときのものか（同じ「もしも」・人物像・作成元・送った時刻）。
+ * 遅れて返った応答で、画面を離れたあとに選び始めた別の下書きを消したり上書きしたりしないために使う
+ */
+export function isSentDraft(stored: SetupDraft | null, sent: SetupDraft): boolean {
+  return (
+    stored !== null &&
+    sent.createSentAt !== undefined &&
+    stored.createSentAt === sent.createSentAt &&
+    matchesDraft(stored, { premise: sent.premise, personaId: sent.personaId, source: sent.source })
+  );
+}
+
 /** 作成の結果が分からなかったことを残す。作り直しても、最初に送った時刻を保つ */
 export function markCreateSent(d: SetupDraft, sentAt: Date): SetupDraft {
   return { ...d, createSentAt: d.createSentAt ?? sentAt.toISOString() };
