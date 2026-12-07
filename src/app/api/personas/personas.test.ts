@@ -203,6 +203,21 @@ describe("updatePersona", () => {
     expect(cleared.json.people).toEqual([]);
   });
 
+  it("同時の変更は順番に処理する（消した人を、同時に届いた更新で復活させない）", async () => {
+    for (let i = 0; i < 5; i++) {
+      const { persona } = await newPlayerWithPersona({ ...profile, people: [{ nickname: "タク", relation: "friend" }] });
+      const id = persona.people[0].id;
+      const [clear, update] = await Promise.all([
+        patch(persona.id, { people: [] }),
+        patch(persona.id, { people: [{ id, nickname: "タクヤ", relation: "friend" }] }),
+      ]);
+      // 「消す」が先なら更新は CONFLICT、「更新」が先ならそのあと消える。どちらでも最後は誰もいない
+      expect(clear.res.status).toBe(200);
+      expect([200, 409]).toContain(update.res.status);
+      expect((await current()).json.people).toEqual([]);
+    }
+  });
+
   it("身近な人を省略すると変えない", async () => {
     const { persona } = await newPlayerWithPersona({ ...profile, people: [{ nickname: "タク", relation: "friend" }] });
     const { json } = await patch(persona.id, { values: ["仲間"] });
@@ -218,6 +233,23 @@ describe("updatePersona", () => {
     expect(res.status).toBe(409);
     expect(json.error.code).toBe("CONFLICT");
     expect((await current()).json).toMatchObject({ occupation: "大学生", people: persona.people });
+  });
+
+  it("他の人物像の身近な人の id も、無い id と同じく 409 CONFLICT（他人の人かどうかを区別しない。設計書 6.3）", async () => {
+    const theirs = await newPlayerWithPersona({ ...profile, people: [{ nickname: "他人の友人", relation: "friend" }] });
+    const mine = await newPlayerWithPersona({ ...profile, people: [{ nickname: "タク", relation: "friend" }] });
+    const other = await patch(mine.persona.id, { people: [{ id: theirs.persona.people[0].id, nickname: "x", relation: "friend" }] });
+    const missing = await patch(mine.persona.id, { people: [{ id: "no-such-person", nickname: "x", relation: "friend" }] });
+    expect(other.res.status).toBe(409);
+    expect(other.json.error.code).toBe("CONFLICT");
+    expect(other.json.error.message).toBe(missing.json.error.message);
+  });
+
+  it("未知の項目だけの変更は 400 VALIDATION_ERROR（設計書 6.3）", async () => {
+    const { persona } = await newPlayerWithPersona();
+    const { res, json } = await patch(persona.id, { nickname: "x" });
+    expect(res.status).toBe(400);
+    expect(json.error.code).toBe("VALIDATION_ERROR");
   });
 
   it("同じ id を2回送ると 400 VALIDATION_ERROR、空の変更も 400", async () => {

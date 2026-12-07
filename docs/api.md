@@ -71,7 +71,7 @@ src/contracts（zod） ──生成──▶ docs/openapi.json ──表示─�
 | ⑤ターンを表示 | GET | /api/worlds/{worldId}/nodes/{nodeId} | getWorldNode | 必要 |
 | ⑥行動を選んで進める（ストリーミング） | POST | /api/worlds/{worldId}/nodes/{nodeId}/advance | advanceWorldNode | 必要 |
 
-現時点で `available` は getHealth だけ。他はすべて `planned`。
+どれが `available`（実装済み）かは `npm run contract:status` で見る（Swagger UI でも、未実装は summary に【未実装】と出る）。
 
 ## 共通の決まり
 
