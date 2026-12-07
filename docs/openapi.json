@@ -30,15 +30,15 @@
         "tags": [
           "Persona"
         ],
-        "summary": "【未実装】人物像を作る（第1段階：基本プロフィール）",
-        "description": "**【未実装】契約だけ決まっている。まだ呼び出せない（404になる）。**\n\nプレイヤーを識別するCookieが無ければ発行する。項目（facts）は空で作られる。",
+        "summary": "人物像を作る（第1段階：基本プロフィール）",
+        "description": "プレイヤーを識別するCookieが無ければ発行する。項目（facts）は空で作られる。",
         "security": [
           {},
           {
             "playerCookie": []
           }
         ],
-        "x-availability": "planned",
+        "x-availability": "available",
         "requestBody": {
           "required": true,
           "content": {
@@ -149,14 +149,13 @@
         "tags": [
           "Persona"
         ],
-        "summary": "【未実装】基本プロフィールを変更する",
-        "description": "**【未実装】契約だけ決まっている。まだ呼び出せない（404になる）。**",
+        "summary": "基本プロフィールを変更する",
         "security": [
           {
             "playerCookie": []
           }
         ],
-        "x-availability": "planned",
+        "x-availability": "available",
         "parameters": [
           {
             "in": "path",
@@ -961,14 +960,13 @@
         "tags": [
           "Persona"
         ],
-        "summary": "【未実装】自分の最新の人物像を取得する",
-        "description": "**【未実装】契約だけ決まっている。まだ呼び出せない（404になる）。**",
+        "summary": "自分の最新の人物像を取得する",
         "security": [
           {
             "playerCookie": []
           }
         ],
-        "x-availability": "planned",
+        "x-availability": "available",
         "responses": {
           "200": {
             "description": "最新の人物像",

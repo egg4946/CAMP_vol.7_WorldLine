@@ -12,5 +12,7 @@ export default defineConfig({
   test: {
     include: ["src/**/*.test.ts"],
     environment: "node",
+    // DBを使うテスト（APIの実装）のために .env の DATABASE_URL を読む（CIでは環境変数で渡すので、既にあれば上書きしない）
+    setupFiles: ["dotenv/config"],
   },
 });
