@@ -5,27 +5,28 @@
  *
  *   vi.mock("next/server", () => ({ connection: async () => {} }));
  *   vi.mock("next/navigation", () => ({ unstable_rethrow: () => {} }));
- *   vi.mock("next/headers", () => ({ cookies: async () => cookieJar }));
+ *   vi.mock("next/headers", async () => {
+ *     const { cookieJar } = await import("@/server/testing/cookie-jar");
+ *     return { cookies: async () => cookieJar };
+ *   });
  *
- * DBは本物（.env または環境変数の DATABASE_URL）を使う。テストは並行して動くので、
+ * next/headers の置き換えは、必ず testing/cookie-jar（何も読み込まないファイル）から cookieJar を取る。
+ * このファイル（testing/api）から取ると、読み込む順番によって循環して cookies() が未定義を返す
+ *
+ * DBはテスト用のDB（TEST_DATABASE_URL。vitest.setup.ts が DATABASE_URL に入れる）を使う。テストは並行して動くので、
  * テーブルを消さずに、テストごとに新しいプレイヤーを作って、そのプレイヤーのデータだけを見る。
+ * DBを使うテストファイルは、このファイルを最初に読み込む（@/server/db より先に。DBの設定が無いときに、ここで分かりやすく止めるため）
  */
-import { PLAYER_COOKIE } from "@/server/player";
+import { PLAYER_COOKIE } from "@/server/player-cookie";
+import { cookieJar } from "./cookie-jar";
+import { TEST_DATABASE_HELP } from "./test-database";
 
-type CookieOptions = Record<string, unknown>;
+// DBを使うテストだけがこのファイルを読み込む。テスト用のDBが無ければ、スキップせずに止める（AGENTS.md）
+if (!process.env.TEST_DATABASE_URL) {
+  throw new Error(`DBを使うテストには TEST_DATABASE_URL が必要です（${TEST_DATABASE_HELP}）`);
+}
 
-/** next/headers の cookies() の代わり。届いたCookie（incoming）と、発行したCookie（issued）を持つ */
-export const cookieJar = {
-  incoming: new Map<string, string>(),
-  issued: [] as Array<{ name: string; value: string; options: CookieOptions | undefined }>,
-  get(name: string) {
-    const value = this.incoming.get(name);
-    return value === undefined ? undefined : { name, value };
-  },
-  set(name: string, value: string, options?: CookieOptions) {
-    this.issued.push({ name, value, options });
-  },
-};
+export { cookieJar };
 
 /** 次のリクエストを、このプレイヤーのCookie付き（null なら無し）にする */
 export function actAs(playerId: string | null): void {

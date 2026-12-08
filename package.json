@@ -13,6 +13,7 @@
     "db:up": "docker compose up -d",
     "db:migrate": "prisma migrate dev",
     "db:migrate:deploy": "prisma migrate deploy",
+    "db:test:prepare": "tsx --tsconfig tsconfig.json scripts/db-test-prepare.mts",
     "prisma:generate": "prisma generate",
     "postinstall": "prisma generate",
     "tunnel": "tsx --tsconfig tsconfig.json scripts/ssh-tunnel.mts web",

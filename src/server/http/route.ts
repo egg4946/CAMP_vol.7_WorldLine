@@ -37,6 +37,11 @@ export type RouteInput<E extends EndpointDefinition> = {
 
 type RouteContext = { params: Promise<Record<string, string | string[] | undefined>> };
 
+/** メディアタイプ（; より前を trim して小文字にしたもの）が application/json か。charset などの付加は問わない */
+function isJsonContentType(contentType: string | null): boolean {
+  return contentType !== null && contentType.split(";")[0].trim().toLowerCase() === "application/json";
+}
+
 async function parseInput<E extends EndpointDefinition>(
   endpoint: E,
   request: Request,
@@ -61,6 +66,12 @@ async function parseInput<E extends EndpointDefinition>(
 
   let body: unknown = undefined;
   if (endpoint.body) {
+    // JSON の本文は Content-Type: application/json のときだけ読む。text/plain などを受け付けると、
+    // 別サイトのフォーム（<form enctype="text/plain">）から本文を細工したPOSTが届き、Cookieの発行などが起きてしまう。
+    // ハンドラーより前に拒むので、プレイヤーの作成も Cookie の発行も起きない
+    if (!isJsonContentType(request.headers.get("Content-Type"))) {
+      throw new ApiError("VALIDATION_ERROR", "リクエストボディはJSON（Content-Type: application/json）で送ってください。");
+    }
     let raw: unknown;
     try {
       raw = await request.json();

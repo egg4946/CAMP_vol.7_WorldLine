@@ -24,7 +24,22 @@ npm run dev                    # http://127.0.0.1:3000
 
 - http://127.0.0.1:3000/api-docs … Swagger UI（APIの契約）
 - http://127.0.0.1:3000/api/system/health … AIの接続状態
-- `npm run typecheck && npm run lint && npm test` … すべて通ること
+- `npm run typecheck && npm run lint && npm test` … すべて通ること（先に下の「テスト用のDB」を用意する）
+
+### テスト用のDB
+
+`npm test` のうちAPIのテストは本物のDBを使い、テスト用のプレイヤーや人物像を作って残す。
+アプリ用のDB（`DATABASE_URL`）を汚さないよう、テストは **テスト専用のDB**（`TEST_DATABASE_URL`）だけを使う（`DATABASE_URL` は使わない）。
+
+```powershell
+# .env に TEST_DATABASE_URL を書く（.env.example の値をそのまま使える）
+npm run db:test:prepare        # テスト用のDBを作り、マイグレーションを当てる（何度実行してもよい）
+```
+
+- マイグレーションが増えたら（`prisma/migrations` が変わったら）もう一度 `npm run db:test:prepare` を実行する
+- `TEST_DATABASE_URL` が無いと、DBを使うテストは「TEST_DATABASE_URL が必要です」で失敗する（スキップはしない）。DBを使わないテストはそのまま動く
+- `TEST_DATABASE_URL` が `.env` の `DATABASE_URL` と同じDBを指していると、テストは止まる（アプリ用のDBを間違って指定するのを防ぐ）
+- CIは環境変数で `TEST_DATABASE_URL` を渡している（`.github/workflows/ci.yml`）
 
 AIツール（Claude Code / Codex / Cursor など）を使う場合、ルールは `AGENTS.md` に書いてある（Claude Codeは `CLAUDE.md` 経由で読む）。
 
@@ -181,3 +196,4 @@ LM Studioでは `AI_STRUCTURED_STRICT` の既定が `false`（スキーマの記
 | `tunnel` が「VPSの安全確認が済んでいない」で止まる | 正常な動作。[vps-setup.md](vps-setup.md) を終えてから `.env` を `TUNNEL_VPS_VERIFIED=yes` にする |
 | `npm run db:up` が失敗 | Docker Desktopが起動しているか |
 | `npm test` で openapi.json のテストが落ちる | `npm run openapi` を実行してコミットする |
+| `npm test` が「TEST_DATABASE_URL が必要です」で落ちる | `.env` に `TEST_DATABASE_URL` を書き、`npm run db:test:prepare` を実行する（[テスト用のDB](#テスト用のdb)） |

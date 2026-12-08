@@ -2,12 +2,13 @@
  * B-2：人物像の作成・取得・変更（createPersona / getCurrentPersona / updatePersona）。
  * DBは本物を使う。テストごとに新しいプレイヤーを作り、そのプレイヤーのデータだけを見る。
  */
+// テストの道具を最初に読み込む（テスト用のDBが無いとき、@/server/db より先にここで止めるため）
+import { actAs, actWithRawCookie, cookieJar, issuedPlayerId, jsonRequest, routeContext } from "@/server/testing/api";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { PLAYER_COOKIE as OPENAPI_PLAYER_COOKIE } from "@/contracts/openapi";
 import { Persona } from "@/contracts/schemas";
 import { prisma } from "@/server/db";
 import { PLAYER_COOKIE } from "@/server/player";
-import { actAs, actWithRawCookie, cookieJar, issuedPlayerId, jsonRequest, routeContext } from "@/server/testing/api";
 import { PATCH } from "./[personaId]/route";
 import { GET } from "./current/route";
 import { POST } from "./route";
@@ -15,7 +16,7 @@ import { POST } from "./route";
 vi.mock("next/server", () => ({ connection: async () => {} }));
 vi.mock("next/navigation", () => ({ unstable_rethrow: () => {} }));
 vi.mock("next/headers", async () => {
-  const { cookieJar } = await import("@/server/testing/api");
+  const { cookieJar } = await import("@/server/testing/cookie-jar");
   return { cookies: async () => cookieJar };
 });
 
@@ -113,6 +114,20 @@ describe("createPersona", () => {
       expect(issued).toBeDefined();
       expect(issued).not.toBe(raw);
     }
+  });
+
+  it("別サイトのフォーム（Content-Type: text/plain）からのPOSTは 400 で、プレイヤーを作らずCookieも発行しない", async () => {
+    actAs(null);
+    const create = vi.spyOn(prisma.player, "create");
+    // <form enctype="text/plain"> は「項目名=値」を送る。項目名と値を細工すると、本文がJSONとして読める
+    const body = '{"occupation":"x","interests":["a"],"values":["b"],"dailyLife":"=' + '"}';
+    expect(JSON.parse(body)).toMatchObject({ occupation: "x", dailyLife: "=" });
+    const res = await POST(new Request("http://localhost/api/personas", { method: "POST", headers: { "Content-Type": "text/plain" }, body }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.code).toBe("VALIDATION_ERROR");
+    expect(issuedPlayerId()).toBeUndefined();
+    expect(create).not.toHaveBeenCalled();
+    create.mockRestore();
   });
 
   it("契約に合わない入力は 400 VALIDATION_ERROR（未知の項目・身近な人の未知の項目・空の職業）", async () => {

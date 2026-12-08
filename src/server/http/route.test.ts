@@ -43,8 +43,18 @@ const stream = defineEndpoint({
   errors: ["NOT_FOUND", "AI_TIMEOUT"],
 });
 
-const post = (body: unknown) =>
-  new Request("http://localhost/api/things/t1", { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) });
+const post = (body: unknown, contentType: string | null = "application/json") =>
+  new Request("http://localhost/api/things/t1", {
+    method: "POST",
+    // headers を省略すると、文字列の本文には fetch が text/plain を付ける。null なら Content-Type を消して送る
+    headers: contentType === null ? {} : { "Content-Type": contentType },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+const withoutContentType = (req: Request) => {
+  const headers = new Headers(req.headers);
+  headers.delete("Content-Type");
+  return new Request(req.url, { method: req.method, headers, body: req.body, duplex: "half" } as RequestInit);
+};
 const ctx = (params: Record<string, string>) => ({ params: Promise.resolve(params) });
 const quietErrors = () => vi.spyOn(console, "error").mockImplementation(() => {});
 
@@ -69,6 +79,25 @@ describe("route()", () => {
     const res = await route(thing, handler)(post({ name: "a" }), ctx({ thingId: "t1" }));
     expect(res.status).toBe(201);
     expect(await res.json()).toEqual({ id: "t1", name: "a", count: 1 });
+  });
+
+  it("本文があるAPIは Content-Type: application/json だけを受け付ける（別サイトのフォームからのPOSTを拒む）", async () => {
+    const handler = vi.fn(async () => ({ id: "t1", name: "a", count: 1 }));
+    const json = JSON.stringify({ name: "a" });
+    for (const type of ["text/plain", "text/plain;charset=UTF-8", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x"]) {
+      const res = await route(thing, handler)(post(json, type), ctx({ thingId: "t1" }));
+      expect(res.status, type).toBe(400);
+      expect((await res.json()).error).toMatchObject({ code: "VALIDATION_ERROR", message: "リクエストボディはJSON（Content-Type: application/json）で送ってください。" });
+    }
+    const missing = await route(thing, handler)(withoutContentType(post(json, null)), ctx({ thingId: "t1" }));
+    expect(missing.status).toBe(400);
+    expect((await missing.json()).error.code).toBe("VALIDATION_ERROR");
+    expect(handler).not.toHaveBeenCalled();
+
+    for (const type of ["application/json", "application/json; charset=utf-8", " Application/JSON ;charset=UTF-8"]) {
+      const res = await route(thing, handler)(post(json, type), ctx({ thingId: "t1" }));
+      expect(res.status, type).toBe(201);
+    }
   });
 
   it("ボディが契約に合わなければ 400 VALIDATION_ERROR（ハンドラーは呼ばれない）", async () => {
@@ -120,6 +149,23 @@ describe("route()", () => {
 });
 
 describe("streamRoute()", () => {
+  it("本文があるストリームのAPIも Content-Type: application/json だけを受け付ける（ストリームを始める前に JSON の 400）", async () => {
+    const withBody = { ...stream, body: z.object({ name: z.string() }) };
+    const handler = vi.fn(async () => events([{ type: "done" }]));
+    const send = (type: string) =>
+      new Request("http://localhost/api/streams", { method: "POST", headers: { "Content-Type": type }, body: JSON.stringify({ name: "a" }) });
+
+    const rejected = await streamRoute(withBody, handler)(send("text/plain"));
+    expect(rejected.status).toBe(400);
+    expect(rejected.headers.get("Content-Type")).toContain("application/json");
+    expect((await rejected.json()).error.code).toBe("VALIDATION_ERROR");
+    expect(handler).not.toHaveBeenCalled();
+
+    const accepted = await streamRoute(withBody, handler)(send("application/json; charset=utf-8"));
+    expect(accepted.status).toBe(200);
+    expect(await readSse(accepted)).toEqual([{ type: "done" }]);
+  });
+
   const req = () => new Request("http://localhost/api/streams", { method: "POST" });
 
   it("イベントを data: 行で順に送り、終端イベントで終わる", async () => {
