@@ -105,7 +105,7 @@ export const endpoints = {
   }),
   createPersonaFact: defineEndpoint({
     id: "createPersonaFact",
-    availability: "planned",
+    availability: "available",
     player: "required",
     method: "post",
     path: "/api/personas/{personaId}/facts",
@@ -118,7 +118,7 @@ export const endpoints = {
   }),
   updatePersonaFact: defineEndpoint({
     id: "updatePersonaFact",
-    availability: "planned",
+    availability: "available",
     player: "required",
     method: "patch",
     path: "/api/personas/{personaId}/facts/{factId}",

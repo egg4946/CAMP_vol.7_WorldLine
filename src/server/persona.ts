@@ -6,7 +6,14 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { CreatePersonaRequest, Persona, PersonaFact, UpdatePersonaRequest } from "@/contracts/schemas";
+import type {
+  CreatePersonaFactRequest,
+  CreatePersonaRequest,
+  Persona,
+  PersonaFact,
+  UpdatePersonaFactRequest,
+  UpdatePersonaRequest,
+} from "@/contracts/schemas";
 import type { Prisma } from "@/generated/prisma/client";
 import { PersonaFactSource, PersonaFactStatus } from "@/generated/prisma/enums";
 import { PersonaFactCategory, RegisteredPerson, StoryPreference, type UserPersona } from "@/lib/engine/schema";
@@ -164,4 +171,62 @@ export async function updatePersona(
     return tx.persona.update({ where: { id: personaId }, data, include: WITH_FACTS });
   });
   return toPersonaResponse(row);
+}
+
+// ───── 人物像の項目（本人の追加・確認・否定・修正） ─────
+// 項目は人物像の一部なので、項目を変えたら人物像の updatedAt も進める（画面の固定データと同じ）。
+// 持ち主の確認・項目の変更・updatedAt を1つのトランザクションにし、失敗したら何も変えない
+
+/** 本人が項目を追加する（source=user, status=confirmed） */
+export async function createPersonaFact(
+  playerId: string | null,
+  personaId: string,
+  input: z.infer<typeof CreatePersonaFactRequest>,
+): Promise<PersonaFactResponse> {
+  return prisma.$transaction(async (tx) => {
+    await touchOwnedPersona(tx, playerId, personaId);
+    const row = await tx.personaFact.create({
+      data: {
+        personaId,
+        category: input.category,
+        content: input.content,
+        source: PersonaFactSource.USER,
+        status: PersonaFactStatus.CONFIRMED,
+      },
+    });
+    return toPersonaFactResponse(row);
+  });
+}
+
+/**
+ * 項目を「合っている（confirm）」「違う（reject）」「修正する（edit）」のどれか1つで変える。
+ * edit は本人が書いた内容になるので source=user, status=confirmed にする。
+ * reject した項目は消さずに残す（AIに同じことを推測させないため）
+ */
+export async function updatePersonaFact(
+  playerId: string | null,
+  personaId: string,
+  factId: string,
+  input: z.infer<typeof UpdatePersonaFactRequest>,
+): Promise<PersonaFactResponse> {
+  const data: Prisma.PersonaFactUpdateManyMutationInput =
+    input.action === "confirm"
+      ? { status: PersonaFactStatus.CONFIRMED }
+      : input.action === "reject"
+        ? { status: PersonaFactStatus.REJECTED }
+        : { content: input.content, source: PersonaFactSource.USER, status: PersonaFactStatus.CONFIRMED };
+  return prisma.$transaction(async (tx) => {
+    await touchOwnedPersona(tx, playerId, personaId);
+    // 別の人物像の項目IDを指定されても変えないよう、人物像と項目の組で絞る
+    const { count } = await tx.personaFact.updateMany({ where: { id: factId, personaId }, data });
+    if (count === 0) throw new ApiError("NOT_FOUND", "人物像の項目が見つかりません。");
+    return toPersonaFactResponse(await tx.personaFact.findUniqueOrThrow({ where: { id: factId } }));
+  });
+}
+
+/** その人物像がこのプレイヤーのものなら updatedAt を進める。違えば（無い・他人のもの・プレイヤー不明）NOT_FOUND */
+async function touchOwnedPersona(tx: Prisma.TransactionClient, playerId: string | null, personaId: string): Promise<void> {
+  const { count } =
+    playerId === null ? { count: 0 } : await tx.persona.updateMany({ where: { id: personaId, playerId }, data: { updatedAt: new Date() } });
+  if (count === 0) throw new ApiError("NOT_FOUND", "人物像が見つかりません。");
 }

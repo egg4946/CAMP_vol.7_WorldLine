@@ -342,14 +342,13 @@
         "tags": [
           "Persona"
         ],
-        "summary": "【未実装】本人が人物像の項目を追加する",
-        "description": "**【未実装】契約だけ決まっている。まだ呼び出せない（404になる）。**",
+        "summary": "本人が人物像の項目を追加する",
         "security": [
           {
             "playerCookie": []
           }
         ],
-        "x-availability": "planned",
+        "x-availability": "available",
         "parameters": [
           {
             "in": "path",
@@ -500,14 +499,13 @@
         "tags": [
           "Persona"
         ],
-        "summary": "【未実装】人物像の項目を確認・否定・修正する",
-        "description": "**【未実装】契約だけ決まっている。まだ呼び出せない（404になる）。**",
+        "summary": "人物像の項目を確認・否定・修正する",
         "security": [
           {
             "playerCookie": []
           }
         ],
-        "x-availability": "planned",
+        "x-availability": "available",
         "parameters": [
           {
             "in": "path",

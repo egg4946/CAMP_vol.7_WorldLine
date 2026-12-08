@@ -15,7 +15,7 @@ import { POST } from "./route";
 vi.mock("next/server", () => ({ connection: async () => {} }));
 vi.mock("next/navigation", () => ({ unstable_rethrow: () => {} }));
 vi.mock("next/headers", async () => {
-  const { cookieJar } = await import("@/server/testing/api");
+  const { cookieJar } = await import("@/server/testing/cookie-jar");
   return { cookies: async () => cookieJar };
 });
 

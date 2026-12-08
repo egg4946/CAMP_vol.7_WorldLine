@@ -5,27 +5,18 @@
  *
  *   vi.mock("next/server", () => ({ connection: async () => {} }));
  *   vi.mock("next/navigation", () => ({ unstable_rethrow: () => {} }));
- *   vi.mock("next/headers", () => ({ cookies: async () => cookieJar }));
+ *   vi.mock("next/headers", async () => {
+ *     const { cookieJar } = await import("@/server/testing/cookie-jar");
+ *     return { cookies: async () => cookieJar };
+ *   });
  *
  * DBは本物（.env または環境変数の DATABASE_URL）を使う。テストは並行して動くので、
  * テーブルを消さずに、テストごとに新しいプレイヤーを作って、そのプレイヤーのデータだけを見る。
  */
 import { PLAYER_COOKIE } from "@/server/player";
+import { cookieJar } from "./cookie-jar";
 
-type CookieOptions = Record<string, unknown>;
-
-/** next/headers の cookies() の代わり。届いたCookie（incoming）と、発行したCookie（issued）を持つ */
-export const cookieJar = {
-  incoming: new Map<string, string>(),
-  issued: [] as Array<{ name: string; value: string; options: CookieOptions | undefined }>,
-  get(name: string) {
-    const value = this.incoming.get(name);
-    return value === undefined ? undefined : { name, value };
-  },
-  set(name: string, value: string, options?: CookieOptions) {
-    this.issued.push({ name, value, options });
-  },
-};
+export { cookieJar };
 
 /** 次のリクエストを、このプレイヤーのCookie付き（null なら無し）にする */
 export function actAs(playerId: string | null): void {
@@ -56,4 +47,27 @@ export function jsonRequest(method: string, path: string, body?: unknown): Reque
 /** Route Handler の第2引数（パスパラメータ） */
 export function routeContext(params: Record<string, string> = {}) {
   return { params: Promise.resolve(params) };
+}
+
+/** テスト用の基本プロフィール（createPersona の最小の入力） */
+export const TEST_PROFILE = {
+  occupation: "大学生",
+  interests: ["ゲーム", "プログラミング"],
+  values: ["自由"],
+};
+
+/**
+ * 新しいプレイヤーとして人物像を作り（createPersona を本当に呼ぶ）、以後そのプレイヤーとして振る舞う。
+ * 呼ぶテストファイルでは next/headers などの置き換え（このファイルの先頭の説明）が必要
+ */
+export async function newPlayerWithPersona(body: Record<string, unknown> = TEST_PROFILE) {
+  const { POST } = await import("@/app/api/personas/route");
+  const { Persona } = await import("@/contracts/schemas");
+  actAs(null);
+  const res = await POST(jsonRequest("POST", "/api/personas", body));
+  if (res.status !== 201) throw new Error(`人物像を作れませんでした（${res.status}）`);
+  const playerId = issuedPlayerId();
+  if (!playerId) throw new Error("Cookieが発行されていません");
+  actAs(playerId);
+  return { playerId, persona: Persona.parse(await res.json()) };
 }
