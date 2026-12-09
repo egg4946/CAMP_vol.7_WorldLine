@@ -54,7 +54,7 @@ export const endpoints = {
   // ───── 人物像 ─────
   createPersona: defineEndpoint({
     id: "createPersona",
-    availability: "planned",
+    availability: "available",
     player: "issue",
     method: "post",
     path: "/api/personas",
@@ -67,7 +67,7 @@ export const endpoints = {
   }),
   getCurrentPersona: defineEndpoint({
     id: "getCurrentPersona",
-    availability: "planned",
+    availability: "available",
     player: "required",
     method: "get",
     path: "/api/personas/current",
@@ -78,7 +78,7 @@ export const endpoints = {
   }),
   updatePersona: defineEndpoint({
     id: "updatePersona",
-    availability: "planned",
+    availability: "available",
     player: "required",
     method: "patch",
     path: "/api/personas/{personaId}",

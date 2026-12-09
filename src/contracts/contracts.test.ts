@@ -241,10 +241,17 @@ describe("route.ts と契約の対応", () => {
       }
       return findRouteContractViolations(scanRouteExports(dir));
     }
-    const health = { "api/system/health/route.ts": "export const GET = route(endpoints.getHealth, async () => x);" };
+    /** 今 available な契約すべてを、正しい形で実装した route.ts（各検査の土台。実装済みのAPIが増えても土台は違反なしのまま） */
+    const available: Record<string, string> = {};
+    for (const e of Object.values(endpoints) as EndpointDefinition[]) {
+      if (e.availability !== "available") continue;
+      const file = `${e.path.slice(1).replace(/\{(\w+)\}/g, "[$1]")}/route.ts`;
+      const helper = e.response.kind === "sse" ? "streamRoute" : "route";
+      available[file] = `${available[file] ?? ""}export const ${e.method.toUpperCase()} = ${helper}(endpoints.${e.id}, async () => x);\n`;
+    }
 
     it("正しい形なら問題なし（ルートグループはパスから除かれる）", () => {
-      expect(scan({ "(public)/api/system/health/route.ts": health["api/system/health/route.ts"] })).toEqual([]);
+      expect(scan(Object.fromEntries(Object.entries(available).map(([file, content]) => [`(public)/${file}`, content])))).toEqual([]);
     });
 
     it("available なのに実装が無い", () => {
@@ -252,13 +259,13 @@ describe("route.ts と契約の対応", () => {
     });
 
     it("planned なのに実装がある", () => {
-      const got = scan({ ...health, "api/worlds/route.ts": "export const GET = route(endpoints.listWorlds, async () => x);" });
+      const got = scan({ ...available, "api/worlds/route.ts": "export const GET = route(endpoints.listWorlds, async () => x);" });
       expect(got.join("\n")).toMatch(/listWorlds.*"available" に変えて/);
     });
 
     it("function 宣言・名前付き再エクスポート・別名エクスポートは不可", () => {
       const got = scan({
-        ...health,
+        ...available,
         "api/a/route.ts": "export async function GET() {}",
         "api/b/route.ts": 'export { GET } from "./impl";',
         "api/c/route.ts": "const handler = route(endpoints.listWorlds, f); export { handler as POST };",
@@ -269,24 +276,24 @@ describe("route.ts と契約の対応", () => {
     });
 
     it("分割代入でエクスポートしたHTTPハンドラーも検査対象にする（契約外のルートを見落とさない）", () => {
-      const got = scan({ ...health, "api/x/route.ts": "const handlers = { POST: () => 1 };\nexport const { POST } = handlers;" }).join("\n");
+      const got = scan({ ...available, "api/x/route.ts": "const handlers = { POST: () => 1 };\nexport const { POST } = handlers;" }).join("\n");
       expect(got).toMatch(/api\/x\/route\.ts/);
       // 入れ子の分割代入・配列の分割代入も見落とさない
-      const nested = scan({ ...health, "api/y/route.ts": "const h = { a: { PATCH: () => 1 } };\nexport const { a: { PATCH } } = h;" }).join("\n");
+      const nested = scan({ ...available, "api/y/route.ts": "const h = { a: { PATCH: () => 1 } };\nexport const { a: { PATCH } } = h;" }).join("\n");
       expect(nested).toMatch(/api\/y\/route\.ts/);
-      const array = scan({ ...health, "api/z/route.ts": "const h = [() => 1];\nexport const [DELETE] = h;" }).join("\n");
+      const array = scan({ ...available, "api/z/route.ts": "const h = [() => 1];\nexport const [DELETE] = h;" }).join("\n");
       expect(array).toMatch(/api\/z\/route\.ts/);
     });
 
     it("export * と export default は不可", () => {
-      const got = scan({ ...health, "api/a/route.ts": 'export * from "./impl";', "api/b/route.ts": "export default {};" }).join("\n");
+      const got = scan({ ...available, "api/a/route.ts": 'export * from "./impl";', "api/b/route.ts": "export default {};" }).join("\n");
       expect(got).toMatch(/export \*/);
       expect(got).toMatch(/export default/);
     });
 
     it("メソッド・パス・ヘルパーの不一致、存在しない契約", () => {
       const got = scan({
-        ...health,
+        ...available,
         "api/system/health2/route.ts": "export const GET = route(endpoints.getHealth, f);",
         "api/worlds/route.ts": "export const DELETE = route(endpoints.listWorlds, f);",
         "api/worlds/[worldId]/nodes/[nodeId]/advance/route.ts": "export const POST = route(endpoints.advanceWorldNode, f);",
@@ -301,7 +308,7 @@ describe("route.ts と契約の対応", () => {
 
     it("route.ts 以外の拡張子・catch-all・並列ルート・登録されていないAPI外のRoute Handler", () => {
       const got = scan({
-        ...health,
+        ...available,
         "api/a/route.js": "export const GET = 1;",
         "api/b/[...rest]/route.ts": "export const GET = route(endpoints.listWorlds, f);",
         "api/@slot/c/route.ts": "export const GET = route(endpoints.listWorlds, f);",
@@ -314,7 +321,7 @@ describe("route.ts と契約の対応", () => {
     });
 
     it("プライベートフォルダ（_xxx）の route.ts はルートではないので対象外", () => {
-      expect(scan({ ...health, "api/_lib/route.ts": "export async function GET() {}" })).toEqual([]);
+      expect(scan({ ...available, "api/_lib/route.ts": "export async function GET() {}" })).toEqual([]);
     });
   });
 });

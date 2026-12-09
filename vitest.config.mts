@@ -12,5 +12,7 @@ export default defineConfig({
   test: {
     include: ["src/**/*.test.ts"],
     environment: "node",
+    // DBを使うテスト（APIの実装）のために .env の DATABASE_URL だけを読む（vitest.setup.ts）
+    setupFiles: ["./vitest.setup.ts"],
   },
 });

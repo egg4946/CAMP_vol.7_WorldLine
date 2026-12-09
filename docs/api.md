@@ -71,7 +71,7 @@ src/contracts（zod） ──生成──▶ docs/openapi.json ──表示─�
 | ⑤ターンを表示 | GET | /api/worlds/{worldId}/nodes/{nodeId} | getWorldNode | 必要 |
 | ⑥行動を選んで進める（ストリーミング） | POST | /api/worlds/{worldId}/nodes/{nodeId}/advance | advanceWorldNode | 必要 |
 
-現時点で `available` は getHealth だけ。他はすべて `planned`。
+どれが `available`（実装済み）かは `npm run contract:status` で見る（Swagger UI でも、未実装は summary に【未実装】と出る）。
 
 ## 共通の決まり
 
@@ -87,6 +87,7 @@ src/contracts（zod） ──生成──▶ docs/openapi.json ──表示─�
 - **ターンが返す状態**（`WorldNode.state`）：公開用の `PublicWorldState`。プレイヤーは観測者として描写された場面はすべて見られるが、内部の材料（伏線・事実の一覧・登場人物の知識・目的・記憶）は返さない
 - **日時**：ISO 8601の文字列。**ID**：1〜100文字の文字列（AIが作った選択肢のIDも、そのまま `choiceId` に使える）
 - **文字列の入力**：前後の空白を取り除いてから長さを検証する
+- **本文の形式**：本文のあるAPIは `Content-Type: application/json`（`; charset=utf-8` などの付加は可）だけを受け付ける。ほかの形式や Content-Type なしは `400 VALIDATION_ERROR`（別サイトのフォームからのPOSTを拒むため）
 - **クエリパラメータ**：単一の値（文字列・数値・真偽値）だけ。配列は使わない（必要になったら表現を決めてから）
 
 | code | HTTP | 意味 |

@@ -1,0 +1,60 @@
+/**
+ * APIの実装（route.ts）をテストするための道具。テストからだけ使う。
+ *
+ * 各テストファイルで、Next.jsの関数を次のように置き換えてから使う（vi.mock はファイルごとに書く必要がある）：
+ *
+ *   vi.mock("next/server", () => ({ connection: async () => {} }));
+ *   vi.mock("next/navigation", () => ({ unstable_rethrow: () => {} }));
+ *   vi.mock("next/headers", async () => {
+ *     const { cookieJar } = await import("@/server/testing/cookie-jar");
+ *     return { cookies: async () => cookieJar };
+ *   });
+ *
+ * next/headers の置き換えは、必ず testing/cookie-jar（何も読み込まないファイル）から cookieJar を取る。
+ * このファイル（testing/api）から取ると、読み込む順番によって循環して cookies() が未定義を返す
+ *
+ * DBはテスト用のDB（TEST_DATABASE_URL。vitest.setup.ts が DATABASE_URL に入れる）を使う。テストは並行して動くので、
+ * テーブルを消さずに、テストごとに新しいプレイヤーを作って、そのプレイヤーのデータだけを見る。
+ * DBを使うテストファイルは、このファイルを最初に読み込む（@/server/db より先に。DBの設定が無いときに、ここで分かりやすく止めるため）
+ */
+import { PLAYER_COOKIE } from "@/server/player-cookie";
+import { cookieJar } from "./cookie-jar";
+import { TEST_DATABASE_HELP } from "./test-database";
+
+// DBを使うテストだけがこのファイルを読み込む。テスト用のDBが無ければ、スキップせずに止める（AGENTS.md）
+if (!process.env.TEST_DATABASE_URL) {
+  throw new Error(`DBを使うテストには TEST_DATABASE_URL が必要です（${TEST_DATABASE_HELP}）`);
+}
+
+export { cookieJar };
+
+/** 次のリクエストを、このプレイヤーのCookie付き（null なら無し）にする */
+export function actAs(playerId: string | null): void {
+  cookieJar.incoming.clear();
+  cookieJar.issued.length = 0;
+  if (playerId !== null) cookieJar.incoming.set(PLAYER_COOKIE, playerId);
+}
+
+/** Cookieに生の値を入れる（不正なCookieのテスト用） */
+export function actWithRawCookie(value: string): void {
+  actAs(null);
+  cookieJar.incoming.set(PLAYER_COOKIE, value);
+}
+
+/** 発行されたプレイヤーのCookieの値（無ければ undefined） */
+export function issuedPlayerId(): string | undefined {
+  return cookieJar.issued.find((c) => c.name === PLAYER_COOKIE)?.value;
+}
+
+export function jsonRequest(method: string, path: string, body?: unknown): Request {
+  return new Request(`http://localhost${path}`, {
+    method,
+    headers: body === undefined ? {} : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+/** Route Handler の第2引数（パスパラメータ） */
+export function routeContext(params: Record<string, string> = {}) {
+  return { params: Promise.resolve(params) };
+}
