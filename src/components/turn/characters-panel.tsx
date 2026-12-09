@@ -43,8 +43,9 @@ export function RulesPanel({ rules }: { rules: State["rules"] }) {
     <ol className="flex flex-col gap-2 text-sm leading-relaxed">
       {rules.map((r, i) => (
         <li key={r.id} className="flex gap-2">
-          <span className="font-dot text-accent">{i + 1}</span>
-          <span>{r.description}</span>
+          <span className="shrink-0 font-dot text-accent">{i + 1}</span>
+          {/* 空白の無い長い文字列（英字など）も枠の中で折り返す */}
+          <span className="min-w-0 flex-1 wrap-anywhere">{r.description}</span>
         </li>
       ))}
     </ol>

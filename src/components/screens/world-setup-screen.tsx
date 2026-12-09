@@ -337,8 +337,9 @@ export function WorldSetupScreen() {
             <ol className="flex flex-col gap-2 rounded-lg border border-border bg-card p-4">
               {draft.rules.map((rule, i) => (
                 <li key={i} className="flex items-start gap-2 leading-relaxed">
-                  <span className="font-dot text-sm text-accent">{i + 1}</span>
-                  <span>{rule}</span>
+                  <span className="shrink-0 font-dot text-sm text-accent">{i + 1}</span>
+                  {/* 空白の無い長い文字列（英字など）も枠の中で折り返す */}
+                  <span className="min-w-0 flex-1 wrap-anywhere">{rule}</span>
                 </li>
               ))}
             </ol>
