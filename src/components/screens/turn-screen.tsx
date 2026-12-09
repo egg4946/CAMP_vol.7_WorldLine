@@ -19,6 +19,7 @@ import { ApiClientError } from "@/lib/api/client";
 import type { TimeSkip } from "@/lib/engine/schema";
 import { localStore, sessionStore } from "@/lib/browser-storage";
 import { hasConsent } from "@/lib/consent";
+import { BRANCH_TREE_HELP } from "@/lib/copy";
 import type { ErrorAction } from "@/lib/errors/describe";
 import { formatGameDate } from "@/lib/pixel/game-date";
 import { advanceWorldNode, apiModeOf, getWorld, getWorldNode, type WorldDetail, type WorldNode } from "@/lib/screen-api";
@@ -213,25 +214,28 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
       )}
 
       <div className="grid gap-4 md:grid-cols-[200px_minmax(0,1fr)_220px] lg:grid-cols-[240px_minmax(0,1fr)_260px]">
-        <aside className="hidden self-start rounded-lg border border-border bg-card p-4 md:block">
+        <aside data-tour="stats-panel" className="hidden self-start rounded-lg border border-border bg-card p-4 md:block">
           <ProtagonistPanel protagonist={state.protagonist} deltas={deltas} />
         </aside>
 
         <section className="flex min-w-0 flex-col gap-4">
-          <div className="overflow-hidden rounded-lg border border-border">
-            <SceneView state={state} narrative={node.narrative} />
-          </div>
-          <div className="flex flex-col gap-2">
-            <p className="font-dot text-sm">
-              <span className="text-primary">TURN {node.turn}</span>
-              <span className="text-muted-foreground"> ・ {formatGameDate(state.currentDate)}</span>
-            </p>
-            <div className="md:hidden">
-              <StatLine stats={state.protagonist.stats} deltas={deltas} />
+          {/* 物語（場面の絵・TURN の行・本文）。ツアーの終わりには、ここの先頭にフォーカスを戻す */}
+          <div data-tour="story" tabIndex={-1} className="flex flex-col gap-4 outline-none">
+            <div className="overflow-hidden rounded-lg border border-border">
+              <SceneView state={state} narrative={node.narrative} />
             </div>
-          </div>
+            <div className="flex flex-col gap-2">
+              <p className="font-dot text-sm">
+                <span className="text-primary">TURN {node.turn}</span>
+                <span className="text-muted-foreground"> ・ {formatGameDate(state.currentDate)}</span>
+              </p>
+              <div data-tour="stats-line" className="md:hidden">
+                <StatLine stats={state.protagonist.stats} deltas={deltas} />
+              </div>
+            </div>
 
-          <StoryView text={node.narrative} />
+            <StoryView text={node.narrative} />
+          </div>
 
           <AdvanceProgress view={view} />
 
@@ -268,8 +272,11 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
             <h2 className="font-dot text-sm text-muted-foreground">世界のルール</h2>
             <RulesPanel rules={state.rules} />
           </div>
-          <div className="flex flex-col gap-3">
-            <h2 className="font-dot text-sm text-muted-foreground">分岐の木</h2>
+          <div data-tour="tree-panel" className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1">
+              <h2 className="font-dot text-sm text-muted-foreground">分岐の木</h2>
+              <p className="text-[11px] leading-snug text-muted-foreground">{BRANCH_TREE_HELP}</p>
+            </div>
             {tree}
           </div>
         </aside>
@@ -280,7 +287,17 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
           { id: "protagonist", label: "主人公", content: <ProtagonistPanel protagonist={state.protagonist} deltas={deltas} /> },
           { id: "characters", label: "人物", content: <CharactersPanel characters={state.characters} /> },
           { id: "rules", label: "ルール", content: <RulesPanel rules={state.rules} /> },
-          { id: "tree", label: "分岐", content: tree },
+          {
+            id: "tree",
+            label: "分岐",
+            tourId: "tree-dock",
+            content: (
+              <>
+                <p className="text-xs text-muted-foreground">{BRANCH_TREE_HELP}</p>
+                {tree}
+              </>
+            ),
+          },
         ]}
       />
 

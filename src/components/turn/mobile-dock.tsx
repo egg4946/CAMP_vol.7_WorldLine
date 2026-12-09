@@ -3,7 +3,8 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { useEffect, useState, type ReactNode } from "react";
 
-export type DockTab = { id: string; label: string; content: ReactNode };
+/** tourId：ターン画面のツアーが指す目印（data-tour の値） */
+export type DockTab = { id: string; label: string; content: ReactNode; tourId?: string };
 
 /** スマホ：下に固定したボタンと、下から出る欄（シート） */
 export function MobileDock({ tabs }: { tabs: DockTab[] }) {
@@ -16,7 +17,7 @@ export function MobileDock({ tabs }: { tabs: DockTab[] }) {
     <>
       <nav className="fixed inset-x-0 bottom-0 z-30 grid border-t border-border bg-background/95 backdrop-blur md:hidden" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
         {tabs.map((t) => (
-          <button key={t.id} type="button" className="min-h-12 font-dot text-sm text-foreground active:bg-muted" onClick={() => setOpenId(t.id)}>
+          <button key={t.id} type="button" data-tour={t.tourId} className="min-h-12 font-dot text-sm text-foreground active:bg-muted" onClick={() => setOpenId(t.id)}>
             {t.label}
           </button>
         ))}
