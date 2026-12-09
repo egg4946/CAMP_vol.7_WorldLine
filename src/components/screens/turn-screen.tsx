@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { z } from "zod";
 import { useConsentedCall } from "@/components/consent/consent-provider";
 import { ErrorNotice } from "@/components/error-notice";
+import { TourOverlay } from "@/components/guide/tour-overlay";
 import { SceneView } from "@/components/pixel/scene-view";
 import { AdvanceProgress } from "@/components/turn/advance-progress";
 import { BranchTree } from "@/components/turn/branch-tree";
@@ -19,8 +20,9 @@ import { ApiClientError } from "@/lib/api/client";
 import type { TimeSkip } from "@/lib/engine/schema";
 import { localStore, sessionStore } from "@/lib/browser-storage";
 import { hasConsent } from "@/lib/consent";
-import { BRANCH_TREE_HELP } from "@/lib/copy";
+import { BRANCH_TREE_HELP, TOUR_LABELS } from "@/lib/copy";
 import type { ErrorAction } from "@/lib/errors/describe";
+import { hasSeenTour } from "@/lib/guide/tour";
 import { formatGameDate } from "@/lib/pixel/game-date";
 import { advanceWorldNode, apiModeOf, getWorld, getWorldNode, type WorldDetail, type WorldNode } from "@/lib/screen-api";
 import { initialView, runAdvance, type AdvanceView } from "@/lib/turn/advance";
@@ -55,6 +57,10 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
   const [world, setWorld] = useState<WorldDetail | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [showIntro, setShowIntro] = useState(false);
+  // ターン画面のツアー（設計書 2026-12-09 5.7）。root は今のターン画面の外側の要素（目印はこの中だけで探す）
+  const [touring, setTouring] = useState(false);
+  const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  const refocusStory = useRef(false);
   const [timeSkip, setTimeSkip] = useState<z.infer<typeof TimeSkip>>("day");
   const [view, setView] = useState<AdvanceView>(initialView);
   // このターンから送った（または再読み込み前に送っていた）入力一式。「前の行動の結果を取りに行く」に使う
@@ -103,6 +109,13 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
 
   // 画面を離れる（部品が外れる）ときは、進めている途中の通信を止める
   useEffect(() => () => advanceAbort.current?.abort(), []);
+
+  // ツアーを閉じたら、物語の先頭にフォーカスを戻す。inert が外れたあと（touring が偽になった描画のあと）でないとフォーカスできない
+  useEffect(() => {
+    if (touring || !refocusStory.current) return;
+    refocusStory.current = false;
+    root?.querySelector<HTMLElement>('[data-tour="story"]')?.focus();
+  }, [root, touring]);
 
   const openNode = (id: string) => router.push(`/worlds/${worldId}/nodes/${id}`);
 
@@ -198,12 +211,18 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
   const closeIntro = () => {
     sessionStore().set(introKey(worldId), "1");
     setShowIntro(false);
+    if (!hasSeenTour()) setTouring(true);
+  };
+
+  const closeTour = () => {
+    refocusStory.current = true;
+    setTouring(false);
   };
 
   const tree = <BranchTree nodes={world.nodes} currentId={node.id} onOpen={openNode} />;
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-3 pt-4 pb-20 md:px-4 md:pb-8">
+    <div ref={setRoot} inert={touring} className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-3 pt-4 pb-20 md:px-4 md:pb-8">
       {banner && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent/50 bg-accent/10 px-3 py-2 text-sm">
           <span>{BANNER_TEXT[banner]}</span>
@@ -225,10 +244,17 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
               <SceneView state={state} narrative={node.narrative} />
             </div>
             <div className="flex flex-col gap-2">
-              <p className="font-dot text-sm">
-                <span className="text-primary">TURN {node.turn}</span>
-                <span className="text-muted-foreground"> ・ {formatGameDate(state.currentDate)}</span>
-              </p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-dot text-sm">
+                  <span className="text-primary">TURN {node.turn}</span>
+                  <span className="text-muted-foreground"> ・ {formatGameDate(state.currentDate)}</span>
+                </p>
+                {!showIntro && (
+                  <Button variant="outline" size="sm" className="font-dot" onClick={() => setTouring(true)}>
+                    {TOUR_LABELS.replay}
+                  </Button>
+                )}
+              </div>
               <div data-tour="stats-line" className="md:hidden">
                 <StatLine stats={state.protagonist.stats} deltas={deltas} />
               </div>
@@ -302,6 +328,7 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
       />
 
       {showIntro && <IntroCard title={world.title} state={state} onStart={closeIntro} />}
+      {touring && root && <TourOverlay root={root} onClose={closeTour} />}
     </div>
   );
 }
