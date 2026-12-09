@@ -38,10 +38,12 @@ export function TitleScreen() {
   return (
     <div className="flex flex-col gap-10">
       <div className="flex flex-col gap-4">
-        <div className="relative flex h-24 items-end justify-center overflow-hidden rounded-lg border border-border bg-gradient-to-b from-[#1a2350] to-card">
-          <div className="absolute inset-x-0 bottom-3 h-px bg-border" />
-          <div className="relative mb-3">
-            <WalkingHero scale={3} />
+        {/* タイトルの絵（640×256）。主人公は道の真ん中に立たせ、絵のドットの大きさに合わせて伸び縮みさせる */}
+        <div className="relative aspect-[5/2] overflow-hidden rounded-lg border border-border bg-card">
+          {/* eslint-disable-next-line @next/next/no-img-element -- ドット絵をぼかさないため、最適化せずにそのまま出す */}
+          <img src="/scenes/title.png" alt="" className="absolute inset-0 size-full" style={{ imageRendering: "pixelated" }} />
+          <div className="absolute bottom-[3%] left-1/2 w-[5%] -translate-x-1/2">
+            <WalkingHero fluid />
           </div>
         </div>
       </div>

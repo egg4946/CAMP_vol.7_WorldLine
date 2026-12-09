@@ -7,6 +7,7 @@ import type { SceneBackground } from "@/lib/pixel/scene";
 export function PlaceholderBackground({ kind }: { kind: SceneBackground }) {
   switch (kind) {
     case "room":
+    case "room_night":
       return (
         <g>
           <rect width={320} height={128} fill="#3a3354" />
@@ -85,6 +86,9 @@ export function PlaceholderBackground({ kind }: { kind: SceneBackground }) {
           <rect x={0} y={104} width={320} height={1} fill="#7fd8c9" />
         </g>
       );
+    case "station":
+    case "park":
+    case "park_night":
     case "town":
       return (
         <g>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { z } from "zod";
 import type { PublicWorldState } from "@/contracts/schemas";
-import { pickBackground, pickCast } from "./scene";
+import { footYFor, pickBackground, pickCast, SCENE_IMAGES_READY, type SceneBackground } from "./scene";
 
 type State = z.infer<typeof PublicWorldState>;
 type EventRecord = State["eventHistory"][number];
@@ -46,12 +46,38 @@ describe("pickBackground", () => {
     );
   });
 
-  it("19:00〜翌4:59 で屋外なら night、部屋の言葉があれば夜でも room", () => {
+  it("19:00〜翌4:59 で屋外なら night、部屋の言葉があれば夜は room_night", () => {
     expect(pickBackground({ eventHistory: [], currentDate: NIGHT, narrative: "駅前を歩いた" })).toBe("night");
     expect(pickBackground({ eventHistory: [], currentDate: "2026-12-08T04:59:00+09:00", narrative: "" })).toBe("night");
     expect(pickBackground({ eventHistory: [], currentDate: "2026-12-08T05:00:00+09:00", narrative: "" })).toBe("town");
     expect(pickBackground({ eventHistory: [], currentDate: "2026-12-08T19:00:00+09:00", narrative: "" })).toBe("night");
-    expect(pickBackground({ eventHistory: [], currentDate: NIGHT, narrative: "自分の部屋で考えた" })).toBe("room");
+    expect(pickBackground({ eventHistory: [], currentDate: NIGHT, narrative: "自分の部屋で考えた" })).toBe("room_night");
+    expect(pickBackground({ eventHistory: [], currentDate: "2026-12-08T05:00:00+09:00", narrative: "自分の部屋で考えた" })).toBe("room");
+  });
+
+  it("駅・電車の言葉なら station、夜は屋外として night", () => {
+    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative: "駅のホームで電車を待った" })).toBe("station");
+    expect(pickBackground({ eventHistory: [event({ title: "改札で" })], currentDate: NOON, narrative: "" })).toBe("station");
+    expect(pickBackground({ eventHistory: [], currentDate: NIGHT, narrative: "駅前を歩いた" })).toBe("night");
+  });
+
+  it("駅の中は店や屋内として indoor のまま", () => {
+    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative: "駅の中の売店に寄った" })).toBe("indoor");
+  });
+
+  it("公園・川沿いの言葉なら park、夜は park_night", () => {
+    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative: "公園のベンチに座った" })).toBe("park");
+    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative: "川沿いを歩いた" })).toBe("park");
+    expect(pickBackground({ eventHistory: [], currentDate: NIGHT, narrative: "河川敷で話した" })).toBe("park_night");
+  });
+
+  it("名前に「川」が入っていても公園にしない", () => {
+    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative: "小川さんと話した" })).toBe("town");
+  });
+
+  it("夜でも、学校や店の言葉があればそちらを使う（夜にするのは部屋と屋外だけ）", () => {
+    expect(pickBackground({ eventHistory: [], currentDate: NIGHT, narrative: "会社に残った" })).toBe("campus");
+    expect(pickBackground({ eventHistory: [], currentDate: NIGHT, narrative: "カフェに入った" })).toBe("indoor");
   });
 
   it("言葉で選ぶ（最新の出来事のタイトル・要約と物語から探す）", () => {
@@ -74,6 +100,25 @@ describe("pickBackground", () => {
 
   it("日時の形が違えば夜とは判定しない", () => {
     expect(pickBackground({ eventHistory: [], currentDate: "ある夜", narrative: "" })).toBe("town");
+  });
+});
+
+describe("footYFor", () => {
+  const all: SceneBackground[] = ["room", "room_night", "town", "campus", "indoor", "station", "park", "park_night", "night", "unreal"];
+
+  it("どの背景でも、人物（高さ24px）が場面（320×128）の中に収まる", () => {
+    for (const background of all) {
+      const y = footYFor(background);
+      expect(Number.isInteger(y)).toBe(true);
+      expect(y - 24).toBeGreaterThanOrEqual(0);
+      expect(y).toBeLessThanOrEqual(128);
+    }
+  });
+
+  it("画像の無い背景は、仮の背景の地面（下から24px）に立つ", () => {
+    for (const background of all) {
+      if (!SCENE_IMAGES_READY[background]) expect(footYFor(background)).toBe(104);
+    }
   });
 });
 

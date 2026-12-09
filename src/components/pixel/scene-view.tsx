@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import type { PublicWorldState } from "@/contracts/schemas";
-import { pickBackground, pickCast, SCENE_IMAGES_READY } from "@/lib/pixel/scene";
+import { footYFor, pickBackground, pickCast, SCENE_IMAGES_READY } from "@/lib/pixel/scene";
 import { PROTAGONIST_SPRITE_ID, spriteFor } from "@/lib/pixel/sprite";
 import { PixelPersonGlyph } from "./pixel-person";
 import { PlaceholderBackground } from "./placeholder-backgrounds";
@@ -9,8 +9,6 @@ type State = z.infer<typeof PublicWorldState>;
 
 const WIDTH = 320;
 const HEIGHT = 128;
-/** 地面の線（下から24px）に足が着く位置 */
-const GROUND_Y = HEIGHT - 24;
 const PERSON_W = 16;
 const PERSON_H = 24;
 const GAP = 8;
@@ -22,6 +20,7 @@ export function SceneView({ state, narrative, className }: { state: State; narra
   const people = [{ id: PROTAGONIST_SPRITE_ID }, ...cast];
   const total = people.length * PERSON_W + (people.length - 1) * GAP;
   const startX = Math.round(WIDTH / 2 - total / 2);
+  const footY = footYFor(background);
 
   return (
     <svg
@@ -38,7 +37,7 @@ export function SceneView({ state, narrative, className }: { state: State; narra
         <PlaceholderBackground kind={background} />
       )}
       {people.map((p, i) => (
-        <PixelPersonGlyph key={p.id} look={spriteFor(p.id)} x={startX + i * (PERSON_W + GAP)} y={GROUND_Y - PERSON_H} />
+        <PixelPersonGlyph key={p.id} look={spriteFor(p.id)} x={startX + i * (PERSON_W + GAP)} y={footY - PERSON_H} />
       ))}
     </svg>
   );
