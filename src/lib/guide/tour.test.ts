@@ -83,6 +83,18 @@ describe("placeBubble", () => {
     expect(r.top + bubble.height).toBeLessThanOrEqual(800 - 12);
   });
 
+  it("指すものが画面の上へ完全に出ていても、吹き出しは画面の中に置く", () => {
+    const r = placeBubble({ target: { top: -900, left: 20, width: 360, height: 200 }, viewport, bubble, margin: 12 });
+    expect(r.top).toBeGreaterThanOrEqual(12);
+    expect(r.top + bubble.height).toBeLessThanOrEqual(800 - 12);
+  });
+
+  it("指すものが画面の下へ完全に出ていても、吹き出しは画面の中に置く", () => {
+    const r = placeBubble({ target: { top: 1500, left: 20, width: 360, height: 200 }, viewport, bubble, margin: 12 });
+    expect(r.top).toBeGreaterThanOrEqual(12);
+    expect(r.top + bubble.height).toBeLessThanOrEqual(800 - 12);
+  });
+
   it("左右は画面の中に収める", () => {
     expect(placeBubble({ target: { top: 100, left: 350, width: 40, height: 40 }, viewport, bubble, margin: 12 }).left).toBe(88);
   });

@@ -58,8 +58,9 @@ export function placeBubble(input: {
   margin: number;
 }): { top: number; left: number; side: "below" | "above" | "inside" } {
   const { target, viewport, bubble, margin } = input;
-  const visTop = Math.max(target.top, 0);
-  const visBottom = Math.min(target.top + target.height, viewport.height);
+  // 見えている部分（画面の範囲に収める）。指すものが完全に画面外へ出ても、吹き出しと閉じる操作は画面の中に残す
+  const visTop = clamp(target.top, 0, viewport.height);
+  const visBottom = clamp(target.top + target.height, 0, viewport.height);
   const left = clamp(target.left, margin, viewport.width - margin - bubble.width);
 
   if (visBottom + margin + bubble.height <= viewport.height - margin) return { top: visBottom + margin, left, side: "below" };
