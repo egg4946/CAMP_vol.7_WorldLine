@@ -2,10 +2,11 @@
  * B-3：人物像の項目の追加と、確認・否定・修正（createPersonaFact / updatePersonaFact）。
  * DBは本物を使う。テストごとに新しいプレイヤーを作り、そのプレイヤーのデータだけを見る。
  */
+// テストの道具を最初に読み込む（テスト用のDBが無いとき、@/server/db より先にここで止めるため）
+import { actAs, jsonRequest, newPlayerWithPersona, routeContext } from "@/server/testing/api";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { PersonaFact } from "@/contracts/schemas";
 import { prisma } from "@/server/db";
-import { actAs, jsonRequest, newPlayerWithPersona, routeContext } from "@/server/testing/api";
 import { GET as getCurrent } from "../../current/route";
 import { PATCH } from "./[factId]/route";
 import { POST } from "./route";
