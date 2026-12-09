@@ -90,7 +90,7 @@ APIの書き方は [AGENTS.md](../AGENTS.md) §2 と [api.md](api.md)。実装�
 |---|---|---|---|
 | `B-1` | DBの更新：人物像の身近な人（`people`）・ターンの `requestId`（「世界線・親ターン・`requestId`」の組で一意）・**再送の判定に使う、元のリクエストの `action` と `timeSkip`**（契約の `AdvanceRequest`：保存済みで内容が同じなら `done` だけ、違えば `CONFLICT`。`timeSkip` の省略は `"day"` と同じとみなす）・選択肢を行動の形（`intent`）つきで保存。処理中の判定用に `turn_request_locks` を追加（同じ組の再送が同時に来たら2回目は一意制約違反→`REQUEST_IN_PROGRESS`）。`npm run db:migrate` | なし | 完了 |
 | `B-2` | 人物像：`createPersona`・`getCurrentPersona`・`updatePersona`（`CONFLICT` を含む）。Cookie `wl_player` の読み書き（`src/server/player.ts`）も作る | `B-1` | 完了 |
-| `B-3` | 人物像の項目：`createPersonaFact`・`updatePersonaFact` | `B-1` | 未着手 |
+| `B-3` | 人物像の項目：`createPersonaFact`・`updatePersonaFact` | `B-1` | 完了 |
 | `B-4` | 人物像の推測：`inferPersonaFacts`（否定された項目をAIに使わせない） | `B-1`。mockで作れる（実機は `H-8`） | 未着手 |
 | `B-5` | 世界線の作成：`createWorldSetup`・`createWorld`（AIの出力を `buildInitialWorld` に通し、返った状態と選択肢で最初のターンを保存する。AIの人物のIDが身近な人と重なったときの付け替えも済む） | `B-1`。`createWorldSetup` は mock ですぐ作れる。`createWorld` の仕上げは `H-2`（実機は `H-8`） | 未着手 |
 | `B-6` | 世界線の参照：`listWorlds`・`getWorld`・`getWorldNode`（内部の `WorldState` を `PublicWorldState` に変換し、選択肢から `intent` を外して返す） | `B-1` | 未着手 |

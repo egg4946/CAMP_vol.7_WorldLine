@@ -58,3 +58,26 @@ export function jsonRequest(method: string, path: string, body?: unknown): Reque
 export function routeContext(params: Record<string, string> = {}) {
   return { params: Promise.resolve(params) };
 }
+
+/** テスト用の基本プロフィール（createPersona の最小の入力） */
+export const TEST_PROFILE = {
+  occupation: "大学生",
+  interests: ["ゲーム", "プログラミング"],
+  values: ["自由"],
+};
+
+/**
+ * 新しいプレイヤーとして人物像を作り（createPersona を本当に呼ぶ）、以後そのプレイヤーとして振る舞う。
+ * 呼ぶテストファイルでは next/headers などの置き換え（このファイルの先頭の説明）が必要
+ */
+export async function newPlayerWithPersona(body: Record<string, unknown> = TEST_PROFILE) {
+  const { POST } = await import("@/app/api/personas/route");
+  const { Persona } = await import("@/contracts/schemas");
+  actAs(null);
+  const res = await POST(jsonRequest("POST", "/api/personas", body));
+  if (res.status !== 201) throw new Error(`人物像を作れませんでした（${res.status}）`);
+  const playerId = issuedPlayerId();
+  if (!playerId) throw new Error("Cookieが発行されていません");
+  actAs(playerId);
+  return { playerId, persona: Persona.parse(await res.json()) };
+}
