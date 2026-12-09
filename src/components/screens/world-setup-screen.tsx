@@ -9,14 +9,16 @@ import { LoadingScene } from "@/components/loading-scene";
 import { Button } from "@/components/ui/button";
 import { ApiClientError } from "@/lib/api/client";
 import { readJson, sessionStore, writeJson } from "@/lib/browser-storage";
-import { PRIVACY_NOTICE } from "@/lib/copy";
+import { PRIVACY_NOTICE, RULES_EDIT_LABEL, RULES_LOCK_HINT } from "@/lib/copy";
 import { isUnknownCreationResult, worldCandidates } from "@/lib/errors/creation";
 import { createLatestRequest } from "@/lib/latest-request";
 import { PREMISE_KEY } from "@/lib/persona-form";
 import { apiModeOf, createWorld, createWorldSetup, getCurrentPersona, listWorlds, type Persona, type WorldSummary } from "@/lib/screen-api";
 import {
   draftFromProposal,
+  hasRuleErrors,
   isSentDraft,
+  keepsUnknownDraft,
   markCreateSent,
   matchesDraft,
   SETUP_DRAFT_KEY,
@@ -77,6 +79,8 @@ export function WorldSetupScreen() {
   const [persona, setPersona] = useState<Persona | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "persona" });
   const [errors, setErrors] = useState<Record<string, string>>({});
+  // ルールは最初は読むだけで出し、「手直しする」かルールの誤りのときだけ入力欄にする（設計書 2026-12-09 5.5）
+  const [editingRules, setEditingRules] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<unknown>(null);
   const [unknown, setUnknown] = useState<Unknown | null>(null);
@@ -125,6 +129,7 @@ export function WorldSetupScreen() {
       setDraft(null);
       setPhase({ kind: "persona" });
       setErrors({});
+      setEditingRules(false);
       setCreateError(null);
       setUnknown(null);
       try {
@@ -171,11 +176,19 @@ export function WorldSetupScreen() {
 
   const choosePremise = (chosen: string) => {
     sessionStore().set(PREMISE_KEY, chosen);
+    // 作成の結果が分からないままの下書きと同じ「もしも」を選び直した：下書きを消さず、結果不明の確かめに戻る（二重に作らない）
+    const source = currentSource();
+    const stored = readJson(sessionStore(), SETUP_DRAFT_KEY, SetupDraftSchema);
+    if (persona && source !== null && keepsUnknownDraft(stored, chosen, { personaId: persona.id, source })) {
+      void load(life.current?.signal ?? new AbortController().signal);
+      return;
+    }
     sessionStore().remove(SETUP_DRAFT_KEY);
     setPremise(chosen);
     setDraft(null);
     setUnknown(null);
     setCreateError(null);
+    setEditingRules(false);
     if (persona) void propose(persona, chosen);
   };
 
@@ -199,6 +212,8 @@ export function WorldSetupScreen() {
     }
     const found = validateDraft(draft);
     setErrors(found);
+    // ルールの誤りのときだけ手直しの欄を開く（タイトルや答えの誤りは、その欄に出る）
+    if (hasRuleErrors(found)) setEditingRules(true);
     if (Object.keys(found).length > 0) return;
     setCreateError(null);
     setCreating(true);
@@ -316,31 +331,50 @@ export function WorldSetupScreen() {
         <FieldError message={errors.title} />
       </Section>
 
-      <Section title="世界のルール" hint="ルールは作成後に変更できません">
-        <ol className="flex flex-col gap-2">
-          {draft.rules.map((rule, i) => (
-            <li key={i} className="flex flex-col gap-1">
-              <div className="flex items-start gap-2">
-                <span className="mt-2 font-dot text-sm text-accent">{i + 1}</span>
-                <textarea
-                  className={cn(fieldClass, "min-h-16 leading-relaxed")}
-                  value={rule}
-                  maxLength={200}
-                  aria-label={`ルール${i + 1}`}
-                  onChange={(e) => setRule(i, e.target.value)}
-                />
-                <Button variant="ghost" size="lg" aria-label={`ルール${i + 1}を消す`} onClick={() => change({ ...draft, rules: draft.rules.filter((_, j) => j !== i) })}>
-                  消す
-                </Button>
-              </div>
-              <FieldError message={errors[`rules.${i}`]} />
-            </li>
-          ))}
-        </ol>
-        {draft.rules.length < MAX_RULES && (
-          <Button variant="outline" size="lg" className="self-start font-dot" onClick={() => change({ ...draft, rules: [...draft.rules, ""] })}>
-            ＋ ルールを追加
-          </Button>
+      <Section title="世界のルール" hint={editingRules ? RULES_LOCK_HINT : undefined}>
+        {!editingRules ? (
+          <>
+            <ol className="flex flex-col gap-2 rounded-lg border border-border bg-card p-4">
+              {draft.rules.map((rule, i) => (
+                <li key={i} className="flex items-start gap-2 leading-relaxed">
+                  <span className="shrink-0 font-dot text-sm text-accent">{i + 1}</span>
+                  {/* 空白の無い長い文字列（英字など）も枠の中で折り返す */}
+                  <span className="min-w-0 flex-1 wrap-anywhere">{rule}</span>
+                </li>
+              ))}
+            </ol>
+            <Button variant="outline" size="lg" className="self-start font-dot" onClick={() => setEditingRules(true)}>
+              {RULES_EDIT_LABEL}
+            </Button>
+          </>
+        ) : (
+          <>
+            <ol className="flex flex-col gap-2">
+              {draft.rules.map((rule, i) => (
+                <li key={i} className="flex flex-col gap-1">
+                  <div className="flex items-start gap-2">
+                    <span className="mt-2 font-dot text-sm text-accent">{i + 1}</span>
+                    <textarea
+                      className={cn(fieldClass, "min-h-16 leading-relaxed")}
+                      value={rule}
+                      maxLength={200}
+                      aria-label={`ルール${i + 1}`}
+                      onChange={(e) => setRule(i, e.target.value)}
+                    />
+                    <Button variant="ghost" size="lg" aria-label={`ルール${i + 1}を消す`} onClick={() => change({ ...draft, rules: draft.rules.filter((_, j) => j !== i) })}>
+                      消す
+                    </Button>
+                  </div>
+                  <FieldError message={errors[`rules.${i}`]} />
+                </li>
+              ))}
+            </ol>
+            {draft.rules.length < MAX_RULES && (
+              <Button variant="outline" size="lg" className="self-start font-dot" onClick={() => change({ ...draft, rules: [...draft.rules, ""] })}>
+                ＋ ルールを追加
+              </Button>
+            )}
+          </>
         )}
         <FieldError message={errors.rules} />
       </Section>

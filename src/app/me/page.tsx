@@ -1,13 +1,16 @@
 import { Suspense } from "react";
+import { GuideNote } from "@/components/guide/guide-note";
+import { StepProgress } from "@/components/guide/step-progress";
 import { MeScreen } from "@/components/screens/me-screen";
+import { STEP_GUIDES } from "@/lib/copy";
 
 export default function MePage() {
   return (
     <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-6 px-4 py-10">
-      <div className="space-y-2">
-        <p className="font-dot text-sm tracking-widest text-muted-foreground">STEP 2</p>
+      <div className="space-y-3">
+        <StepProgress current="understanding" showPremise />
         <h1 className="font-dot text-2xl">AIが理解したあなた</h1>
-        <p className="text-sm leading-relaxed text-muted-foreground">合っているものは「合ってる」、違うものは「違う」と教えてください。全部に答えなくても進めます。</p>
+        <GuideNote>{STEP_GUIDES.understanding}</GuideNote>
       </div>
       <Suspense fallback={null}>
         <MeScreen />

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CreateWorldRequest } from "@/contracts/schemas";
 import type { WorldSetupProposal } from "@/lib/screen-api";
-import { draftFromProposal, isSentDraft, markCreateSent, matchesDraft, SetupDraftSchema, toCreateWorldBody, validateDraft } from "./setup-draft";
+import { draftFromProposal, hasRuleErrors, isSentDraft, keepsUnknownDraft, markCreateSent, matchesDraft, SetupDraftSchema, toCreateWorldBody, validateDraft } from "./setup-draft";
 
 const PREMISE = "明日から10秒間だけ時間を止められるようになる";
 const OWNER = { personaId: "p-1", source: "fake" } as const;
@@ -110,5 +110,36 @@ describe("isSentDraft（保存中の下書きが、送ったときのものか�
   });
   it("作成元が違えば false", () => {
     expect(isSentDraft({ ...sent, source: "real" }, sent)).toBe(false);
+  });
+});
+
+describe("keepsUnknownDraft", () => {
+  const sent = markCreateSent(draftFromProposal(PREMISE, proposal, OWNER), new Date("2026-12-09T10:00:00.000Z"));
+
+  it("同じ人物像・作成元・もしもで、作成の結果が不明なら残す", () => {
+    expect(keepsUnknownDraft(sent, PREMISE, OWNER)).toBe(true);
+  });
+
+  it("作成を送っていない下書きは残さない", () => {
+    expect(keepsUnknownDraft(draftFromProposal(PREMISE, proposal, OWNER), PREMISE, OWNER)).toBe(false);
+  });
+
+  it("別のもしも・別の人物像・別の作成元・下書きなしなら残さない", () => {
+    expect(keepsUnknownDraft(sent, "別のもしも", OWNER)).toBe(false);
+    expect(keepsUnknownDraft(sent, PREMISE, { ...OWNER, personaId: "p-2" })).toBe(false);
+    expect(keepsUnknownDraft(sent, PREMISE, { ...OWNER, source: "real" })).toBe(false);
+    expect(keepsUnknownDraft(null, PREMISE, OWNER)).toBe(false);
+  });
+});
+
+describe("hasRuleErrors", () => {
+  it("ルールの誤りがあれば真", () => {
+    expect(hasRuleErrors({ "rules.1": "ルールは1〜200字で書いてください" })).toBe(true);
+    expect(hasRuleErrors({ rules: "ルールを1つ以上入れてください" })).toBe(true);
+  });
+
+  it("タイトルや答えだけの誤りなら偽", () => {
+    expect(hasRuleErrors({ title: "タイトルを1〜50字で入れてください", "answers.q1": "回答は200字までです" })).toBe(false);
+    expect(hasRuleErrors({})).toBe(false);
   });
 });

@@ -2,7 +2,7 @@ import type { z } from "zod";
 import { PixelPerson } from "@/components/pixel/pixel-person";
 import type { PublicWorldState } from "@/contracts/schemas";
 import type { Stat } from "@/lib/engine/schema";
-import { STAT_LABELS } from "@/lib/copy";
+import { STAT_HELP, STAT_LABELS } from "@/lib/copy";
 import { PROTAGONIST_SPRITE_ID } from "@/lib/pixel/sprite";
 import { cn } from "@/lib/utils";
 
@@ -24,15 +24,19 @@ export function StatBars({ stats, deltas }: { stats: Protagonist["stats"]; delta
   return (
     <ul className="flex flex-col gap-2">
       {STATS.map((key) => (
-        <li key={key} className="flex items-center gap-2 text-sm">
-          <span className="w-10 shrink-0 font-dot">{STAT_LABELS[key]}</span>
-          <span className="relative h-2.5 flex-1 overflow-hidden rounded-sm bg-secondary">
-            <span className="absolute inset-y-0 left-0 bg-primary shadow-wl-glow" style={{ width: `${stats[key]}%` }} />
-          </span>
-          <span className="w-8 text-right font-dot text-primary">{stats[key]}</span>
-          <span className="w-7">
-            <Delta value={deltas?.[key]} />
-          </span>
+        <li key={key} className="flex flex-col gap-0.5">
+          <div className="flex items-center gap-2 text-sm">
+            <span className="w-10 shrink-0 font-dot">{STAT_LABELS[key]}</span>
+            <span className="relative h-2.5 flex-1 overflow-hidden rounded-sm bg-secondary">
+              <span className="absolute inset-y-0 left-0 bg-primary shadow-wl-glow" style={{ width: `${stats[key]}%` }} />
+            </span>
+            <span className="w-8 text-right font-dot text-primary">{stats[key]}</span>
+            <span className="w-7">
+              <Delta value={deltas?.[key]} />
+            </span>
+          </div>
+          {/* 何に効く数値か（行動の設計書 §6.1） */}
+          <p className="text-[11px] leading-snug text-muted-foreground">{STAT_HELP[key]}</p>
         </li>
       ))}
     </ul>

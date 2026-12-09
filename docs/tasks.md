@@ -4,7 +4,7 @@
 
 | 担当 | 範囲 | Task |
 |---|---|---|
-| **ホスト**（画面・AI） | `src/lib/engine/`・`src/server/ai/`・`src/server/simulation/`・画面 | `H-1` 〜 `H-13` |
+| **ホスト**（画面・AI） | `src/lib/engine/`・`src/server/ai/`・`src/server/simulation/`・画面 | `H-1` 〜 `H-14` |
 | **相方**（バックエンド） | `src/app/api/**/route.ts`・`prisma/`・APIの処理（`src/server/` のうちAI以外） | `B-1` 〜 `B-7` |
 | 2人 | 結合と展示の準備 | `J-1` 〜 `J-3` |
 
@@ -75,6 +75,7 @@
 | `H-11` | 「AIが理解したあなた」の確認・修正・身近な人の登録（「あだ名や『友人A』などで登録してください」の案内） | 固定データで完了（本物のAPIとの結合は J-1・J-2） |
 | `H-12` | 世界線の作成（ルールの提案と確定・世界線ごとの質問）と、世界線の一覧 | 固定データで完了（本物のAPIとの結合は J-1・J-2） |
 | `H-13` | ターン画面（物語のストリーミング・選択肢・自由入力・`done` まで未確定として表示・`REQUEST_IN_PROGRESS` と `CONFLICT` の扱い）と分岐（古いターンから進め直す） | 固定データで完了（本物のAPIとの結合は J-1・J-2） |
+| `H-14` | はじめての人の案内（タイトルの「このゲームについて」・進み具合・案内役のひとこと・ターン画面のツアーと「遊び方」）と迷いやすい所の修正（[設計書](superpowers/specs/2026-12-09-onboarding-tutorial-design.md)） | 完了 |
 
 画面の決まり：APIは `callApi` / `streamApi` だけで呼ぶ。型は契約から取る。エラーは `ApiClientError` の `code` で分ける（[AGENTS.md](../AGENTS.md) §3）。
 

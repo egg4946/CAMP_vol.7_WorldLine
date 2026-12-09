@@ -235,14 +235,15 @@ function FactCard({ personaId, fact, onChanged }: { personaId: string; fact: Per
         </div>
       ) : (
         fact.status === "unconfirmed" && (
+          // 3つとも同じ枠線のボタンにする（「合ってる」だけを塗ると、選択済みに見える）
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" className="font-dot" disabled={busy} onClick={() => void send({ action: "confirm" })}>
+            <Button size="sm" variant="outline" className="font-dot" disabled={busy} onClick={() => void send({ action: "confirm" })}>
               合ってる
             </Button>
             <Button size="sm" variant="outline" className="font-dot" disabled={busy} onClick={() => void send({ action: "reject" })}>
               違う
             </Button>
-            <Button size="sm" variant="ghost" className="font-dot" disabled={busy} onClick={() => void openEdit()}>
+            <Button size="sm" variant="outline" className="font-dot" disabled={busy} onClick={() => void openEdit()}>
               直す
             </Button>
           </div>

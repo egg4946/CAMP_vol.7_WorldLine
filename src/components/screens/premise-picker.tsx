@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { FieldError, fieldClass } from "./form-bits";
 
 /** 「もしも」の候補カード6枚と自由入力（設計書 5.1）。カードは同意なしで選べ、自由入力は開く前に同意を求める */
-export function PremisePicker({ title, onChoose }: { title: string; onChoose: (premise: string) => void }) {
+export function PremisePicker({ title, hint, onChoose }: { title: string; hint?: string; onChoose: (premise: string) => void }) {
   const { ensureConsent } = useConsent();
   const [writing, setWriting] = useState(false);
   const [draft, setDraft] = useState("");
@@ -27,7 +27,10 @@ export function PremisePicker({ title, onChoose }: { title: string; onChoose: (p
 
   return (
     <section className="flex flex-col gap-4">
-      <h2 className="font-dot text-xl">{title}</h2>
+      <div className="flex flex-col gap-1">
+        <h2 className="font-dot text-xl">{title}</h2>
+        {hint && <p className="text-sm text-accent">{hint}</p>}
+      </div>
       <ol className="grid gap-3 sm:grid-cols-2">
         {PREMISE_EXAMPLES.map((premise, i) => (
           <li key={premise}>
