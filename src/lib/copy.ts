@@ -4,6 +4,7 @@
  */
 import type { z } from "zod";
 import type { OutcomeLevel, PersonaFactCategory as PersonaFactCategorySchema, RelationKind, Stat, TimeSkip } from "@/lib/engine/schema";
+import type { TourStepId } from "@/lib/guide/tour";
 
 type PersonaFactCategory = z.infer<typeof PersonaFactCategorySchema>;
 
@@ -100,3 +101,53 @@ export const TIME_SKIP_LABELS: Record<TimeSkip, string> = {
   month: "1か月",
   year: "1年",
 };
+
+// ---- はじめての人の案内（設計書 2026-12-09） ----
+
+/** タイトルの「このゲームについて」（5.2） */
+export const GAME_ABOUT: readonly string[] = [
+  "現実のあなたが主人公。",
+  "ありえない出来事が起きたあとの人生を、AIが物語にします。",
+  "行動を選ぶたびに、未来が分かれていきます。",
+];
+
+export const GAME_DURATION = "ぜんぶで約5分";
+
+/** タイトルの「もしも」のカードの案内（5.2） */
+export const PREMISE_PICK_HINT = "↓ 気になる「もしも」を1つ選ぶと始まります";
+
+/** 各画面の案内役のひとこと（5.3） */
+export const STEP_GUIDES: Record<"profile" | "understanding" | "rules", string> = {
+  profile: "ここで入れたことが、物語の主人公（あなた）になります。だいたいで大丈夫です。",
+  understanding: "AIがあなたをこう読み取りました。違うものだけ「違う」にすれば十分です。",
+  rules: "AIがこの世界のルールを考えました。このままで始めて大丈夫です。",
+};
+
+/** ターン画面（5.6） */
+export const TIME_SKIP_QUESTION = "次の行動のあと、どれくらい先まで見る？";
+export const CHOICE_INTRO = "行動を選ぶと、その結果と、その先の未来が描かれます";
+export const CHOICE_KIND_HELP = "自分らしい＝あなたらしい行動　意外＝ふだんのあなたならしない行動";
+export const BRANCH_TREE_HELP = "前のターンを選ぶと、そこから別の未来をやり直せます";
+
+/** 主人公の数値の説明（行動の設計書 §6.1 主人公の数値） */
+export const STAT_HELP: Record<Stat, string> = {
+  stamina: "体を使う・能力を使う行動に効く",
+  morale: "挑む・続ける行動に効く。失敗が続くと下がる",
+  reputation: "人に頼む・説得する行動に効く",
+  mastery: "ありえない力をどれだけ扱えるか",
+};
+
+/** ターン画面のツアーの吹き出し（5.7） */
+export const TOUR_TEXT: Record<TourStepId, string> = {
+  story: "これが、あなたの別の人生の物語です",
+  time: "次の行動のあと、どれくらい先まで見るかを選べます",
+  choices: "行動を選ぶと物語が進みます。うまくいくかは、あなたの数値しだいです",
+  stats: "行動の結果で、数値が上がったり下がったりします",
+  tree: "前のターンに戻って、別の未来を選び直せます",
+};
+
+export const TOUR_LABELS = { next: "次へ", skip: "とばす", done: "わかった", replay: "遊び方" } as const;
+
+/** 世界のルール（5.5） */
+export const RULES_EDIT_LABEL = "ルールを手直しする";
+export const RULES_LOCK_HINT = "ルールは作成後に変更できません";
