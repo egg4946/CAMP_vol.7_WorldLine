@@ -1,11 +1,14 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
+import { GuideNote } from "@/components/guide/guide-note";
 import { WalkingHero } from "@/components/pixel/walking-hero";
 import { Button } from "@/components/ui/button";
 import { ApiClientError } from "@/lib/api/client";
 import { sessionStore } from "@/lib/browser-storage";
+import { GAME_ABOUT, GAME_DURATION, PREMISE_PICK_HINT } from "@/lib/copy";
+import { SETUP_STEPS } from "@/lib/guide/steps";
 import { PREMISE_KEY } from "@/lib/persona-form";
 import { getCurrentPersona, type Persona } from "@/lib/screen-api";
 import { PremisePicker } from "./premise-picker";
@@ -35,6 +38,12 @@ export function TitleScreen() {
     router.push(persona.kind === "found" ? "/worlds/new" : "/start");
   };
 
+  // 「あなたのことを直す」からは、前の「もしも」を持ち越さない（直したあとに選び直す）
+  const editProfile = () => {
+    sessionStore().remove(PREMISE_KEY);
+    router.push("/start");
+  };
+
   return (
     <div className="flex flex-col gap-10">
       <div className="flex flex-col gap-4">
@@ -46,6 +55,26 @@ export function TitleScreen() {
             <WalkingHero fluid />
           </div>
         </div>
+
+        {/* このゲームについて（設計書 2026-12-09 5.2）。何をするゲームかと、全体の流れ */}
+        <GuideNote>
+          <p className="font-dot text-accent">このゲームについて</p>
+          {GAME_ABOUT.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+          <p className="mt-2 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+            <span>もしもを選ぶ</span>
+            {SETUP_STEPS.map((step, i) => (
+              <Fragment key={step.id}>
+                <span aria-hidden>→</span>
+                <span>
+                  {"①②③④"[i]} {step.label}
+                </span>
+              </Fragment>
+            ))}
+            <span className="ml-auto">{GAME_DURATION}</span>
+          </p>
+        </GuideNote>
       </div>
 
       {persona.kind === "found" && (
@@ -56,13 +85,13 @@ export function TitleScreen() {
               続きから（世界線の一覧）
             </Button>
           </div>
-          <button type="button" className="self-start text-sm text-muted-foreground underline underline-offset-4" onClick={() => router.push("/start")}>
+          <button type="button" className="self-start text-sm text-muted-foreground underline underline-offset-4" onClick={editProfile}>
             あなたのことを直す
           </button>
         </div>
       )}
 
-      <PremisePicker title={persona.kind === "found" ? "新しい世界線をつくる" : "もしも、○○だったら？"} onChoose={choose} />
+      <PremisePicker title={persona.kind === "found" ? "新しい世界線をつくる" : "もしも、○○だったら？"} hint={PREMISE_PICK_HINT} onChoose={choose} />
     </div>
   );
 }

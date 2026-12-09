@@ -17,6 +17,7 @@ import { apiModeOf, createWorld, createWorldSetup, getCurrentPersona, listWorlds
 import {
   draftFromProposal,
   isSentDraft,
+  keepsUnknownDraft,
   markCreateSent,
   matchesDraft,
   SETUP_DRAFT_KEY,
@@ -171,6 +172,13 @@ export function WorldSetupScreen() {
 
   const choosePremise = (chosen: string) => {
     sessionStore().set(PREMISE_KEY, chosen);
+    // 作成の結果が分からないままの下書きと同じ「もしも」を選び直した：下書きを消さず、結果不明の確かめに戻る（二重に作らない）
+    const source = currentSource();
+    const stored = readJson(sessionStore(), SETUP_DRAFT_KEY, SetupDraftSchema);
+    if (persona && source !== null && keepsUnknownDraft(stored, chosen, { personaId: persona.id, source })) {
+      void load(life.current?.signal ?? new AbortController().signal);
+      return;
+    }
     sessionStore().remove(SETUP_DRAFT_KEY);
     setPremise(chosen);
     setDraft(null);

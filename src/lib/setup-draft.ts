@@ -54,6 +54,14 @@ export function isSentDraft(stored: SetupDraft | null, sent: SetupDraft): boolea
   );
 }
 
+/**
+ * 「もしも」を選び直したときに、保存中の下書きを残すか。同じ「もしも」・人物像・作成元で、作成の結果が分からないままなら残す
+ * （消すと、作られたかもしれない世界線をもう一度作れてしまう）
+ */
+export function keepsUnknownDraft(stored: SetupDraft | null, chosen: string, owner: DraftOwner): boolean {
+  return stored !== null && stored.createSentAt !== undefined && matchesDraft(stored, { premise: chosen, ...owner });
+}
+
 /** 作成の結果が分からなかったことを残す。作り直しても、最初に送った時刻を保つ */
 export function markCreateSent(d: SetupDraft, sentAt: Date): SetupDraft {
   return { ...d, createSentAt: d.createSentAt ?? sentAt.toISOString() };
