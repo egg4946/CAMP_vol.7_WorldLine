@@ -1,10 +1,9 @@
 "use client";
 
-import { Fragment, Suspense, use } from "react";
-import { browser } from "react-dom";
+import { Fragment, useSyncExternalStore } from "react";
 import { sessionStore } from "@/lib/browser-storage";
+import { readPremise, subscribeOnShow } from "@/lib/guide/premise-line";
 import { SETUP_STEPS, stepStates, type SetupStepId, type StepState } from "@/lib/guide/steps";
-import { PREMISE_KEY } from "@/lib/persona-form";
 import { cn } from "@/lib/utils";
 
 const MARKS = ["①", "②", "③", "④"];
@@ -40,19 +39,18 @@ export function StepProgress({ current, showPremise }: { current: SetupStepId; s
           );
         })}
       </ol>
-      {showPremise && (
-        <Suspense fallback={null}>
-          <PremiseLine />
-        </Suspense>
-      )}
+      {showPremise && <PremiseLine />}
     </div>
   );
 }
 
-/** 選んだ「もしも」の1行。無ければ出さない */
+/** 選んだ「もしも」の1行。無ければ出さない。「戻る」で表示し直したときも読み直す */
 function PremiseLine() {
-  use(browser("選んだ「もしも」は sessionStorage にある"));
-  const premise = sessionStore().get(PREMISE_KEY);
+  const premise = useSyncExternalStore(
+    subscribeOnShow,
+    () => readPremise(sessionStore()),
+    () => null,
+  );
   if (!premise) return null;
   return (
     <p className="truncate text-sm text-muted-foreground">
