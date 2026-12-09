@@ -92,3 +92,8 @@ export function validateDraft(d: SetupDraft): Record<string, string> {
   }
   return errors;
 }
+
+/** validateDraft の結果に、ルールの誤りがあるか（ルールの手直しの欄を自動で開くのは、このときだけ） */
+export function hasRuleErrors(errors: Record<string, string>): boolean {
+  return Object.keys(errors).some((key) => key === "rules" || key.startsWith("rules."));
+}

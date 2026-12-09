@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CreateWorldRequest } from "@/contracts/schemas";
 import type { WorldSetupProposal } from "@/lib/screen-api";
-import { draftFromProposal, isSentDraft, keepsUnknownDraft, markCreateSent, matchesDraft, SetupDraftSchema, toCreateWorldBody, validateDraft } from "./setup-draft";
+import { draftFromProposal, hasRuleErrors, isSentDraft, keepsUnknownDraft, markCreateSent, matchesDraft, SetupDraftSchema, toCreateWorldBody, validateDraft } from "./setup-draft";
 
 const PREMISE = "明日から10秒間だけ時間を止められるようになる";
 const OWNER = { personaId: "p-1", source: "fake" } as const;
@@ -129,5 +129,17 @@ describe("keepsUnknownDraft", () => {
     expect(keepsUnknownDraft(sent, PREMISE, { ...OWNER, personaId: "p-2" })).toBe(false);
     expect(keepsUnknownDraft(sent, PREMISE, { ...OWNER, source: "real" })).toBe(false);
     expect(keepsUnknownDraft(null, PREMISE, OWNER)).toBe(false);
+  });
+});
+
+describe("hasRuleErrors", () => {
+  it("ルールの誤りがあれば真", () => {
+    expect(hasRuleErrors({ "rules.1": "ルールは1〜200字で書いてください" })).toBe(true);
+    expect(hasRuleErrors({ rules: "ルールを1つ以上入れてください" })).toBe(true);
+  });
+
+  it("タイトルや答えだけの誤りなら偽", () => {
+    expect(hasRuleErrors({ title: "タイトルを1〜50字で入れてください", "answers.q1": "回答は200字までです" })).toBe(false);
+    expect(hasRuleErrors({})).toBe(false);
   });
 });
