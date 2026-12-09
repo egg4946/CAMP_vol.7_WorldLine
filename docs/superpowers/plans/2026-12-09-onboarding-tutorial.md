@@ -20,7 +20,7 @@
 - 保存は `src/lib/browser-storage.ts` の `localStore()`／`sessionStore()` を通す
 - ツアーを見た印：`localStore()` のキー `wl.tutorial.turnTour`、値 `"seen"`
 - `any` を使わない。既存のファイルの書き方に合わせ、関係ない整形をしない
-- 各タスクの終わりに `npm run typecheck`・`npm run lint`・`npm test` が通る。画面を変えたタスクはブラウザで確かめる（`npm run dev`、URL に `?fake-api=all`）
+- 各タスクでは、そのタスクに関係するテストと `npm run typecheck` を通し、画面を変えたタスクはその画面をブラウザで見る（`npm run dev`、URL に `?fake-api=all`）。`npm run lint`・`npm test` 全体と、PC・スマホの通しの確認は Task 7 でまとめて行う
 
 ## Review Focus
 
@@ -29,6 +29,8 @@
 - 物語が画面より長く、吹き出しが上にも下にも入らない → 見えている部分を基準に画面の中に収める（Task 1 の `placeBubble` の "inside" のテスト）
 - `localStorage` が使えない（プライベートモードで例外）→ ツアーは毎回出てもよいが、画面は落ちない（Task 1 の `hasSeenTour`／`markTourSeen` のテスト）
 - ルール以外の誤り（タイトルが空・質問への答えの誤り）で「この世界で始める」を押す → 手直しの欄は開かず、その欄に誤りを出す（Task 4 の `hasRuleErrors` のテスト）
+- 世界線の作成の結果が分からないまま「あなたのことを直す」を通り、同じ「もしも」を選び直す → 下書きを消さず、既存の「結果不明」の画面に戻る（二重に作らない。Task 2 の `keepsUnknownDraft` のテスト）
+- 別のターンへ移ってブラウザの「戻る」で戻ったあとに「遊び方」を開く → 隠れている前のターン画面の目印を拾わず、今のターン画面の部品だけを指す（Task 6）
 
 ---
 
@@ -70,7 +72,7 @@
   - `function resolveTourTarget(step: TourStepId, layout: TourLayout): string` — `data-tour` の値を返す。`stats`：desktop→`"stats-panel"`、mobile→`"stats-line"`。`tree`：desktop→`"tree-panel"`、mobile→`"tree-dock"`。ほかは段の名前そのまま（`"story"`・`"time"`・`"choices"`）
   - `function availableTourSteps(layout: TourLayout, exists: (target: string) => boolean): TourStepId[]`
   - `const TOUR_SEEN_KEY = "wl.tutorial.turnTour"`
-  - `function hasSeenTour(store: KeyValueStore): boolean` / `function markTourSeen(store: KeyValueStore): void` — 器の例外は握りつぶす（読めなければ `false`）
+  - `function hasSeenTour(getStore: () => KeyValueStore = localStore): boolean` / `function markTourSeen(getStore: () => KeyValueStore = localStore): void` — **器を取り出すところから**例外を握りつぶす（`window.localStorage` の取得自体が投げる場合があるため）。読めなければ `false`、書けなければ何もしない
   - `type Rect = { top: number; left: number; width: number; height: number }`
   - `function placeBubble(input: { target: Rect; viewport: { width: number; height: number }; bubble: { width: number; height: number }; margin: number }): { top: number; left: number; side: "below" | "above" | "inside" }`
 - Produces（`copy.ts`）:
@@ -116,15 +118,20 @@ it("指すものが無い段は飛ばす（順番は保つ）", () => {
 });
 it("見た印を保存して読める", () => {
   const store = memoryStore();
-  expect(hasSeenTour(store)).toBe(false);
-  markTourSeen(store);
+  expect(hasSeenTour(() => store)).toBe(false);
+  markTourSeen(() => store);
   expect(store.get("wl.tutorial.turnTour")).toBe("seen");
-  expect(hasSeenTour(store)).toBe(true);
+  expect(hasSeenTour(() => store)).toBe(true);
 });
-it("器が例外を投げても落ちない（見ていない扱い）", () => {
+it("器の読み書きが例外を投げても落ちない（見ていない扱い）", () => {
   const broken = { get: () => { throw new Error("x"); }, set: () => { throw new Error("x"); }, remove: () => {} };
-  expect(hasSeenTour(broken)).toBe(false);
-  expect(() => markTourSeen(broken)).not.toThrow();
+  expect(hasSeenTour(() => broken)).toBe(false);
+  expect(() => markTourSeen(() => broken)).not.toThrow();
+});
+it("器を取り出すこと自体が例外を投げても落ちない", () => {
+  const throwing = (): KeyValueStore => { throw new Error("SecurityError"); };
+  expect(hasSeenTour(throwing)).toBe(false);
+  expect(() => markTourSeen(throwing)).not.toThrow();
 });
 const viewport = { width: 400, height: 800 };
 const bubble = { width: 300, height: 120 };
@@ -183,36 +190,68 @@ git commit -m "feat(guide): 案内の段階・ツアーの順番と位置の計�
 **Files:**
 - Create: `src/components/guide/guide-note.tsx`
 - Modify: `src/components/screens/title-screen.tsx`, `src/components/screens/premise-picker.tsx`
+- Modify: `src/lib/setup-draft.ts`, `src/lib/setup-draft.test.ts`, `src/components/screens/world-setup-screen.tsx`（`choosePremise`）
 
 **Interfaces:**
-- Consumes: `GAME_ABOUT`・`GAME_DURATION`・`PREMISE_PICK_HINT`・`SETUP_STEPS`（Task 1）
+- Consumes: `GAME_ABOUT`・`GAME_DURATION`・`PREMISE_PICK_HINT`・`SETUP_STEPS`（Task 1）、既存の `matchesDraft`・`SetupDraft`・`DraftOwner`（`setup-draft.ts`）
+- Produces: `function keepsUnknownDraft(stored: SetupDraft | null, chosen: string, owner: DraftOwner): boolean`（`setup-draft.ts`）— 保存された下書きが、同じ人物像・作成元・「もしも」（`matchesDraft`）で、かつ `createSentAt` があれば真
 - Produces: `function GuideNote({ children, className }: { children: ReactNode; className?: string }): JSX.Element` — 左に `PixelPerson`（`PROTAGONIST_SPRITE_ID`、`scale={2}`）、右に吹き出し（`bg-card`・`border-border`、左向きの小さなしっぽ）。本文の文字（`font-dot` を付けない）
 
-- [ ] **Step 1: `GuideNote` を作る**
+- [ ] **Step 1: 失敗するテストを書く**（`setup-draft.test.ts` に足す。下書きは既存のテストの作り方に合わせる）
 
-- [ ] **Step 2: タイトルに「このゲームについて」を足す**
+```ts
+describe("keepsUnknownDraft", () => {
+  const owner = { personaId: "p-1", source: "fake" as const };
+  it("同じ人物像・作成元・もしもで、作成の結果が不明なら残す", () => {
+    expect(keepsUnknownDraft(markCreateSent(draftOf("もしもA", owner), new Date()), "もしもA", owner)).toBe(true);
+  });
+  it("作成を送っていない下書き・別のもしも・別の人物像・別の作成元なら残さない", () => {
+    expect(keepsUnknownDraft(draftOf("もしもA", owner), "もしもA", owner)).toBe(false);
+    const sent = markCreateSent(draftOf("もしもA", owner), new Date());
+    expect(keepsUnknownDraft(sent, "もしもB", owner)).toBe(false);
+    expect(keepsUnknownDraft(sent, "もしもA", { ...owner, personaId: "p-2" })).toBe(false);
+    expect(keepsUnknownDraft(sent, "もしもA", { ...owner, source: "real" })).toBe(false);
+    expect(keepsUnknownDraft(null, "もしもA", owner)).toBe(false);
+  });
+});
+```
+（`draftOf(premise, owner)` は `draftFromProposal` で作るテスト用の小さな関数。既存のテストに同じものがあれば使う）
+
+Run: `npx vitest run src/lib/setup-draft.test.ts`
+Expected: FAIL（`keepsUnknownDraft` が無い）
+
+- [ ] **Step 2: `keepsUnknownDraft` を実装し、`choosePremise` で使う**
+
+`world-setup-screen.tsx` の `choosePremise(chosen)`：`persona` と `currentSource()` があり、`keepsUnknownDraft(readJson(sessionStore(), SETUP_DRAFT_KEY, SetupDraftSchema), chosen, { personaId: persona.id, source })` が真なら、`PREMISE_KEY` だけを保存して下書きは消さず、`load(life.current?.signal ?? new AbortController().signal)` を呼ぶ（既存の「結果不明」の確かめに戻る）。それ以外は今までどおり。
+
+Run: `npx vitest run src/lib/setup-draft.test.ts`
+Expected: PASS
+
+- [ ] **Step 3: `GuideNote` を作る**
+
+- [ ] **Step 4: タイトルに「このゲームについて」を足す**
 
 タイトル絵と「おかえりなさい」の間に `GuideNote` を置く。中身：見出し「このゲームについて」（`font-dot`）・`GAME_ABOUT` の3文・流れ「もしもを選ぶ → ① あなたのこと → ② AIの理解 → ③ 世界のルール → ④ 物語」（段階名は `SETUP_STEPS` から作る）・右寄せで `GAME_DURATION`。人物像がある人にも出す。
 
-- [ ] **Step 3: カードの案内を足す**
+- [ ] **Step 5: カードの案内を足す**
 
 `PremisePicker` に `hint?: string` を足し、見出しの下に小さく出す。タイトルからは `hint={PREMISE_PICK_HINT}` を渡す（`/worlds/new` の中の `PremisePicker` には渡さない）。
 
-- [ ] **Step 4: 「あなたのことを直す」で前の「もしも」を消す**
+- [ ] **Step 6: 「あなたのことを直す」で前の「もしも」を消す**
 
 `title-screen.tsx` の「あなたのことを直す」の `onClick` で、`router.push("/start")` の前に `sessionStore().remove(PREMISE_KEY)` を呼ぶ。（設計書の受け入れ条件「あなたのことを直すからは、前のもしもを出さない」。この流れで `/worlds/new` に着いた人は、もしもを選ぶ画面から始まる。）「続きから（世界線の一覧）」の行き先は変えない。
 
-- [ ] **Step 5: 確かめる**
+- [ ] **Step 7: 確かめる**
 
-Run: `npm run typecheck && npm run lint && npm test`
+Run: `npx vitest run src/lib/setup-draft.test.ts src/lib/guide && npm run typecheck`
 Expected: すべて通る
 
-ブラウザ（1280×800 と 375×812、`?fake-api=all`）：タイトルに「このゲームについて」とカードの案内が出る／カードを押すと今までどおり始まる。
+ブラウザ（`?fake-api=all`）：タイトルに「このゲームについて」とカードの案内が出る／カードを押すと今までどおり始まる。
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 8: Commit**
 
 ```bash
-git add src/components/guide/guide-note.tsx src/components/screens/title-screen.tsx src/components/screens/premise-picker.tsx
+git add src/components/guide/guide-note.tsx src/components/screens/title-screen.tsx src/components/screens/premise-picker.tsx src/lib/setup-draft.ts src/lib/setup-draft.test.ts src/components/screens/world-setup-screen.tsx
 git commit -m "feat(guide): タイトルに「このゲームについて」とカードの案内を足す"
 ```
 
@@ -240,8 +279,8 @@ git commit -m "feat(guide): タイトルに「このゲームについて」と�
 
 - [ ] **Step 3: 確かめる**
 
-Run: `npm run typecheck && npm run lint && npm test`
-Expected: すべて通る
+Run: `npm run typecheck`
+Expected: 通る
 
 ブラウザ：カードを選んで STEP 1・2 に「もしも」が出る／人物像がある状態でカードを選ぶと `/worlds/new` で ①② が済み・③ が今／タイトルの「あなたのことを直す」から来ると「もしも」が出ない。
 
@@ -294,7 +333,7 @@ Expected: PASS
 
 - [ ] **Step 5: 「合ってる」を枠線のボタンにする**
 
-`me-screen.tsx` の未確認の項目の「合ってる」に `variant="outline"` を付け、「違う」と同じ見た目にそろえる（「直す」は今の `ghost` のまま）。確かめたあとの表示は変えない。
+`me-screen.tsx` の未確認の項目の3つのボタン（「合ってる」「違う」「直す」）を、すべて `variant="outline"`・`size="sm"`・`font-dot` の同じ見た目にそろえる（「合ってる」だけを塗らない、「直す」も `ghost` にしない）。確かめたあとの表示は変えない。
 
 - [ ] **Step 6: ルールを読むだけで出す**
 
@@ -305,10 +344,10 @@ Expected: PASS
 
 - [ ] **Step 7: 確かめる**
 
-Run: `npm run typecheck && npm run lint && npm test`
-Expected: すべて通る
+Run: `npx vitest run src/lib/setup-draft.test.ts && npm run typecheck`
+Expected: 通る
 
-ブラウザ：`/me` で「合ってる」が選択済みに見えない／`/worlds/new` でルールが読むだけで出て、手直しせずに始められる／「手直しする」で入力欄になる／ルールを空にして始めようとすると誤りが出る／空のルールが残った下書きを読み直して（ページを再読み込み）から始めると、手直しの欄が自動で開く／タイトルだけ空にして始めると、手直しの欄は開かずタイトルに誤りが出る。
+ブラウザ：`/me` で未確認の項目の3つのボタンが同じ見た目で、どれも選択済みに見えない／`/worlds/new` でルールが読むだけで出て、手直しせずに始められる／「手直しする」で入力欄になる／ルールを空にして始めようとすると誤りが出る／空のルールが残った下書きを読み直して（ページを再読み込み）から始めると、手直しの欄が自動で開く／タイトルだけ空にして始めると、手直しの欄は開かずタイトルに誤りが出る。
 
 - [ ] **Step 8: Commit**
 
@@ -353,10 +392,10 @@ git commit -m "fix(screens): 「合ってる」を選択済みに見せず、世
 
 - [ ] **Step 4: 確かめる**
 
-Run: `npm run typecheck && npm run lint && npm test`
-Expected: すべて通る
+Run: `npm run typecheck`
+Expected: 通る
 
-ブラウザ（PC とスマホ）：「進める時間」が選択肢の上に問いの形で出る／札の説明・数値の説明・分岐の木の説明が出る／選択肢を押すと今までどおり進み、選んだ時間で進む。
+ブラウザ：「進める時間」が選択肢の上に問いの形で出る／札の説明・数値の説明・分岐の木の説明が出る／選択肢を押すと今までどおり進み、選んだ時間で進む。
 
 - [ ] **Step 5: Commit**
 
@@ -375,34 +414,35 @@ git commit -m "fix(turn): 進める時間を選択肢の上に移し、札・数
 
 **Interfaces:**
 - Consumes: `TOUR_STEPS`・`availableTourSteps`・`resolveTourTarget`・`placeBubble`・`hasSeenTour`・`markTourSeen`・`TourLayout`（Task 1）、`TOUR_TEXT`・`TOUR_LABELS`（Task 1）、Task 5 の目印、`localStore()`
-- Produces: `function TourOverlay({ onClose }: { onClose: () => void }): JSX.Element`（`"use client"`、`createPortal` で `document.body` に出す）
+- Produces: `function TourOverlay({ root, onClose }: { root: HTMLElement; onClose: () => void }): JSX.Element`（`"use client"`、`createPortal` で `document.body` に出す）。`root` は今のターン画面の外側の要素
 
 - [ ] **Step 1: `TourOverlay` を作る**
 
 決まり（設計書 5.7 と受け入れ条件）：
 - 幅は `window.matchMedia("(min-width: 768px)")` で `desktop`／`mobile`。変わったら段を選び直す
-- 段は `availableTourSteps(layout, (t) => document.querySelector(\`[data-tour="${t}"]\`) !== null)`。0段なら何も出さずに `onClose`
+- 目印は **`root` の中だけ**で、**表示されているもの**を探す：`findTarget(t) = [...root.querySelectorAll(\`[data-tour="${t}"]\`)].find((el) => el.getClientRects().length > 0) ?? null`（Next.js は離れたページの DOM を隠して残すので、`document` 全体から探さない）
+- 段は `availableTourSteps(layout, (t) => findTarget(t) !== null)`。0段なら何も出さずに `onClose`
 - 段が変わるたびに目印の要素を `scrollIntoView({ block: "center", behavior: 動きを減らす設定なら "instant"、それ以外は "smooth" })` し、スクロールが落ち着いてから（`scrollend`、無ければ 300ms）`getBoundingClientRect()` を測る。`resize`・`scroll` で測り直す
 - 全面を覆う透明な層が押下を受け、押すと次へ。指す部分は `box-shadow: 0 0 0 9999px` で周りを暗くした枠で示し、`pointer-events: none`（押しても背後に届かず、全面の層が受けて次へ）
 - 吹き出し：`role="dialog"`・`aria-modal="true"`・`aria-live="polite"`。文言は `TOUR_TEXT[step]`、ボタンは「とばす」と「次へ」（最後の段は `TOUR_LABELS.done`「わかった」）。吹き出しの中の押下は全面の層に伝えない。位置は `placeBubble(..., margin: 12)`
 - フォーカスは吹き出しの中だけを回る（開いたら「次へ」に、Tab／Shift+Tab は吹き出しのボタンの間で回す）
 - Esc は「とばす」と同じ
-- 最後まで見た・とばした・Esc のどれでも `markTourSeen(localStore())` してから `onClose`
+- 最後まで見た・とばした・Esc のどれでも `markTourSeen()` してから `onClose`（保存できなくても閉じられる）
 - 動きを減らす設定なら吹き出しの出入りに動きを付けない
 
 - [ ] **Step 2: ターン画面につなぐ**
 
 `turn-screen.tsx`：
-- `const [touring, setTouring] = useState(false)`
-- `closeIntro` の中で、`hasSeenTour(localStore())` が偽なら `setTouring(true)`
+- `const [touring, setTouring] = useState(false)`、ページの外側の `div` に `ref`（`rootRef`）。`TourOverlay` には `root={rootRef.current}` を渡す（`touring && rootRef.current` のときだけ出す）
+- `closeIntro` の中で、`hasSeenTour()` が偽なら `setTouring(true)`
 - ツアー中は、ページの外側の `div` に `inert` を付ける（Tab でも背後に移れない。ポータルの吹き出しには効かない）
-- `onClose`：`setTouring(false)` のあと、`[data-tour="story"]` の要素に `focus()`
+- `onClose`：`setTouring(false)` と「フォーカスを戻す」印を立てる。`touring` が偽になって `inert` が外れたあとの `useEffect` で、`rootRef.current` の中の `[data-tour="story"]` に `focus()`（`inert` の付いた要素にはフォーカスできないため、外れる前に呼ばない）
 - 「遊び方」ボタン（`TOUR_LABELS.replay`、`variant="outline"`・`size="sm"`）を TURN の行の右に置き、押すと見た印に関係なく `setTouring(true)`。`showIntro` の間は出さない
 
 - [ ] **Step 3: 確かめる**
 
-Run: `npm run typecheck && npm run lint && npm test`
-Expected: すべて通る
+Run: `npx vitest run src/lib/guide && npm run typecheck`
+Expected: 通る
 
 ブラウザ（`?fake-api=all`。先に開発者ツールで `localStorage.removeItem("wl.tutorial.turnTour")`）、PC 1280×800 とスマホ 375×812 の両方で：
 - 新しい世界線の「物語を始める」のあとにツアーが始まり、物語 → 進める時間 → 選択肢 → 数値 → 分岐の木 の順に指す（スマホは数値の一行と下の「分岐」ボタン）
@@ -410,6 +450,8 @@ Expected: すべて通る
 - 暗い所・明るい所のどちらを押しても次へ進み、背後の選択肢は押せない（ターンが進まない）
 - Tab で背後に移れない。Esc で閉じ、次に新しい世界線を作ってもツアーは出ない
 - 「遊び方」で見直せる。終わるとフォーカスが物語の先頭に戻る
+- 1ターン進めて、分岐の木で前のターンへ移り、ブラウザの「戻る」で戻ってから「遊び方」を開く → 今の画面の部品を指す（隠れている画面の部品を指さない）
+- 開発者ツールで `localStorage` を使えなくしても（例：`Object.defineProperty(window, "localStorage", { get() { throw new Error("x"); } })`）、ツアーを最後まで見て閉じられる
 - 動きを減らす設定（開発者ツールの「prefers-reduced-motion: reduce」）で、スクロールは起きるが動きは付かない
 - ツアー中に画面の幅を変えると、指すものが切り替わり、吹き出しが付いてくる
 
@@ -429,7 +471,11 @@ git commit -m "feat(guide): ターン画面のツアーと「遊び方」を足�
 
 - [ ] **Step 1: 初めての人として通す**
 
-`localStorage`・`sessionStorage` を消し、`?fake-api=all` でタイトル → 最初のターンまでを PC とスマホで通す。設計書 7章の「ブラウザで確かめる」をすべて見る。押す回数が今より増えていない（ツアーの「次へ」を除く）。
+`localStorage`・`sessionStorage` を消し、`?fake-api=all` でタイトル → 最初のターンまでを PC（1280×800）とスマホ（375×812）で通す。設計書 7章の「ブラウザで確かめる」をすべて見る。
+
+次を記録し、PR の説明に書く：
+- 押した回数（タイトルのカードから最初のターンの物語が出るまで。ツアーの「次へ」は別に数える）。今の main と比べて増えていない
+- かかった時間（同じ区間）。**固定データでの時間**（読む・選ぶ・入力する時間）と、**展示でのAIの待ち時間**（人物像の推測・ルールの提案・世界線の作成。固定データでは測れないので、`npm run try:setup` の実測を別に書く）を分けて書き、合わせて 3〜5分に収まるかを見る
 
 - [ ] **Step 2: 完了の条件**
 
