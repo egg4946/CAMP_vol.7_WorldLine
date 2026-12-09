@@ -1,6 +1,7 @@
 /**
  * next/headers の cookies() の代わり（テスト用）。届いたCookie（incoming）と、発行したCookie（issued）を持つ。
- * vi.mock の中から読み込むので、ほかのモジュールに依存させない（循環を避ける）
+ * vi.mock("next/headers") の中から読み込むので、ほかのモジュールを読み込まない（読み込むと、読み込む順番によって循環し、
+ * cookieJar が未定義のまま cookies() が呼ばれる）
  */
 type CookieOptions = Record<string, unknown>;
 

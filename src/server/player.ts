@@ -8,9 +8,9 @@ import "server-only";
 import { cookies } from "next/headers";
 import { z } from "zod";
 import { prisma } from "@/server/db";
+import { PLAYER_COOKIE } from "@/server/player-cookie";
 
-/** Cookieの名前（OpenAPIの securitySchemes と同じ。テストで一致を確かめる） */
-export const PLAYER_COOKIE = "wl_player";
+export { PLAYER_COOKIE };
 
 /** Cookieの有効期限（約1年） */
 const PLAYER_COOKIE_MAX_AGE = 60 * 60 * 24 * 365;

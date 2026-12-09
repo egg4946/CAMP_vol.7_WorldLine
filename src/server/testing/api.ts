@@ -10,11 +10,21 @@
  *     return { cookies: async () => cookieJar };
  *   });
  *
- * DBは本物（.env または環境変数の DATABASE_URL）を使う。テストは並行して動くので、
+ * next/headers の置き換えは、必ず testing/cookie-jar（何も読み込まないファイル）から cookieJar を取る。
+ * このファイル（testing/api）から取ると、読み込む順番によって循環して cookies() が未定義を返す
+ *
+ * DBはテスト用のDB（TEST_DATABASE_URL。vitest.setup.ts が DATABASE_URL に入れる）を使う。テストは並行して動くので、
  * テーブルを消さずに、テストごとに新しいプレイヤーを作って、そのプレイヤーのデータだけを見る。
+ * DBを使うテストファイルは、このファイルを最初に読み込む（@/server/db より先に。DBの設定が無いときに、ここで分かりやすく止めるため）
  */
-import { PLAYER_COOKIE } from "@/server/player";
+import { PLAYER_COOKIE } from "@/server/player-cookie";
 import { cookieJar } from "./cookie-jar";
+import { TEST_DATABASE_HELP } from "./test-database";
+
+// DBを使うテストだけがこのファイルを読み込む。テスト用のDBが無ければ、スキップせずに止める（AGENTS.md）
+if (!process.env.TEST_DATABASE_URL) {
+  throw new Error(`DBを使うテストには TEST_DATABASE_URL が必要です（${TEST_DATABASE_HELP}）`);
+}
 
 export { cookieJar };
 
