@@ -84,7 +84,8 @@ export async function createWorldSetup(
 ): Promise<WorldSetupProposalResponse> {
   const persona = await findOwnedPersona(playerId, input.personaId);
   const output = await options.ai.proposeWorldSetup({ persona: toUserPersona(persona), premise: input.premise, signal: options.signal });
-  // 提案はそのまま createWorld に送れる約束なので、createWorld と同じく前後の空白を取り除き、空になったものは使わない
+  // 提案はそのまま createWorld に送れる約束なので、createWorld と同じく前後の空白を取り除き、空になったものは使わない。
+  // 選択肢は画面が文字そのものでボタンを見分けるので、同じものは1つにする（2つ未満になった質問は出さない）
   const title = output.title.trim();
   const rules = output.rules.map((r) => r.description.trim()).filter((d) => d.length > 0);
   if (title.length === 0 || rules.length === 0) {
@@ -92,7 +93,7 @@ export async function createWorldSetup(
   }
   const questions = output.questions.flatMap((q) => {
     const text = q.text.trim();
-    const choices = q.options.map((o) => o.trim()).filter((o) => o.length > 0);
+    const choices = [...new Set(q.options.map((o) => o.trim()).filter((o) => o.length > 0))];
     return text.length > 0 && choices.length >= 2 ? [{ text, options: choices, allowFreeText: q.allowFreeText }] : [];
   });
   return {

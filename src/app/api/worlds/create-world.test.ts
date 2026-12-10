@@ -73,7 +73,7 @@ describe("createWorldSetup", () => {
     expect(await prisma.world.count({ where: { playerId } })).toBe(0);
   });
 
-  it("AIの提案の前後の空白を取り除き、空になったルール・選択肢・質問は使わない（そのまま createWorld に送れるように）", async () => {
+  it("AIの提案の前後の空白を取り除き、空になったルール・選択肢・質問は使わない。同じ選択肢は1つにする（画面がボタンを文字で見分けるため）", async () => {
     const { persona } = await newPlayerWithPersona();
     vi.spyOn(ai, "proposeWorldSetup").mockResolvedValue({
       title: "  空白つきの題  ",
@@ -82,6 +82,8 @@ describe("createWorldSetup", () => {
         { text: " 打ち明ける？ ", options: [" はい ", "  ", "いいえ"], allowFreeText: true },
         { text: "  ", options: ["a", "b"], allowFreeText: false },
         { text: "選択肢が足りない質問", options: ["a", " "], allowFreeText: false },
+        { text: "同じ選択肢が重なる質問", options: ["する", " する ", "しない", "しない"], allowFreeText: false },
+        { text: "重ねると1つしか残らない質問", options: ["a", " a"], allowFreeText: false },
       ],
     });
     const { res, json } = await proposeSetup({ personaId: persona.id, premise });
@@ -90,7 +92,10 @@ describe("createWorldSetup", () => {
       title: "空白つきの題",
       premise,
       rules: [{ description: "1日3回まで" }],
-      questions: [{ id: "q-1", text: "打ち明ける？", options: ["はい", "いいえ"], allowFreeText: true }],
+      questions: [
+        { id: "q-1", text: "打ち明ける？", options: ["はい", "いいえ"], allowFreeText: true },
+        { id: "q-2", text: "同じ選択肢が重なる質問", options: ["する", "しない"], allowFreeText: false },
+      ],
     });
   });
 
