@@ -88,6 +88,7 @@ src/contracts（zod） ──生成──▶ docs/openapi.json ──表示─�
 - **日時**：ISO 8601の文字列。**ID**：1〜100文字の文字列（AIが作った選択肢のIDも、そのまま `choiceId` に使える）
 - **文字列の入力**：前後の空白を取り除いてから長さを検証する
 - **本文の形式**：本文のあるAPIは `Content-Type: application/json`（`; charset=utf-8` などの付加は可）だけを受け付ける。ほかの形式や Content-Type なしは `400 VALIDATION_ERROR`（別サイトのフォームからのPOSTを拒むため）
+- **別サイトからの操作**：本文のあるAPIは上の Content-Type の検査で、本文の無いPOST（`inferPersonaFacts`）は Cookie の `SameSite=Lax`（別サイトからのPOSTには `wl_player` が付かず、`NOT_FOUND` になる）で防いでいる。同じサイトの別オリジン（同じホストの別ポート・サブドメイン）からのPOSTは防げない
 - **クエリパラメータ**：単一の値（文字列・数値・真偽値）だけ。配列は使わない（必要になったら表現を決めてから）
 
 | code | HTTP | 意味 |

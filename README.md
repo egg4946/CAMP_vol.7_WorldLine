@@ -34,7 +34,7 @@ npm run dev               # http://127.0.0.1:3000
 ```
 
 API契約の正本は `src/contracts/`。OpenAPI（`docs/openapi.json`）とSwagger UIはそこから自動生成し、サーバー・画面の両方が実行時に契約で検証する。
-契約には実装予定のAPIも含まれる（Swaggerでは【未実装】と表示）。今使えるAPIは `npm run contract:status` で確認する（現在は health のみ）。
+契約には実装予定のAPIも含まれる（Swaggerでは【未実装】と表示）。今使えるAPIは `npm run contract:status` で確認する。
 何がテストで保証され、何がされないかは [docs/api.md](docs/api.md) の「何が保証されているか」を参照。
 
 ## コマンド

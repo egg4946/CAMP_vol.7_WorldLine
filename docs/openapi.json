@@ -666,14 +666,14 @@
         "tags": [
           "Persona"
         ],
-        "summary": "【未実装】AIが人物像を推測する（「AIが理解したあなた」）",
-        "description": "**【未実装】契約だけ決まっている。まだ呼び出せない（404になる）。**\n\n基本プロフィールと確認済みの項目から、AIが未確認の項目（source=ai_inference, status=unconfirmed）を追加する。本人が否定した内容は再び推測しない。",
+        "summary": "AIが人物像を推測する（「AIが理解したあなた」）",
+        "description": "基本プロフィールと確認済みの項目から、AIが未確認の項目（source=ai_inference, status=unconfirmed）を追加する。本人が否定した内容は再び推測しない。",
         "security": [
           {
             "playerCookie": []
           }
         ],
-        "x-availability": "planned",
+        "x-availability": "available",
         "parameters": [
           {
             "in": "path",
