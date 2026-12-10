@@ -133,7 +133,7 @@ export const endpoints = {
   // ───── 世界線の作成 ─────
   createWorldSetup: defineEndpoint({
     id: "createWorldSetup",
-    availability: "planned",
+    availability: "available",
     player: "required",
     method: "post",
     path: "/api/world-setups",
@@ -146,7 +146,7 @@ export const endpoints = {
   }),
   createWorld: defineEndpoint({
     id: "createWorld",
-    availability: "planned",
+    availability: "available",
     player: "required",
     method: "post",
     path: "/api/worlds",

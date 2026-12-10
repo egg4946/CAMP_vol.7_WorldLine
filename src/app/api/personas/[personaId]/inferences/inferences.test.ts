@@ -3,7 +3,7 @@
  * AIは差し替える（.env が groq でも本物のLLMを呼ばない）。DBは本物を使う。
  */
 // テストの道具を最初に読み込む（テスト用のDBが無いとき、@/server/db より先にここで止めるため）
-import { actAs, newPlayerWithPersona, routeContext } from "@/server/testing/api";
+import { actAs, newPlayerWithPersona, routeContext, waitUntilBlockedBy } from "@/server/testing/api";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Persona } from "@/contracts/schemas";
 import { AiError } from "@/server/ai/errors";
@@ -31,21 +31,6 @@ beforeEach(() => {
 afterAll(async () => {
   await prisma.$disconnect();
 });
-
-/**
- * 別の接続（pid）が持っているロックを、ほかの接続が待ち始めるまで待つ。待ち始めなければ失敗する
- * （pg_blocking_pids：その接続を止めている接続の一覧）
- */
-async function waitUntilBlockedBy(pid: number, timeoutMs = 5000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const [{ waiting }] = await prisma.$queryRaw<{ waiting: number }[]>`
-      SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))`;
-    if (waiting > 0) return;
-    await new Promise((r) => setTimeout(r, 20));
-  }
-  throw new Error("推測がロックを待ち始めませんでした（ロックを取っていない可能性があります）");
-}
 
 async function inferFor(personaId: string, init: RequestInit = {}) {
   const req = new Request(`http://localhost/api/personas/${personaId}/inferences`, { method: "POST", ...init });
