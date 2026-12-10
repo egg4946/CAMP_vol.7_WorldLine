@@ -94,7 +94,7 @@ APIの書き方は [AGENTS.md](../AGENTS.md) §2 と [api.md](api.md)。実装�
 | `B-3` | 人物像の項目：`createPersonaFact`・`updatePersonaFact` | `B-1` | 完了 |
 | `B-4` | 人物像の推測：`inferPersonaFacts`（否定された項目をAIに使わせない） | `B-1`。mockで作れる（実機は `H-8`） | 完了 |
 | `B-5` | 世界線の作成：`createWorldSetup`・`createWorld`（AIの出力を `buildInitialWorld` に通し、返った状態と選択肢で最初のターンを保存する。AIの人物のIDが身近な人と重なったときの付け替えも済む） | `B-1`。`createWorldSetup` は mock ですぐ作れる。`createWorld` の仕上げは `H-2`（実機は `H-8`） | 完了 |
-| `B-6` | 世界線の参照：`listWorlds`・`getWorld`・`getWorldNode`（内部の `WorldState` を `PublicWorldState` に変換し、選択肢から `intent` を外して返す） | `B-1` | 未着手 |
+| `B-6` | 世界線の参照：`listWorlds`・`getWorld`・`getWorldNode`（内部の `WorldState` を `PublicWorldState` に変換し、選択肢から `intent` を外して返す） | `B-1` | 完了 |
 | `B-7` | ターン：`advanceWorldNode`（ストリーミング。設計書 [11章](superpowers/specs/2026-12-03-action-driven-turn-design.md#11-apiを実装するときの要件今回は範囲外) の要件すべて） | `B-1`。持ち主の確認・再送の判定・保存は先に作れる（偽物の `runTurn` でテスト）。`runTurn` の接続だけ `H-6` | 未着手 |
 
 `B-7` で必ず守ること（設計書11章）：

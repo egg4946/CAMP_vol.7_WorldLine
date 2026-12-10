@@ -160,7 +160,7 @@ export const endpoints = {
   }),
   listWorlds: defineEndpoint({
     id: "listWorlds",
-    availability: "planned",
+    availability: "available",
     player: "required",
     method: "get",
     path: "/api/worlds",
@@ -171,7 +171,7 @@ export const endpoints = {
   }),
   getWorld: defineEndpoint({
     id: "getWorld",
-    availability: "planned",
+    availability: "available",
     player: "required",
     method: "get",
     path: "/api/worlds/{worldId}",
@@ -185,7 +185,7 @@ export const endpoints = {
   // ───── ターン ─────
   getWorldNode: defineEndpoint({
     id: "getWorldNode",
-    availability: "planned",
+    availability: "available",
     player: "required",
     method: "get",
     path: "/api/worlds/{worldId}/nodes/{nodeId}",

@@ -259,8 +259,13 @@ describe("route.ts と契約の対応", () => {
     });
 
     it("planned なのに実装がある", () => {
-      const got = scan({ ...available, "api/worlds/route.ts": "export const GET = route(endpoints.listWorlds, async () => x);" });
-      expect(got.join("\n")).toMatch(/listWorlds.*"available" に変えて/);
+      // 例には、まだ planned のAPIを使う（B-6 で listWorlds が available になったので advanceWorldNode に変えた）
+      expect(endpoints.advanceWorldNode.availability).toBe("planned");
+      const got = scan({
+        ...available,
+        "api/worlds/[worldId]/nodes/[nodeId]/advance/route.ts": "export const POST = streamRoute(endpoints.advanceWorldNode, async () => x);",
+      });
+      expect(got.join("\n")).toMatch(/advanceWorldNode.*"available" に変えて/);
     });
 
     it("function 宣言・名前付き再エクスポート・別名エクスポートは不可", () => {

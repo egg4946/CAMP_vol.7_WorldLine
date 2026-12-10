@@ -1407,14 +1407,13 @@
         "tags": [
           "World"
         ],
-        "summary": "【未実装】自分の世界線の一覧（更新が新しい順）",
-        "description": "**【未実装】契約だけ決まっている。まだ呼び出せない（404になる）。**",
+        "summary": "自分の世界線の一覧（更新が新しい順）",
         "security": [
           {
             "playerCookie": []
           }
         ],
-        "x-availability": "planned",
+        "x-availability": "available",
         "responses": {
           "200": {
             "description": "一覧",
@@ -1759,14 +1758,13 @@
         "tags": [
           "World"
         ],
-        "summary": "【未実装】世界線の詳細と、すべてのターンの要約（分岐の木）",
-        "description": "**【未実装】契約だけ決まっている。まだ呼び出せない（404になる）。**",
+        "summary": "世界線の詳細と、すべてのターンの要約（分岐の木）",
         "security": [
           {
             "playerCookie": []
           }
         ],
-        "x-availability": "planned",
+        "x-availability": "available",
         "parameters": [
           {
             "in": "path",
@@ -1907,14 +1905,13 @@
         "tags": [
           "Turn"
         ],
-        "summary": "【未実装】1ターンの詳細（世界の状態・物語・選択肢）",
-        "description": "**【未実装】契約だけ決まっている。まだ呼び出せない（404になる）。**",
+        "summary": "1ターンの詳細（世界の状態・物語・選択肢）",
         "security": [
           {
             "playerCookie": []
           }
         ],
-        "x-availability": "planned",
+        "x-availability": "available",
         "parameters": [
           {
             "in": "path",
