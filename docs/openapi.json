@@ -1117,14 +1117,14 @@
         "tags": [
           "World"
         ],
-        "summary": "【未実装】世界線の初期設定をAIに提案させる（ルールと第2段階の質問）",
-        "description": "**【未実装】契約だけ決まっている。まだ呼び出せない（404になる）。**\n\n保存はしない。返したルールと質問をユーザーが編集・回答し、POST /api/worlds に送る。",
+        "summary": "世界線の初期設定をAIに提案させる（ルールと第2段階の質問）",
+        "description": "保存はしない。返したルールと質問をユーザーが編集・回答し、POST /api/worlds に送る。",
         "security": [
           {
             "playerCookie": []
           }
         ],
-        "x-availability": "planned",
+        "x-availability": "available",
         "requestBody": {
           "required": true,
           "content": {
@@ -1469,14 +1469,14 @@
         "tags": [
           "World"
         ],
-        "summary": "【未実装】世界線を作り、最初のターンを生成する",
-        "description": "**【未実装】契約だけ決まっている。まだ呼び出せない（404になる）。**\n\n回答（answers）を人物像の項目として保存し、AIが初期状態（主人公・登場人物・導入文・最初の選択肢）を作る。最初のターンは WorldDetail.rootNodeId。",
+        "summary": "世界線を作り、最初のターンを生成する",
+        "description": "回答（answers）を人物像の項目として保存し、AIが初期状態（主人公・登場人物・導入文・最初の選択肢）を作る。最初のターンは WorldDetail.rootNodeId。",
         "security": [
           {
             "playerCookie": []
           }
         ],
-        "x-availability": "planned",
+        "x-availability": "available",
         "requestBody": {
           "required": true,
           "content": {

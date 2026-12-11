@@ -81,3 +81,20 @@ export async function newPlayerWithPersona(body: Record<string, unknown> = TEST_
   actAs(playerId);
   return { playerId, persona: Persona.parse(await res.json()) };
 }
+
+/**
+ * 別の接続（pid）が持っているロックを、ほかの接続が待ち始めるまで待つ。待ち始めなければ失敗する
+ * （pg_blocking_pids：その接続を止めている接続の一覧）
+ */
+export async function waitUntilBlockedBy(pid: number, timeoutMs = 5000): Promise<void> {
+  // このファイルは @/server/db より先に読み込むので、DBは使うときに読み込む
+  const { prisma } = await import("@/server/db");
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const [{ waiting }] = await prisma.$queryRaw<{ waiting: number }[]>`
+      SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))`;
+    if (waiting > 0) return;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  throw new Error("ほかの処理がロックを待ち始めませんでした（ロックを取っていない可能性があります）");
+}
