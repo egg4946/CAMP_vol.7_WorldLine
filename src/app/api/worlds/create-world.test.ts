@@ -334,6 +334,44 @@ describe("createWorld の回答の項目", () => {
     ]);
   });
 
+  it("長い回答も、AIには切り詰めずに全文を渡す（保存する項目だけを切り詰める）", async () => {
+    const { persona } = await newPlayerWithPersona();
+    const spy = vi.spyOn(ai, "createInitialWorld");
+    const answers = [{ questionText: "問".repeat(120), answer: `${"答".repeat(150)}だから行く` }];
+    expect((await createWorld(worldRequest(persona.id, { answers }))).res.status).toBe(201);
+
+    expect((await factsOf(persona.id)).map((f) => f.content)).toEqual([`${"問".repeat(80)}：${"答".repeat(100)}`]);
+    const contents = spy.mock.calls[0][0].persona.facts.map((f) => f.content);
+    expect(contents).toContain(`${"問".repeat(120)}：${"答".repeat(150)}だから行く`);
+    expect(contents).not.toContain(`${"問".repeat(80)}：${"答".repeat(100)}`);
+  });
+
+  it("先頭100文字が同じで結論だけが違う回答も、AIには別々に全文を渡す（保存する項目は切り詰めると同じなので1件）", async () => {
+    const { persona } = await newPlayerWithPersona();
+    const spy = vi.spyOn(ai, "createInitialWorld");
+    const answers = [
+      { questionText: "Q", answer: `${"迷".repeat(100)}けれど行く` },
+      { questionText: "Q", answer: `${"迷".repeat(100)}ので行かない` },
+    ];
+    expect((await createWorld(worldRequest(persona.id, { answers }))).res.status).toBe(201);
+
+    const contents = spy.mock.calls[0][0].persona.facts.map((f) => f.content);
+    expect(contents).toEqual(expect.arrayContaining(answers.map((a) => `Q：${a.answer}`)));
+    expect(contents.filter((c) => c.startsWith("Q："))).toHaveLength(2);
+    expect((await factsOf(persona.id)).map((f) => f.content)).toEqual([`Q：${"迷".repeat(100)}`]);
+  });
+
+  it("前に作った世界線の回答と先頭100文字だけ同じ回答は、保存済みの項目を重ねず、AIには今回の全文を渡す", async () => {
+    const { persona } = await newPlayerWithPersona();
+    await createWorld(worldRequest(persona.id, { answers: [{ questionText: "Q", answer: `${"迷".repeat(100)}けれど行く` }] }));
+    const spy = vi.spyOn(ai, "createInitialWorld");
+    await createWorld(worldRequest(persona.id, { answers: [{ questionText: "Q", answer: `${"迷".repeat(100)}ので行かない` }] }));
+
+    const contents = spy.mock.calls[0][0].persona.facts.map((f) => f.content);
+    expect(contents.filter((c) => c.startsWith("Q："))).toEqual([`Q：${"迷".repeat(100)}ので行かない`]);
+    expect(await factsOf(persona.id)).toHaveLength(1);
+  });
+
   it("既に確認済みの項目と同じ回答は、AIに渡す人物像でも重ねない", async () => {
     const { persona } = await newPlayerWithPersona();
     await prisma.personaFact.create({ data: { personaId: persona.id, category: "value", content: "Q：A", source: "USER", status: "CONFIRMED" } });
@@ -351,6 +389,10 @@ describe("planAnswerFacts", () => {
   });
   it("同じ内容で確認済みと未確認の両方があれば、何もしない", () => {
     expect(planAnswerFacts([fact("1", "x", "UNCONFIRMED"), fact("2", "x", "CONFIRMED")], ["x"])).toEqual({ confirm: [], create: [] });
+  });
+  it("送ったあとに本人が否定した内容は、確認済みにも新しい項目にもしない（送る前から否定していた内容は足す）", () => {
+    const existing = [fact("1", "後で否定", "REJECTED"), fact("2", "前から否定", "REJECTED"), fact("3", "後で否定", "UNCONFIRMED")];
+    expect(planAnswerFacts(existing, ["後で否定", "前から否定"], new Set(["後で否定"]))).toEqual({ confirm: [], create: ["前から否定"] });
   });
 });
 
@@ -425,6 +467,37 @@ describe("悪用への備え", () => {
     expect(res.status).toBe(404);
     expect(await prisma.world.count({ where: { OR: [{ playerId }, { playerId: other.id }] } })).toBe(0);
     expect(await prisma.personaFact.count({ where: { personaId: persona.id } })).toBe(0);
+  });
+
+  it("AIを待つ間に本人が「違う」とした未確認の項目は、確認済みに戻さず、同じ内容の項目も足さない", async () => {
+    const { persona } = await newPlayerWithPersona();
+    const inferred = await prisma.personaFact.create({
+      data: { personaId: persona.id, category: "value", content: "Q：A", source: "AI_INFERENCE", status: "UNCONFIRMED" },
+    });
+    const original = ai.createInitialWorld.bind(ai);
+    vi.spyOn(ai, "createInitialWorld").mockImplementation(async (input) => {
+      // 生成を待つ間に、別のタブで本人が否定する
+      await prisma.personaFact.update({ where: { id: inferred.id }, data: { status: "REJECTED" } });
+      return original(input);
+    });
+    expect((await createWorld(worldRequest(persona.id, { answers: [{ questionText: "Q", answer: "A" }] }))).res.status).toBe(201);
+    expect((await factsOf(persona.id)).map(({ id, source, status }) => ({ id, source, status }))).toEqual([
+      { id: inferred.id, source: "AI_INFERENCE", status: "REJECTED" },
+    ]);
+  });
+
+  it("AIを待つ間に本人が「違う」とした確認済みの項目も、同じ内容で足し直さない", async () => {
+    const { persona } = await newPlayerWithPersona();
+    const confirmed = await prisma.personaFact.create({
+      data: { personaId: persona.id, category: "value", content: "Q：A", source: "USER", status: "CONFIRMED" },
+    });
+    const original = ai.createInitialWorld.bind(ai);
+    vi.spyOn(ai, "createInitialWorld").mockImplementation(async (input) => {
+      await prisma.personaFact.update({ where: { id: confirmed.id }, data: { status: "REJECTED" } });
+      return original(input);
+    });
+    expect((await createWorld(worldRequest(persona.id, { answers: [{ questionText: "Q", answer: "A" }] }))).res.status).toBe(201);
+    expect((await factsOf(persona.id)).map((f) => f.status)).toEqual(["REJECTED"]);
   });
 
   it("AIを待つ間に同じ回答が保存されたら、保存を待って読み直し、同じ項目を2回保存しない", async () => {

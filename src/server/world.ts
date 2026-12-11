@@ -10,7 +10,7 @@ import { ChoiceTaken } from "@/contracts/schemas";
 import type { Prisma } from "@/generated/prisma/client";
 import { PersonaFactSource, PersonaFactStatus } from "@/generated/prisma/enums";
 import { buildInitialWorld } from "@/lib/engine/relations";
-import { WorldState, type UserPersona, type WorldRule } from "@/lib/engine/schema";
+import { WorldState, type PersonaFact, type UserPersona, type WorldRule } from "@/lib/engine/schema";
 import { AiError } from "@/server/ai/errors";
 import type { WorldLineAi } from "@/server/ai/port";
 import { prisma } from "@/server/db";
@@ -41,16 +41,55 @@ export function answerToFactContent(answer: { questionText: string; answer: stri
   return `${cutText(answer.questionText, 80)}：${cutText(answer.answer, 100)}`;
 }
 
+/** 回答の全文（AIに渡す形）。保存する項目は answerToFactContent で切り詰めたもの */
+function answerFullText(answer: { questionText: string; answer: string }): string {
+  return `${answer.questionText}：${answer.answer}`;
+}
+
+/** 同じ質問と回答の組は1つにする（切り詰める前の全文で見分ける） */
+function uniqueAnswers<T extends { questionText: string; answer: string }>(answers: readonly T[]): T[] {
+  const seen = new Set<string>();
+  return answers.filter((a) => {
+    const key = JSON.stringify([a.questionText, a.answer]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/**
+ * AIに渡す人物像の項目で、回答の項目（切り詰めた内容）を回答の全文に置き換える。
+ * 切り詰めると同じになる回答も、全文が違えば別々に渡す。同じ内容の項目が他にもあれば重ねない。
+ * 否定した項目はプロンプトに入らないので、そのままにする
+ */
+function withFullAnswers(facts: readonly PersonaFact[], answers: readonly { questionText: string; answer: string }[]): PersonaFact[] {
+  const fullByContent = new Map<string, string[]>();
+  for (const a of answers) {
+    const content = answerToFactContent(a);
+    fullByContent.set(content, [...(fullByContent.get(content) ?? []), answerFullText(a)]);
+  }
+  const replaced = new Set<string>();
+  return facts.flatMap((f) => {
+    const fulls = f.status === "rejected" ? undefined : fullByContent.get(f.content);
+    if (fulls === undefined) return [f];
+    if (replaced.has(f.content)) return [];
+    replaced.add(f.content);
+    return fulls.map((content, i) => (i === 0 ? { ...f, content } : { ...f, id: `${f.id}-${i + 1}`, content }));
+  });
+}
+
 /**
  * 回答の項目を、人物像に既にある項目と突き合わせる。
  * - 同じ内容の確認済みの項目がある → 何もしない（同じ回答で世界線を何度作っても増やさない）
  * - 同じ内容の未確認の項目（AIの推測）がある → 本人が答えたので、その項目を本人の入力・確認済みにする（confirm）
  * - 無い、または否定した項目だけ → 本人の入力・確認済みとして足す（create）。今回あらためて本人が答えたので
+ * - ただし、回答を送ったあとに本人が否定した内容（rejectedSinceSent）は、本人のいちばん新しい判断なので何もしない
  * 同じリクエストの中で同じ内容が重なったら1つにする
  */
 export function planAnswerFacts(
   existing: readonly { id: string; content: string; status: PersonaFactStatus }[],
   contents: readonly string[],
+  rejectedSinceSent: ReadonlySet<string> = new Set(),
 ): { confirm: string[]; create: string[] } {
   const confirmed = new Set(existing.filter((f) => f.status === PersonaFactStatus.CONFIRMED).map((f) => f.content));
   const unconfirmed = new Map<string, string>();
@@ -60,7 +99,7 @@ export function planAnswerFacts(
   const confirm: string[] = [];
   const create: string[] = [];
   for (const content of new Set(contents)) {
-    if (confirmed.has(content)) continue;
+    if (confirmed.has(content) || rejectedSinceSent.has(content)) continue;
     const id = unconfirmed.get(content);
     if (id === undefined) create.push(content);
     else confirm.push(id);
@@ -117,25 +156,32 @@ export async function createWorld(
 ): Promise<WorldDetailResponse> {
   if (playerId === null) throw new ApiError("NOT_FOUND", "人物像が見つかりません。");
   const persona = await findOwnedPersona(playerId, input.personaId);
-  const answerContents = input.answers.map(answerToFactContent);
+  const answers = uniqueAnswers(input.answers);
+  const answerContents = answers.map(answerToFactContent);
+  // 回答を送った時点で否定済みだった項目。待つ間に否定された項目と見分けるために覚えておく
+  const rejectedAtSend = new Set(persona.facts.filter((f) => f.status === "rejected").map((f) => f.id));
   // AIに渡す人物像は、回答を保存したあとの形にしておく（下の保存と同じ突き合わせ。
-  // 足す項目のIDは保存前の仮のもの。AIの出力は人物像の項目のIDを使わない）
+  // 足す項目のIDは保存前の仮のもの。AIの出力は人物像の項目のIDを使わない）。
+  // 回答は切り詰めずに全文を渡す（保存する項目だけを、項目の修正の上限に収めるために切り詰める）
   const plan = planAnswerFacts(
     persona.facts.map((f) => ({ id: f.id, content: f.content, status: STATUS_TO_DB[f.status] })),
     answerContents,
   );
   const answered: UserPersona = {
     ...toUserPersona(persona),
-    facts: [
-      ...persona.facts.map((f) => (plan.confirm.includes(f.id) ? { ...f, source: "user" as const, status: "confirmed" as const } : f)),
-      ...plan.create.map((content, i) => ({
-        id: `answer-${i + 1}`,
-        category: ANSWER_FACT_CATEGORY,
-        content,
-        source: "user" as const,
-        status: "confirmed" as const,
-      })),
-    ],
+    facts: withFullAnswers(
+      [
+        ...persona.facts.map((f) => (plan.confirm.includes(f.id) ? { ...f, source: "user" as const, status: "confirmed" as const } : f)),
+        ...plan.create.map((content, i) => ({
+          id: `answer-${i + 1}`,
+          category: ANSWER_FACT_CATEGORY,
+          content,
+          source: "user" as const,
+          status: "confirmed" as const,
+        })),
+      ],
+      answers,
+    ),
   };
   const rules: WorldRule[] = input.rules.map((r, i) => ({ id: `rule-${i + 1}`, description: r.description }));
   const startDate = gameStartDate();
@@ -154,8 +200,12 @@ export async function createWorld(
       where: { personaId: persona.id },
       select: { id: true, content: true, status: true, createdAt: true },
     });
-    // AIを待つ間に項目が変わっていることがあるので、ロックしてから読み直した項目でもう一度突き合わせる
-    const { confirm, create } = planAnswerFacts(existing, answerContents);
+    // AIを待つ間に項目が変わっていることがあるので、ロックしてから読み直した項目でもう一度突き合わせる。
+    // 待つ間に本人が否定した項目（別のタブでの「違う」など）は、確認済みに戻したり同じ内容で足し直したりしない
+    const rejectedSinceSent = new Set(
+      existing.filter((f) => f.status === PersonaFactStatus.REJECTED && !rejectedAtSend.has(f.id)).map((f) => f.content),
+    );
+    const { confirm, create } = planAnswerFacts(existing, answerContents, rejectedSinceSent);
     if (confirm.length > 0) {
       await tx.personaFact.updateMany({
         where: { id: { in: confirm }, personaId: persona.id },
