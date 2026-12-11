@@ -390,10 +390,6 @@ describe("planAnswerFacts", () => {
   it("同じ内容で確認済みと未確認の両方があれば、何もしない", () => {
     expect(planAnswerFacts([fact("1", "x", "UNCONFIRMED"), fact("2", "x", "CONFIRMED")], ["x"])).toEqual({ confirm: [], create: [] });
   });
-  it("送ったあとに本人が否定した内容は、確認済みにも新しい項目にもしない（送る前から否定していた内容は足す）", () => {
-    const existing = [fact("1", "後で否定", "REJECTED"), fact("2", "前から否定", "REJECTED"), fact("3", "後で否定", "UNCONFIRMED")];
-    expect(planAnswerFacts(existing, ["後で否定", "前から否定"], new Set(["後で否定"]))).toEqual({ confirm: [], create: ["前から否定"] });
-  });
 });
 
 describe("cutText", () => {
@@ -469,35 +465,73 @@ describe("悪用への備え", () => {
     expect(await prisma.personaFact.count({ where: { personaId: persona.id } })).toBe(0);
   });
 
-  it("AIを待つ間に本人が「違う」とした未確認の項目は、確認済みに戻さず、同じ内容の項目も足さない", async () => {
-    const { persona } = await newPlayerWithPersona();
-    const inferred = await prisma.personaFact.create({
-      data: { personaId: persona.id, category: "value", content: "Q：A", source: "AI_INFERENCE", status: "UNCONFIRMED" },
-    });
+  /** AIが生成している間に、別のタブで本人が項目を「違う」にする（ほかの操作もできる） */
+  function duringGeneration(action: () => Promise<unknown>) {
     const original = ai.createInitialWorld.bind(ai);
     vi.spyOn(ai, "createInitialWorld").mockImplementation(async (input) => {
-      // 生成を待つ間に、別のタブで本人が否定する
-      await prisma.personaFact.update({ where: { id: inferred.id }, data: { status: "REJECTED" } });
+      await action();
       return original(input);
     });
-    expect((await createWorld(worldRequest(persona.id, { answers: [{ questionText: "Q", answer: "A" }] }))).res.status).toBe(201);
-    expect((await factsOf(persona.id)).map(({ id, source, status }) => ({ id, source, status }))).toEqual([
-      { id: inferred.id, source: "AI_INFERENCE", status: "REJECTED" },
-    ]);
+  }
+
+  it("AIに渡した項目が生成を待つ間に否定されたら、生成結果を捨てて何も保存せず、再試行できるエラー（AI_INVALID_OUTPUT）にする", async () => {
+    const { persona, playerId } = await newPlayerWithPersona();
+    const fact = await prisma.personaFact.create({
+      data: { personaId: persona.id, category: "daily", content: "夜型の生活", source: "AI_INFERENCE", status: "CONFIRMED" },
+    });
+    duringGeneration(() => prisma.personaFact.update({ where: { id: fact.id }, data: { status: "REJECTED" } }));
+    const before = (await prisma.persona.findUniqueOrThrow({ where: { id: persona.id } })).updatedAt.getTime();
+
+    const { res, json } = await createWorld(worldRequest(persona.id, { answers: [{ questionText: "Q", answer: "A" }] }));
+    expect(res.status).toBe(502);
+    expect(json.error.code).toBe("AI_INVALID_OUTPUT");
+    expect(await prisma.world.count({ where: { playerId } })).toBe(0);
+    expect((await factsOf(persona.id)).map((f) => [f.content, f.status])).toEqual([["夜型の生活", "REJECTED"]]);
+    expect((await prisma.persona.findUniqueOrThrow({ where: { id: persona.id } })).updatedAt.getTime()).toBe(before);
+
+    // 否定したあとに作り直せば、否定した項目を使わずに作れる
+    vi.restoreAllMocks();
+    const spy = vi.spyOn(ai, "createInitialWorld");
+    expect((await createWorld(worldRequest(persona.id))).res.status).toBe(201);
+    expect(spy.mock.calls[0][0].persona.facts.find((f) => f.id === fact.id)?.status).toBe("rejected");
   });
 
-  it("AIを待つ間に本人が「違う」とした確認済みの項目も、同じ内容で足し直さない", async () => {
+  it("回答と同じ内容の項目（未確認・確認済み）が生成を待つ間に否定されても、世界線も回答も保存しない", async () => {
+    for (const status of ["UNCONFIRMED", "CONFIRMED"] as const) {
+      const { persona, playerId } = await newPlayerWithPersona();
+      const fact = await prisma.personaFact.create({
+        data: { personaId: persona.id, category: "value", content: "Q：A", source: "AI_INFERENCE", status },
+      });
+      duringGeneration(() => prisma.personaFact.update({ where: { id: fact.id }, data: { status: "REJECTED" } }));
+      const { res } = await createWorld(worldRequest(persona.id, { answers: [{ questionText: "Q", answer: "A" }] }));
+      expect(res.status).toBe(502);
+      expect(await prisma.world.count({ where: { playerId } })).toBe(0);
+      expect((await factsOf(persona.id)).map(({ id, status }) => ({ id, status }))).toEqual([{ id: fact.id, status: "REJECTED" }]);
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("生成を待つ間に足されて否定された項目でも、回答と同じ内容なら（AIには回答として渡したので）保存しない", async () => {
+    const { persona, playerId } = await newPlayerWithPersona();
+    duringGeneration(() =>
+      prisma.personaFact.create({ data: { personaId: persona.id, category: "value", content: "Q：A", source: "AI_INFERENCE", status: "REJECTED" } }),
+    );
+    expect((await createWorld(worldRequest(persona.id, { answers: [{ questionText: "Q", answer: "A" }] }))).res.status).toBe(502);
+    expect(await prisma.world.count({ where: { playerId } })).toBe(0);
+  });
+
+  it("AIに渡していない項目（生成を待つ間に足されたもの・送る前から否定していたもの）の否定では、作り直させない", async () => {
     const { persona } = await newPlayerWithPersona();
-    const confirmed = await prisma.personaFact.create({
-      data: { personaId: persona.id, category: "value", content: "Q：A", source: "USER", status: "CONFIRMED" },
-    });
-    const original = ai.createInitialWorld.bind(ai);
-    vi.spyOn(ai, "createInitialWorld").mockImplementation(async (input) => {
-      await prisma.personaFact.update({ where: { id: confirmed.id }, data: { status: "REJECTED" } });
-      return original(input);
-    });
+    await prisma.personaFact.create({ data: { personaId: persona.id, category: "daily", content: "前から否定", source: "AI_INFERENCE", status: "REJECTED" } });
+    duringGeneration(() =>
+      prisma.personaFact.create({ data: { personaId: persona.id, category: "daily", content: "待つ間の推測", source: "AI_INFERENCE", status: "REJECTED" } }),
+    );
     expect((await createWorld(worldRequest(persona.id, { answers: [{ questionText: "Q", answer: "A" }] }))).res.status).toBe(201);
-    expect((await factsOf(persona.id)).map((f) => f.status)).toEqual(["REJECTED"]);
+    expect((await factsOf(persona.id)).map((f) => [f.content, f.status])).toEqual([
+      ["前から否定", "REJECTED"],
+      ["待つ間の推測", "REJECTED"],
+      ["Q：A", "CONFIRMED"],
+    ]);
   });
 
   it("AIを待つ間に同じ回答が保存されたら、保存を待って読み直し、同じ項目を2回保存しない", async () => {

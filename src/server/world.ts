@@ -83,13 +83,11 @@ function withFullAnswers(facts: readonly PersonaFact[], answers: readonly { ques
  * - 同じ内容の確認済みの項目がある → 何もしない（同じ回答で世界線を何度作っても増やさない）
  * - 同じ内容の未確認の項目（AIの推測）がある → 本人が答えたので、その項目を本人の入力・確認済みにする（confirm）
  * - 無い、または否定した項目だけ → 本人の入力・確認済みとして足す（create）。今回あらためて本人が答えたので
- * - ただし、回答を送ったあとに本人が否定した内容（rejectedSinceSent）は、本人のいちばん新しい判断なので何もしない
  * 同じリクエストの中で同じ内容が重なったら1つにする
  */
 export function planAnswerFacts(
   existing: readonly { id: string; content: string; status: PersonaFactStatus }[],
   contents: readonly string[],
-  rejectedSinceSent: ReadonlySet<string> = new Set(),
 ): { confirm: string[]; create: string[] } {
   const confirmed = new Set(existing.filter((f) => f.status === PersonaFactStatus.CONFIRMED).map((f) => f.content));
   const unconfirmed = new Map<string, string>();
@@ -99,7 +97,7 @@ export function planAnswerFacts(
   const confirm: string[] = [];
   const create: string[] = [];
   for (const content of new Set(contents)) {
-    if (confirmed.has(content) || rejectedSinceSent.has(content)) continue;
+    if (confirmed.has(content)) continue;
     const id = unconfirmed.get(content);
     if (id === undefined) create.push(content);
     else confirm.push(id);
@@ -158,8 +156,9 @@ export async function createWorld(
   const persona = await findOwnedPersona(playerId, input.personaId);
   const answers = uniqueAnswers(input.answers);
   const answerContents = answers.map(answerToFactContent);
-  // 回答を送った時点で否定済みだった項目。待つ間に否定された項目と見分けるために覚えておく
+  // 回答を送った時点で否定済みだった項目（AIには渡らない）と、AIに渡した項目。待つ間に否定された項目を見分けるために覚えておく
   const rejectedAtSend = new Set(persona.facts.filter((f) => f.status === "rejected").map((f) => f.id));
+  const passedToAi = new Set(persona.facts.filter((f) => f.status !== "rejected").map((f) => f.id));
   // AIに渡す人物像は、回答を保存したあとの形にしておく（下の保存と同じ突き合わせ。
   // 足す項目のIDは保存前の仮のもの。AIの出力は人物像の項目のIDを使わない）。
   // 回答は切り詰めずに全文を渡す（保存する項目だけを、項目の修正の上限に収めるために切り詰める）
@@ -200,12 +199,20 @@ export async function createWorld(
       where: { personaId: persona.id },
       select: { id: true, content: true, status: true, createdAt: true },
     });
-    // AIを待つ間に項目が変わっていることがあるので、ロックしてから読み直した項目でもう一度突き合わせる。
-    // 待つ間に本人が否定した項目（別のタブでの「違う」など）は、確認済みに戻したり同じ内容で足し直したりしない
-    const rejectedSinceSent = new Set(
-      existing.filter((f) => f.status === PersonaFactStatus.REJECTED && !rejectedAtSend.has(f.id)).map((f) => f.content),
+    // AIに渡した項目（回答と同じ内容の項目を含む）を、待つ間に本人が否定していたら（別のタブでの「違う」など）、
+    // 生成結果は否定された人物像を使っているかもしれない。否定した人物像を物語に使わないため、結果を捨てて何も保存しない。
+    // 書き直しはせず、本人に作り直してもらう（画面は AI_INVALID_OUTPUT を「もう一度試す」で扱う）
+    const answerSet = new Set(answerContents);
+    const rejectedWhileGenerating = existing.some(
+      (f) =>
+        f.status === PersonaFactStatus.REJECTED &&
+        (passedToAi.has(f.id) || (!rejectedAtSend.has(f.id) && answerSet.has(f.content))),
     );
-    const { confirm, create } = planAnswerFacts(existing, answerContents, rejectedSinceSent);
+    if (rejectedWhileGenerating) {
+      throw new ApiError("AI_INVALID_OUTPUT", "世界線を作っている間に、人物像の項目が「違う」に変わりました。その項目を使わずに作り直すので、もう一度作成してください。");
+    }
+    // AIを待つ間に項目が変わっていることがあるので、ロックしてから読み直した項目でもう一度突き合わせる
+    const { confirm, create } = planAnswerFacts(existing, answerContents);
     if (confirm.length > 0) {
       await tx.personaFact.updateMany({
         where: { id: { in: confirm }, personaId: persona.id },
