@@ -91,7 +91,7 @@ export const endpoints = {
   }),
   inferPersonaFacts: defineEndpoint({
     id: "inferPersonaFacts",
-    availability: "planned",
+    availability: "available",
     player: "required",
     method: "post",
     path: "/api/personas/{personaId}/inferences",

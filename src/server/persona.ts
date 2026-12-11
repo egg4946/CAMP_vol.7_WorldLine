@@ -17,6 +17,7 @@ import type {
 import type { Prisma } from "@/generated/prisma/client";
 import { PersonaFactSource, PersonaFactStatus } from "@/generated/prisma/enums";
 import { PersonaFactCategory, RegisteredPerson, StoryPreference, type UserPersona } from "@/lib/engine/schema";
+import type { WorldLineAi } from "@/server/ai/port";
 import { prisma } from "@/server/db";
 import { ApiError } from "@/server/http/api-error";
 
@@ -229,4 +230,52 @@ async function touchOwnedPersona(tx: Prisma.TransactionClient, playerId: string 
   const { count } =
     playerId === null ? { count: 0 } : await tx.persona.updateMany({ where: { id: personaId, playerId }, data: { updatedAt: new Date() } });
   if (count === 0) throw new ApiError("NOT_FOUND", "人物像が見つかりません。");
+}
+
+// ───── AIによる推測（「AIが理解したあなた」） ─────
+
+/**
+ * AIに人物像を推測させ、未確認の項目（source=ai_inference, status=unconfirmed）として追加する。
+ * AIには否定した項目も渡す（「推測しない内容」として。物語のプロンプトには入れない）。
+ * AIが既にある項目（否定したものを含む）と同じ内容を返しても、保存しない（プロバイダーによらずここでも防ぐ）
+ */
+export async function inferPersonaFacts(
+  playerId: string | null,
+  personaId: string,
+  options: { ai: WorldLineAi; signal?: AbortSignal },
+): Promise<PersonaResponse> {
+  const persona = await findOwnedPersona(playerId, personaId);
+  const output = await options.ai.inferPersonaFacts({ persona: toUserPersona(persona), signal: options.signal });
+
+  const row = await prisma.$transaction(async (tx) => {
+    // AIを待っている間に項目が変わっていることがあるので、ロックしてから読み直して重複を除く。
+    // ロックも持ち主で絞る（updatePersona と同じ。持ち主の確認とロックの間に隙間を作らない）
+    const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM personas WHERE id = ${personaId} AND player_id = ${playerId} FOR UPDATE`;
+    if (locked.length === 0) throw new ApiError("NOT_FOUND", "人物像が見つかりません。");
+    const existing = await tx.personaFact.findMany({ where: { personaId }, select: { content: true, createdAt: true } });
+    const known = new Set(existing.map((f) => f.content.trim()));
+    const fresh = output.facts.flatMap((f) => {
+      const content = f.content.trim();
+      if (!content || known.has(content)) return [];
+      known.add(content);
+      return [{ personaId, category: f.category, content, source: PersonaFactSource.AI_INFERENCE, status: PersonaFactStatus.UNCONFIRMED }];
+    });
+    if (fresh.length > 0) {
+      const times = nextFactTimes(existing, fresh.length);
+      await tx.personaFact.createMany({ data: fresh.map((f, i) => ({ ...f, createdAt: times[i] })) });
+      // 項目は人物像の一部なので、増えたら人物像の updatedAt も進める（何も増えなければ変えない）
+      await tx.persona.update({ where: { id: personaId }, data: { updatedAt: new Date() } });
+    }
+    return tx.persona.findUniqueOrThrow({ where: { id: personaId }, include: WITH_FACTS });
+  });
+  return toPersonaResponse(row);
+}
+
+/**
+ * まとめて追加する項目の作成日時。既にある項目より後で、渡した順に1ミリ秒ずつずらす
+ * （同じトランザクションの行は作成日時が同じになり、並び順がIDまかせになるため）
+ */
+export function nextFactTimes(existing: ReadonlyArray<{ createdAt: Date }>, count: number, now: Date = new Date()): Date[] {
+  const latest = Math.max(now.getTime(), ...existing.map((f) => f.createdAt.getTime() + 1));
+  return Array.from({ length: count }, (_, i) => new Date(latest + i));
 }
