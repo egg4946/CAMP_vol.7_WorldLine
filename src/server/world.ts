@@ -5,12 +5,21 @@
  */
 import "server-only";
 import { z } from "zod";
-import type { CreateWorldRequest, CreateWorldSetupRequest, WorldDetail, WorldNodeSummary, WorldSetupProposal } from "@/contracts/schemas";
+import type {
+  CreateWorldRequest,
+  CreateWorldSetupRequest,
+  PublicWorldState,
+  WorldDetail,
+  WorldListResponse,
+  WorldNode,
+  WorldNodeSummary,
+  WorldSetupProposal,
+} from "@/contracts/schemas";
 import { ChoiceTaken } from "@/contracts/schemas";
 import type { Prisma } from "@/generated/prisma/client";
 import { PersonaFactSource, PersonaFactStatus } from "@/generated/prisma/enums";
 import { buildInitialWorld } from "@/lib/engine/relations";
-import { WorldState, type PersonaFact, type UserPersona, type WorldRule } from "@/lib/engine/schema";
+import { Choice as StoredChoice, WorldState, type PersonaFact, type UserPersona, type WorldRule } from "@/lib/engine/schema";
 import { AiError } from "@/server/ai/errors";
 import type { WorldLineAi } from "@/server/ai/port";
 import { prisma } from "@/server/db";
@@ -19,7 +28,10 @@ import { findOwnedPersona, nextFactTimes, STATUS_TO_DB, toUserPersona } from "@/
 
 export type WorldSetupProposalResponse = z.infer<typeof WorldSetupProposal>;
 export type WorldDetailResponse = z.infer<typeof WorldDetail>;
+export type WorldListResponseBody = z.infer<typeof WorldListResponse>;
+export type WorldNodeResponse = z.infer<typeof WorldNode>;
 type WorldNodeSummaryResponse = z.infer<typeof WorldNodeSummary>;
+type PublicWorldStateResponse = z.infer<typeof PublicWorldState>;
 type AiOptions = { ai: WorldLineAi; signal?: AbortSignal };
 
 /** 回答を人物像の項目にするときの区分（画面の固定データ src/lib/screen-api/index.ts の createWorld と同じ） */
@@ -259,7 +271,160 @@ export async function createWorld(
   return toWorldDetail(world);
 }
 
+// ───── 世界線の取得 ─────
+
+/**
+ * 自分の世界線の一覧（更新が新しい順。同じなら作った日時・IDの新しい順）。ターンの状態（JSON）は読まない。
+ * ターン数と最後に作られたターンは、自分の世界線のターンだけを数えて、DBで世界線ごとに1つ選ぶ（全体を読まない）。
+ * Cookie が無い・不正（playerId が null）なら空の一覧
+ */
+export async function listWorlds(playerId: string | null): Promise<WorldListResponseBody> {
+  if (playerId === null) return { worlds: [] };
+  const rows = await prisma.world.findMany({
+    where: { playerId },
+    orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+    select: { id: true, title: true, premise: true, createdAt: true, updatedAt: true },
+  });
+  if (rows.length === 0) return { worlds: [] };
+  const ids = rows.map((w) => w.id);
+  const [counts, latest] = await Promise.all([
+    prisma.worldNode.groupBy({ by: ["worldId"], where: { worldId: { in: ids } }, _count: { _all: true } }),
+    // 最後に作られたターン（画面の「続きから」で開く）。作った日時が同じならIDの大きい方
+    prisma.$queryRaw<{ worldId: string; id: string }[]>`
+      SELECT DISTINCT ON (world_id) world_id AS "worldId", id
+      FROM world_nodes
+      WHERE world_id = ANY(${ids})
+      ORDER BY world_id, created_at DESC, id DESC`,
+  ]);
+  const countOf = new Map(counts.map((c) => [c.worldId, c._count._all]));
+  const latestOf = new Map(latest.map((n) => [n.worldId, n.id]));
+  return {
+    worlds: rows.flatMap((w) => {
+      const latestNodeId = latestOf.get(w.id);
+      // 世界線は最初のターンと一緒に作るので、ターンの無い世界線は無いはず。あっても一覧全体を失敗させず、その世界線だけ出さない
+      if (latestNodeId === undefined) {
+        console.error(`世界線 ${w.id} にターンがありません（一覧に出しません）`);
+        return [];
+      }
+      return [
+        {
+          id: w.id,
+          title: w.title,
+          premise: w.premise,
+          nodeCount: countOf.get(w.id) ?? 0,
+          latestNodeId,
+          createdAt: w.createdAt.toISOString(),
+          updatedAt: w.updatedAt.toISOString(),
+        },
+      ];
+    }),
+  };
+}
+
+/** 世界線の詳細と、すべてのターンの要約（分岐の木）。無い・他人のもの・プレイヤーが不明なら NOT_FOUND */
+export async function getWorld(playerId: string | null, worldId: string): Promise<WorldDetailResponse> {
+  const world =
+    playerId === null
+      ? null
+      : await prisma.world.findFirst({ where: { id: worldId, playerId }, include: { nodes: { select: NODE_SUMMARY_SELECT } } });
+  if (!world) throw new ApiError("NOT_FOUND", "世界線が見つかりません。");
+  return toWorldDetail(world);
+}
+
+/** 1ターンの詳細。世界線が無い・他人のもの、またはその世界線のターンでなければ NOT_FOUND */
+export async function getWorldNode(playerId: string | null, worldId: string, nodeId: string): Promise<WorldNodeResponse> {
+  const world =
+    playerId === null
+      ? null
+      : await prisma.world.findFirst({
+          where: { id: worldId, playerId },
+          select: { nodes: { where: { id: nodeId }, select: NODE_SELECT } },
+        });
+  if (!world) throw new ApiError("NOT_FOUND", "世界線が見つかりません。");
+  const node = world.nodes[0];
+  if (!node) throw new ApiError("NOT_FOUND", "ターンが見つかりません。");
+  return toWorldNode(node);
+}
+
 // ───── 応答の形 ─────
+
+/**
+ * 内部の状態（WorldState）を、プレイヤーに見せる形（PublicWorldState）にする（設計書 11章）。
+ * 見せてよい項目だけを選んで作る（内部の項目が増えても、ここに足さない限り外に出ない）。
+ * 隠すもの：伏線（threads）・事実の一覧（facts）・登場人物の目的（goals）・知っている事実のID（knownFactIds）・記憶（memories）
+ */
+export function toPublicState(state: WorldState): PublicWorldStateResponse {
+  return {
+    turn: state.turn,
+    currentDate: state.currentDate,
+    premise: state.premise,
+    protagonist: {
+      occupation: state.protagonist.occupation,
+      money: state.protagonist.money,
+      abilities: [...state.protagonist.abilities],
+      currentGoals: [...state.protagonist.currentGoals],
+      stats: { ...state.protagonist.stats },
+    },
+    rules: state.rules.map((r) => ({ id: r.id, description: r.description })),
+    characters: state.characters.map((c) => ({
+      id: c.id,
+      name: c.name,
+      role: c.role,
+      relationship: { description: c.relationship.description, recentChanges: [...c.relationship.recentChanges] },
+      trust: c.trust,
+      registeredPersonId: c.registeredPersonId,
+    })),
+    bonds: state.bonds.map((b) => ({ characterIds: [b.characterIds[0], b.characterIds[1]], closeness: b.closeness })),
+    eventHistory: state.eventHistory.map((e) => ({
+      id: e.id,
+      turn: e.turn,
+      at: e.at,
+      title: e.title,
+      summary: e.summary,
+      category: e.category,
+      causeEventIds: [...e.causeEventIds],
+      outcome: e.outcome,
+    })),
+    pendingDecision: state.pendingDecision === null ? null : { eventId: state.pendingDecision.eventId, question: state.pendingDecision.question },
+  };
+}
+
+/** 保存してある選択肢（intent つき）を、プレイヤーに返す形にする。行動の形（intent）はサーバーの中だけで使う */
+export function toPublicChoices(stored: unknown): WorldNodeResponse["choices"] {
+  return z
+    .array(StoredChoice)
+    .parse(stored)
+    .map((c) => ({ id: c.id, label: c.label, kind: c.kind }));
+}
+
+/** 1ターンの詳細に使う列（再送の判定に使う requestId などは読まない） */
+const NODE_SELECT = {
+  id: true,
+  worldId: true,
+  parentId: true,
+  turn: true,
+  state: true,
+  narrative: true,
+  choices: true,
+  choiceTaken: true,
+  createdAt: true,
+} as const satisfies Prisma.WorldNodeSelect;
+
+type NodeRow = Prisma.WorldNodeGetPayload<{ select: typeof NODE_SELECT }>;
+
+export function toWorldNode(row: NodeRow): WorldNodeResponse {
+  return {
+    id: row.id,
+    worldId: row.worldId,
+    parentId: row.parentId,
+    turn: row.turn,
+    state: toPublicState(WorldState.parse(row.state)),
+    narrative: row.narrative,
+    choices: toPublicChoices(row.choices),
+    choiceTaken: row.choiceTaken === null ? null : ChoiceTaken.parse(row.choiceTaken),
+    createdAt: row.createdAt.toISOString(),
+  };
+}
 
 /** 分岐の木の要約に使う列（状態は出来事の履歴と日付だけを読む） */
 export const NODE_SUMMARY_SELECT = {
@@ -277,14 +442,17 @@ type NodeSummaryRow = Prisma.WorldNodeGetPayload<{ select: typeof NODE_SUMMARY_S
  * そのターンで起きた世界の出来事のタイトル。無ければ行動の要約（行動の記録のタイトル）。最初のターンは null。
  * どちらも描写された場面なので、プレイヤーに見せてよい（設計書 11章）
  */
-export function eventTitleOf(state: WorldState): string | null {
+export function eventTitleOf(state: Pick<WorldState, "turn" | "eventHistory">): string | null {
   if (state.turn === 0) return null;
   const events = state.eventHistory.filter((e) => e.turn === state.turn);
   return (events.find((e) => e.outcome === null) ?? events.find((e) => e.outcome !== null))?.title ?? null;
 }
 
+/** 分岐の木の要約に要る部分だけ（状態全体は検証しない。ターンが増えても軽く、ほかの部分が壊れていても木は出せる） */
+const SummaryState = WorldState.pick({ turn: true, currentDate: true, eventHistory: true });
+
 export function toNodeSummary(row: NodeSummaryRow): WorldNodeSummaryResponse {
-  const state = WorldState.parse(row.state);
+  const state = SummaryState.parse(row.state);
   return {
     id: row.id,
     parentId: row.parentId,
