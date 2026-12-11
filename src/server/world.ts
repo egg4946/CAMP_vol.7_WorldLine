@@ -19,7 +19,7 @@ import { ChoiceTaken } from "@/contracts/schemas";
 import type { Prisma } from "@/generated/prisma/client";
 import { PersonaFactSource, PersonaFactStatus } from "@/generated/prisma/enums";
 import { buildInitialWorld } from "@/lib/engine/relations";
-import { Choice as StoredChoice, WorldState, type UserPersona, type WorldRule } from "@/lib/engine/schema";
+import { Choice as StoredChoice, WorldState, type PersonaFact, type UserPersona, type WorldRule } from "@/lib/engine/schema";
 import { AiError } from "@/server/ai/errors";
 import type { WorldLineAi } from "@/server/ai/port";
 import { prisma } from "@/server/db";
@@ -51,6 +51,43 @@ export function cutText(text: string, length: number): string {
  */
 export function answerToFactContent(answer: { questionText: string; answer: string }): string {
   return `${cutText(answer.questionText, 80)}：${cutText(answer.answer, 100)}`;
+}
+
+/** 回答の全文（AIに渡す形）。保存する項目は answerToFactContent で切り詰めたもの */
+function answerFullText(answer: { questionText: string; answer: string }): string {
+  return `${answer.questionText}：${answer.answer}`;
+}
+
+/** 同じ質問と回答の組は1つにする（切り詰める前の全文で見分ける） */
+function uniqueAnswers<T extends { questionText: string; answer: string }>(answers: readonly T[]): T[] {
+  const seen = new Set<string>();
+  return answers.filter((a) => {
+    const key = JSON.stringify([a.questionText, a.answer]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/**
+ * AIに渡す人物像の項目で、回答の項目（切り詰めた内容）を回答の全文に置き換える。
+ * 切り詰めると同じになる回答も、全文が違えば別々に渡す。同じ内容の項目が他にもあれば重ねない。
+ * 否定した項目はプロンプトに入らないので、そのままにする
+ */
+function withFullAnswers(facts: readonly PersonaFact[], answers: readonly { questionText: string; answer: string }[]): PersonaFact[] {
+  const fullByContent = new Map<string, string[]>();
+  for (const a of answers) {
+    const content = answerToFactContent(a);
+    fullByContent.set(content, [...(fullByContent.get(content) ?? []), answerFullText(a)]);
+  }
+  const replaced = new Set<string>();
+  return facts.flatMap((f) => {
+    const fulls = f.status === "rejected" ? undefined : fullByContent.get(f.content);
+    if (fulls === undefined) return [f];
+    if (replaced.has(f.content)) return [];
+    replaced.add(f.content);
+    return fulls.map((content, i) => (i === 0 ? { ...f, content } : { ...f, id: `${f.id}-${i + 1}`, content }));
+  });
 }
 
 /**
@@ -129,25 +166,33 @@ export async function createWorld(
 ): Promise<WorldDetailResponse> {
   if (playerId === null) throw new ApiError("NOT_FOUND", "人物像が見つかりません。");
   const persona = await findOwnedPersona(playerId, input.personaId);
-  const answerContents = input.answers.map(answerToFactContent);
+  const answers = uniqueAnswers(input.answers);
+  const answerContents = answers.map(answerToFactContent);
+  // 回答を送った時点で否定済みだった項目（AIには渡らない）と、AIに渡した項目。待つ間に否定された項目を見分けるために覚えておく
+  const rejectedAtSend = new Set(persona.facts.filter((f) => f.status === "rejected").map((f) => f.id));
+  const passedToAi = new Set(persona.facts.filter((f) => f.status !== "rejected").map((f) => f.id));
   // AIに渡す人物像は、回答を保存したあとの形にしておく（下の保存と同じ突き合わせ。
-  // 足す項目のIDは保存前の仮のもの。AIの出力は人物像の項目のIDを使わない）
+  // 足す項目のIDは保存前の仮のもの。AIの出力は人物像の項目のIDを使わない）。
+  // 回答は切り詰めずに全文を渡す（保存する項目だけを、項目の修正の上限に収めるために切り詰める）
   const plan = planAnswerFacts(
     persona.facts.map((f) => ({ id: f.id, content: f.content, status: STATUS_TO_DB[f.status] })),
     answerContents,
   );
   const answered: UserPersona = {
     ...toUserPersona(persona),
-    facts: [
-      ...persona.facts.map((f) => (plan.confirm.includes(f.id) ? { ...f, source: "user" as const, status: "confirmed" as const } : f)),
-      ...plan.create.map((content, i) => ({
-        id: `answer-${i + 1}`,
-        category: ANSWER_FACT_CATEGORY,
-        content,
-        source: "user" as const,
-        status: "confirmed" as const,
-      })),
-    ],
+    facts: withFullAnswers(
+      [
+        ...persona.facts.map((f) => (plan.confirm.includes(f.id) ? { ...f, source: "user" as const, status: "confirmed" as const } : f)),
+        ...plan.create.map((content, i) => ({
+          id: `answer-${i + 1}`,
+          category: ANSWER_FACT_CATEGORY,
+          content,
+          source: "user" as const,
+          status: "confirmed" as const,
+        })),
+      ],
+      answers,
+    ),
   };
   const rules: WorldRule[] = input.rules.map((r, i) => ({ id: `rule-${i + 1}`, description: r.description }));
   const startDate = gameStartDate();
@@ -166,6 +211,18 @@ export async function createWorld(
       where: { personaId: persona.id },
       select: { id: true, content: true, status: true, createdAt: true },
     });
+    // AIに渡した項目（回答と同じ内容の項目を含む）を、待つ間に本人が否定していたら（別のタブでの「違う」など）、
+    // 生成結果は否定された人物像を使っているかもしれない。否定した人物像を物語に使わないため、結果を捨てて何も保存しない。
+    // 書き直しはせず、本人に作り直してもらう（画面は AI_INVALID_OUTPUT を「もう一度試す」で扱う）
+    const answerSet = new Set(answerContents);
+    const rejectedWhileGenerating = existing.some(
+      (f) =>
+        f.status === PersonaFactStatus.REJECTED &&
+        (passedToAi.has(f.id) || (!rejectedAtSend.has(f.id) && answerSet.has(f.content))),
+    );
+    if (rejectedWhileGenerating) {
+      throw new ApiError("AI_INVALID_OUTPUT", "世界線を作っている間に、人物像の項目が「違う」に変わりました。その項目を使わずに作り直すので、もう一度作成してください。");
+    }
     // AIを待つ間に項目が変わっていることがあるので、ロックしてから読み直した項目でもう一度突き合わせる
     const { confirm, create } = planAnswerFacts(existing, answerContents);
     if (confirm.length > 0) {
