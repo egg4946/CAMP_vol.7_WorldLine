@@ -398,7 +398,7 @@ export function toPublicChoices(stored: unknown): WorldNodeResponse["choices"] {
 }
 
 /** 1ターンの詳細に使う列（再送の判定に使う requestId などは読まない） */
-const NODE_SELECT = {
+export const NODE_SELECT = {
   id: true,
   worldId: true,
   parentId: true,

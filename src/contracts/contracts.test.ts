@@ -231,15 +231,19 @@ describe("route.ts と契約の対応", () => {
     afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
     let n = 0;
-    /** 一時ディレクトリに src/app 以下のファイルを作り、検査結果を返す */
-    function scan(files: Record<string, string>): string[] {
+    /** 一時ディレクトリに src/app 以下のファイルを作り、そのディレクトリを返す */
+    function writeFiles(files: Record<string, string>): string {
       const dir = path.join(tmp, String(n++));
       for (const [rel, content] of Object.entries(files)) {
         const file = path.join(dir, "src", "app", rel);
         mkdirSync(path.dirname(file), { recursive: true });
         writeFileSync(file, content);
       }
-      return findRouteContractViolations(scanRouteExports(dir));
+      return dir;
+    }
+    /** 一時ディレクトリに src/app 以下のファイルを作り、検査結果を返す */
+    function scan(files: Record<string, string>): string[] {
+      return findRouteContractViolations(scanRouteExports(writeFiles(files)));
     }
     /** 今 available な契約すべてを、正しい形で実装した route.ts（各検査の土台。実装済みのAPIが増えても土台は違反なしのまま） */
     const available: Record<string, string> = {};
@@ -259,13 +263,10 @@ describe("route.ts と契約の対応", () => {
     });
 
     it("planned なのに実装がある", () => {
-      // 例には、まだ planned のAPIを使う（B-6 で listWorlds が available になったので advanceWorldNode に変えた）
-      expect(endpoints.advanceWorldNode.availability).toBe("planned");
-      const got = scan({
-        ...available,
-        "api/worlds/[worldId]/nodes/[nodeId]/advance/route.ts": "export const POST = streamRoute(endpoints.advanceWorldNode, async () => x);",
-      });
-      expect(got.join("\n")).toMatch(/advanceWorldNode.*"available" に変えて/);
+      // 実際の契約はすべて available になった（B-7）ので、listWorlds を planned にした一覧で検査する
+      const registry = { ...(endpoints as Record<string, EndpointDefinition>), listWorlds: { ...endpoints.listWorlds, availability: "planned" as const } };
+      const got = findRouteContractViolations(scanRouteExports(writeFiles(available)), registry);
+      expect(got.join("\n")).toMatch(/listWorlds.*"available" に変えて/);
     });
 
     it("function 宣言・名前付き再エクスポート・別名エクスポートは不可", () => {

@@ -197,7 +197,7 @@ export const endpoints = {
   }),
   advanceWorldNode: defineEndpoint({
     id: "advanceWorldNode",
-    availability: "planned",
+    availability: "available",
     player: "required",
     method: "post",
     path: "/api/worlds/{worldId}/nodes/{nodeId}/advance",
