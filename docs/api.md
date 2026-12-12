@@ -121,6 +121,7 @@ queued（待ちがあるときだけ）→ simulating → action_resolved → ev
 - ストリームは **必ず `done` か `error` で終わる**。どちらも来ずに切れたら、通信が途切れたものとして扱う（`streamApi()` は `STREAM_INTERRUPTED` を投げる）
 - リクエストの検証や存在確認の失敗（`VALIDATION_ERROR`・`NOT_FOUND`・`CONFLICT`・`REQUEST_IN_PROGRESS`）は、ストリームを始めずに通常のJSONエラーで返る。**ストリームの途中の `error` イベントは、AIのエラー（`AI_BUSY` など）と `INTERNAL_ERROR` だけ**（それ以外のコードが届いたら、画面は `INVALID_RESPONSE`）
 - サーバーは、クライアントが切断したらAIの処理も止める（ハンドラーは `request.signal` を `WorldLineAi` に渡す）
+- 今のサーバーは `queued` を送らない（AIの待ち行列は、AIを呼ぶたびにサーバーの中で待つだけで、その待ちはAIの制限時間に含まれる）。画面は `queued` が来なくても動くようにしておく
 - `action_resolved` の成否（`success` / `partial` / `failure`）は、プログラムが数値から抽選で決めたもの（例外：世界のルールに反する自由入力は、抽選せずに `failure`）。保存されたターンでも、出来事の履歴（`eventHistory[].outcome`）から読み取れる
 - 途中のイベントは `done` が届くまで未確定として表示する（サーバーはターンを保存してから `done` を送る）
 - 通常のターンでは、`done` の前に必ず `action_resolved` が届く。届かないまま `done` になったら、サーバーは `done` を送らず `INTERNAL_ERROR` にし、画面は `INVALID_RESPONSE` にする（保存済みの再送の、`done` だけのストリームは例外）
@@ -136,6 +137,10 @@ queued（待ちがあるときだけ）→ simulating → action_resolved → ev
 | 保存済みで、内容が違う | `CONFLICT`（409） | 新しい `requestId` で改めて行動を選ばせる |
 | 失敗（`error` イベント）・切断で保存されなかった | （記録なし） | 同じ `requestId` で再試行してよい |
 | 同じ親ターンから、新しい `requestId` で進める | 新しい子ターン | 意図的な分岐 |
+
+処理中の記録は、ターンを保存するとき（成功）か失敗・切断のときに消す。サーバーが異常終了して記録が残った場合は、30分たつと次の同じリクエストで消して新しく処理する（それまでは `REQUEST_IN_PROGRESS`）。
+
+ターンを生成している間に、AIに渡した人物像の項目を本人が否定したら（別のタブでの「違う」など）、生成結果を捨てて何も保存せず、`error` イベント（`AI_INVALID_OUTPUT`）で終える（`createWorld` と同じく、否定した人物像を物語に使わないため）。同じ `requestId` で送り直せば、その項目を使わずに作り直す。
 
 ```ts
 try {

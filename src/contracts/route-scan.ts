@@ -142,8 +142,11 @@ export function scanRouteExports(projectRoot: string): RouteScan {
 }
 
 /** 契約と route.ts のずれを文章で返す（空なら問題なし） */
-export function findRouteContractViolations(scan: RouteScan): string[] {
-  const registry = endpoints as Record<string, EndpointDefinition>;
+export function findRouteContractViolations(
+  scan: RouteScan,
+  // 検査に使う契約の一覧（既定は実際の契約）。テストで「planned のAPI」を作るために差し替えられる
+  registry: Record<string, EndpointDefinition> = endpoints as Record<string, EndpointDefinition>,
+): string[] {
   const problems = [...scan.problems];
 
   for (const r of scan.exports) {

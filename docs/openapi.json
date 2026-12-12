@@ -2062,14 +2062,14 @@
         "tags": [
           "Turn"
         ],
-        "summary": "【未実装】行動を選んで次のターンへ進める（ストリーミング）",
-        "description": "**【未実装】契約だけ決まっている。まだ呼び出せない（404になる）。**\n\n指定したターンの子として新しいターンを作る。最新でないターンから進めると、世界線が分岐する。\nリクエストの検証や存在確認に失敗した場合は、ストリームを始めずにJSONのエラーを返す。\nストリーム開始後のAIのエラーは、TurnStreamEvent の error として届く。",
+        "summary": "行動を選んで次のターンへ進める（ストリーミング）",
+        "description": "指定したターンの子として新しいターンを作る。最新でないターンから進めると、世界線が分岐する。\nリクエストの検証や存在確認に失敗した場合は、ストリームを始めずにJSONのエラーを返す。\nストリーム開始後のAIのエラーは、TurnStreamEvent の error として届く。",
         "security": [
           {
             "playerCookie": []
           }
         ],
-        "x-availability": "planned",
+        "x-availability": "available",
         "parameters": [
           {
             "in": "path",
