@@ -182,6 +182,14 @@ describe("buildNarrationPrompt", () => {
   it("保留していた決断があれば、その問いを含む", () => {
     const p = buildNarrationPrompt(narration({ respondedDecision: { eventId: "ev-2", question: "能力のことを話す？" } }));
     expect(p.user).toContain("能力のことを話す？");
+    expect(p.system).toContain("見送った");
+  });
+
+  it("保留していた決断が無ければ、決断と「見送った」の指示を含めない（実機で「特に見送ったことはない」と書かれたため）", () => {
+    const p = buildNarrationPrompt(narration({ respondedDecision: null }));
+    expect(p.system).not.toContain("見送った");
+    expect(p.system).not.toContain("respondedDecision");
+    expect(p.user).not.toContain("respondedDecision");
   });
 });
 
