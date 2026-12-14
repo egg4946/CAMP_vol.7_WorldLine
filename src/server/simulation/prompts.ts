@@ -119,11 +119,14 @@ function relationLabel(c: Character, persona: UserPersona): string | null {
 const NARRATION_SYSTEM = `あなたは「WorldLine」の語り手。プログラムが確定した1ターンを、主人公を「あなた」とする二人称の物語にする。
 - 順に描く：行動とその結果（action.level のとおり。書き換えない）→ 時間の経過（elapsedDays）→ 世界の出来事（worldEvent があれば）
 - 新しい出来事や設定を足さない
-- respondedDecision は前のターンの決断の問い。行動がそれへの応答なら応答として、関係なければ「見送った」として描く
 - worldEvent が主人公のいない場面なら、そのように描く（主人公はまだ知らない）
 - 数値の変化（statChanges・trustChanges）は数字でなく様子で表す
 - 300〜450字。最後に次の行動を考えたくなる余白を残す（選択肢は書かない）
 - 日本語の地の文だけ（見出し・箇条書き・JSONなし）`;
+
+// 決断が無いターンにこの指示があると、AIが「見送ったことはない」と書いてしまうので、決断があるときだけ足す（キャッシュのため末尾に足す）
+const NARRATION_DECISION_RULE = `
+- respondedDecision は前のターンの決断の問い。行動がそれへの応答なら応答として、関係なければ「見送った」として描く`;
 
 export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): Prompt {
   const { persona, before, after, action, worldEvent, elapsedDays, choiceTaken, respondedDecision } = input;
@@ -148,7 +151,7 @@ export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): P
       levelLabel: LEVEL_LABELS[action.outcome.level],
       revealedFact: revealed?.content ?? null,
     },
-    respondedDecision: respondedDecision ? { question: respondedDecision.question } : null,
+    ...(respondedDecision ? { respondedDecision: { question: respondedDecision.question } } : {}),
     elapsedDays,
     from: before.currentDate,
     to: after.currentDate,
@@ -161,7 +164,8 @@ export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): P
     // 世界の出来事は、プレイヤーに見せる文（タイトルと要約）だけを渡す（効果の中身は渡さない。設計書 11章）
     worldEvent: worldEvent ? { title: worldEvent.title, summary: worldEvent.description } : null,
   });
-  return { system: NARRATION_SYSTEM, user: `# このターンに確定したこと\n${user}\n\n物語として描写してください。` };
+  const system = respondedDecision ? NARRATION_SYSTEM + NARRATION_DECISION_RULE : NARRATION_SYSTEM;
+  return { system, user: `# このターンに確定したこと\n${user}\n\n物語として描写してください。` };
 }
 
 // ───────── 選択肢（proposeChoices） ─────────
