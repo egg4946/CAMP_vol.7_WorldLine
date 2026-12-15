@@ -10,6 +10,7 @@ import { applyAction, resolveAction, validateIntent } from "@/lib/engine/action"
 import { appendEvent, applyEffects } from "@/lib/engine/apply";
 import type { ActionIntent, ActionInterpretation, Choice, EventCandidate, OutcomeLevel, TimeSkip, UserPersona, WorldState } from "@/lib/engine/schema";
 import { selectEvent, type Rng } from "@/lib/engine/scoring";
+import { tidyChoiceLabels, tidyEventCandidates } from "@/lib/engine/tidy";
 import { addDays, advanceTime, skipDays } from "@/lib/engine/time";
 import { validateCandidate } from "@/lib/engine/validate";
 import { chooseWorldEventSeed, pickEventDay, shouldTriggerWorldEvent } from "@/lib/engine/world-events";
@@ -117,7 +118,9 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
       action: { intent, level: outcome.level, eventId: applied.eventId },
       signal,
     });
-    const valid = output.candidates.filter((c) => validateCandidate(atEvent, persona, c, { seed }).length === 0);
+    // 新しいIDの衝突と集合の重複は、検証の前にプログラムで整える（設計書 2026-12-15 AI出力の整形）
+    const candidates = tidyEventCandidates(atEvent, output.candidates, start.turn + 1);
+    const valid = candidates.filter((c) => validateCandidate(atEvent, persona, c, { seed }).length === 0);
     const picked = selectEvent(valid, atEvent, persona, { rng });
     if (!picked) {
       // 候補がすべて検証で落ちた：世界の出来事なしで進める（作り直さない。設計書 6.7）
@@ -170,7 +173,8 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
   }
 
   // 9. 次の選択肢（保留中の決断があれば、それに答えるもの）
-  const { choices } = await ai.proposeChoices({ persona, state, narrative, signal });
+  // 文言の末尾の「（talk）」などは、プログラムで取り除く
+  const choices = tidyChoiceLabels((await ai.proposeChoices({ persona, state, narrative, signal })).choices);
 
   return {
     state,
