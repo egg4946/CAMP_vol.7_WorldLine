@@ -160,6 +160,10 @@ lms load qwen_qwen3.5-9b --context-length 16384 --gpu max -y
 
 - LM Studioの `Serve on Local Network` は **オフのまま**（外部に公開しない）
 - モデルの思考モード（Thinking）は、LM Studioのモデル設定で **必ずオフ** にする（以前はコードでオフにしていたが、今はLM Studio側の設定だけが頼り）。あわせて、開発者設定の「推論の内容を `reasoning_content` に分ける」をオンにしておく
+  - **モデルを替えたら、そのモデルでもオフにする**（設定はモデルごと。新しいPCやダウンロードしたばかりのモデルは、オンのことがある）。保存先は `~/.lmstudio/.internal/user-concrete-model-default-config/` のモデルごとのファイルで、`llm.prediction.reasoning.enableThinking` が `false` になっていればよい
+  - LM Studio Hub の形式のモデル（モデルキーが `qwen/qwen3.8-27b` のように「作者/名前」のもの）は、上のキーでは切れない。チャット画面の右の欄「カスタムフィールド」の **Enable Thinking** をオフにして、モデルを読み込み直す（2026-12-14、qwen3.8-27b で確認）
+  - オフになったかは、直接呼んで `usage.completion_tokens_details.reasoning_tokens` が 0 になることで確かめる
+  - オンのままだと（2026-12-14の計測、qwen3.5-9b）：構造化出力の1回目が思考だけで出力上限を使い切って作り直しになり（1回30秒以上）、物語の描写は本文が空になる（空の描写は `AI_INVALID_OUTPUT` になり、保存されない）
   - アプリが取り除けるのは、構造化出力の `<think>…</think>` と、開始タグの無い `</think>` より前の部分だけ。**物語のストリーミングでは、開始タグの無い思考を取り除けない**（思考がそのまま画面に出る）
   - リハーサルでは、一度わざと思考をオンにして、どう壊れるかも見ておく
 
@@ -169,7 +173,10 @@ lms load qwen_qwen3.5-9b --context-length 16384 --gpu max -y
 AI_PROVIDER=lmstudio
 LM_STUDIO_BASE_URL=http://127.0.0.1:1234
 LM_STUDIO_MODEL_ID=qwen_qwen3.5-9b
+AI_STRUCTURED_MAX_TOKENS=4096
 ```
+
+`AI_STRUCTURED_MAX_TOKENS` は **4096** にする（Groq用の2048のままだと、初期の世界（約1,700〜1,900トークン）が途中で切れることがある。LM Studioにはトークン/分の上限が無い）。Groqに戻すときは2048に戻す。
 
 LM Studioでは `AI_STRUCTURED_STRICT` の既定が `false`（スキーマの記述を減らさず、LM Studioの文法制約で縛る。以前のSDKと同じ形）。Groq用に `AI_STRUCTURED_STRICT` を設定していたら、消しておく（`AI_REASONING_EFFORT` はLM Studioでは送らないので、そのままでよい）。
 
@@ -180,7 +187,7 @@ LM Studioでは `AI_STRUCTURED_STRICT` の既定が `false`（スキーマの記
 3. `npm run try:turn -- normal` と `npm run try:turn -- heavy` が最後まで進み、表示される描写の先頭に思考部分（`<think>` など）が混ざらないこと
 4. 画面から1ゲームを通して遊び、物語に思考部分が混ざらないこと
 
-戻すときは `AI_PROVIDER=groq` にしてサーバーを再起動する。
+戻すときは `AI_PROVIDER=groq`・`AI_STRUCTURED_MAX_TOKENS=2048` にしてサーバーを再起動する。
 
 ## 困ったとき
 

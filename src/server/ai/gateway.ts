@@ -114,8 +114,24 @@ export class AiGateway {
       yield* this.#queue.runStream(async function* () {
         signal.throwIfAborted();
         let result: ChatResult;
+        let hasVisibleText = false;
         try {
-          result = yield* backend.stream({ messages, temperature, maxTokens, signal, reasoningEffort });
+          const stream = backend.stream({ messages, temperature, maxTokens, signal, reasoningEffort });
+          // 見える文章が出たかを数えながら、そのまま流す（戻り値の ChatResult も受け取るので yield* は使わない）
+          try {
+            for (;;) {
+              const step = await stream.next();
+              if (step.done) {
+                result = step.value;
+                break;
+              }
+              if (step.value.trim()) hasVisibleText = true;
+              yield step.value;
+            }
+          } finally {
+            // 読み手が途中でやめたときも、上流の生成を閉じる
+            await stream.return(undefined as never);
+          }
         } catch (error) {
           // 上流を呼んで失敗した試行も、集計から抜けないよう「不明」として1行出す
           logUsage("物語の描写", { index: 1, max: 1 }, null);
@@ -125,6 +141,8 @@ export class AiGateway {
         logUsage("物語の描写", { index: 1, max: 1 }, result.usage);
         if (result.finishReason === "other") throw new AiError("AI_UNAVAILABLE", "AIの生成が途中で止まりました。");
         if (result.finishReason === "length") console.warn("物語の描写が出力上限で切れました。");
+        // 思考だけで出力上限を使い切ると、本文が空のまま終わる。空の描写を成功として保存しない
+        if (!hasVisibleText) throw new AiError("AI_INVALID_OUTPUT", "AIが物語の描写を返しませんでした。再試行してください。");
       }, signal);
     } catch (error) {
       throw toAiError(error, deadline, timeoutMs);

@@ -78,7 +78,7 @@ describe("buildTreeLayout", () => {
       node("d", "c", 3, { choiceTaken: { type: "free_text", text: "走る" } }),
     ]);
     expect(layout.points.map((p) => p.label)).toEqual(["はじまり", "見知らぬ着信", "話しかける", "走る"]);
-    expect(at(layout, "a").date).toBe("12月8日（火）");
+    expect(at(layout, "a").date).toBe("2026年12月8日（火）");
   });
 });
 

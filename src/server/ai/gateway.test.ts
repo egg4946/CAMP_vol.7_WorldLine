@@ -422,6 +422,21 @@ describe("AiGateway.streamText", () => {
     spy.restore();
   });
 
+  it("見える文章が無いまま終わったら AI_INVALID_OUTPUT（思考で出力上限を使い切った空の描写を成功扱いにしない）", async () => {
+    const spy = quiet();
+    const { gateway } = gatewayWith(async () => ok(""), config(), streamOf([], ok("", "length")));
+    await expect(read(gateway.streamText(prompt))).rejects.toMatchObject({ code: "AI_INVALID_OUTPUT" });
+    expect(gateway.queueStatus).toEqual({ running: 0, waiting: 0 });
+    spy.restore();
+  });
+
+  it("空白と改行だけで終わっても AI_INVALID_OUTPUT", async () => {
+    const spy = quiet();
+    const { gateway } = gatewayWith(async () => ok(""), config(), streamOf(["\n", "　 "], ok("")));
+    await expect(read(gateway.streamText(prompt))).rejects.toMatchObject({ code: "AI_INVALID_OUTPUT" });
+    spy.restore();
+  });
+
   it("利用上限（HTTP 429）なら AI_BUSY", async () => {
     const { gateway } = gatewayWith(async () => ok(""), config(), streamOf([], new ChatHttpError(429, null, "slow down")));
     await expect(read(gateway.streamText(prompt))).rejects.toMatchObject({ code: "AI_BUSY" });

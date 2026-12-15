@@ -48,6 +48,7 @@ const INTERPRET_SYSTEM = `あなたは「WorldLine」の行動の読み替え係
 ${ACTION_KINDS}
 - targetCharacterId：characters の中の相手のID。いなければ null（kind は other でよい）
 - factId：打ち明けるなどの対象の事実（knownFacts のID）。無ければ null
+- reveal は相手と、knownFacts の事実の ID の両方が必須。どちらかが無いなら reveal にしない（talk・other など）
 - summary：ひとことの要約（日本語）
 - feasible は世界のルールに反するかだけで決め、成功しそうかは考えない（rules に反するときだけ false）`;
 
@@ -174,6 +175,7 @@ const CHOICES_SYSTEM = `あなたは「WorldLine」の選択肢の作り手。�
 ${ACTION_KINDS}
 - persona_aligned（人物像に沿う）と unexpected（普段しないが、ありえる）を両方混ぜる
 - 各選択肢に行動の形（intent）を付ける。相手は characters、事実は knownFacts のIDだけ（無ければ null）
+- reveal は相手と、knownFacts の事実の ID の両方が必須。どちらかが無いなら reveal の選択肢にしない
 - pendingDecision があれば、すべての選択肢をその問いへの答えにする（応じる・断る・別の形で応える など）
 - label は主人公の行動を短く（結果は書かない）。id は英数字で重複させない
 - 日本語`;

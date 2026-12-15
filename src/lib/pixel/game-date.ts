@@ -12,16 +12,16 @@ export function gameHour(currentDate: string): number | null {
   return m ? Number(m[4]) : null;
 }
 
-/** 「12月8日（火）18:40」の形。形が違えばそのまま返す */
+/** 「2026年12月8日（火）18:40」の形（「1年」進めると日付が戻って見えないよう、年も出す）。形が違えばそのまま返す */
 export function formatGameDate(currentDate: string): string {
   const m = DATE_TIME.exec(currentDate);
   if (!m) return currentDate;
   const [, y, mo, d, h, mi] = m;
   const weekday = WEEKDAYS[new Date(Date.UTC(Number(y), Number(mo) - 1, Number(d))).getUTCDay()];
-  return `${Number(mo)}月${Number(d)}日（${weekday}）${h}:${mi}`;
+  return `${Number(y)}年${Number(mo)}月${Number(d)}日（${weekday}）${h}:${mi}`;
 }
 
-/** 日付の部分だけ（「12月8日（火）」）。分岐の木の説明に使う */
+/** 日付の部分だけ（「2026年12月8日（火）」）。分岐の木の説明に使う */
 export function formatGameDay(currentDate: string): string {
   const full = formatGameDate(currentDate);
   return full === currentDate ? currentDate : full.replace(/\d{2}:\d{2}$/, "");

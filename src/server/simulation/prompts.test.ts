@@ -246,6 +246,13 @@ describe("buildWorldSetupPrompt", () => {
   });
 });
 
+describe("打ち明ける（reveal）のルール", () => {
+  it("読み替えと選択肢のプロンプトに、reveal は相手と事実の両方が必須だと書く（無いとスキーマで弾かれて作り直しになる）", () => {
+    const p = prompts();
+    for (const prompt of [p.interpret, p.choices]) expect(prompt.system).toContain("reveal は相手と、knownFacts の事実の ID の両方が必須");
+  });
+});
+
 describe("buildInitialWorldPrompt", () => {
   it("身近な人の登場人物ID（p-p-1）・呼び名・区分の日本語名が入る", () => {
     const p = buildInitialWorldPrompt({ persona: samplePersona(), title: "t", premise: "p", rules: [{ id: "r1", description: "10秒まで" }], startDate: "2026-12-05T09:00:00+09:00" });
