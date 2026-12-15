@@ -19,7 +19,7 @@ import { ChoiceTaken } from "@/contracts/schemas";
 import type { Prisma } from "@/generated/prisma/client";
 import { PersonaFactSource, PersonaFactStatus } from "@/generated/prisma/enums";
 import { buildInitialWorld } from "@/lib/engine/relations";
-import { tidyChoiceLabels } from "@/lib/engine/tidy";
+import { collapseRepeatedParagraphs, tidyChoiceLabels } from "@/lib/engine/tidy";
 import { Choice as StoredChoice, WorldState, type PersonaFact, type UserPersona, type WorldRule } from "@/lib/engine/schema";
 import { AiError } from "@/server/ai/errors";
 import type { WorldLineAi } from "@/server/ai/port";
@@ -263,7 +263,8 @@ export async function createWorld(
             parentId: null,
             turn: 0,
             state: WorldState.parse(state),
-            narrative: output.openingNarrative,
+            // 完全に同じ段落が続いていれば1つにする（9Bの生成ミス。作り直さない）
+            narrative: collapseRepeatedParagraphs(output.openingNarrative),
             choices,
           },
         },
