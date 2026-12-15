@@ -150,10 +150,63 @@ describe("buildWorldEventPrompt", () => {
 });
 
 describe("buildNarrationPrompt", () => {
-  it("成否と経過日数を含む", () => {
-    const world = JSON.stringify(jsonOf(buildNarrationPrompt(narration()).user));
-    expect(world).toContain("success");
-    expect(world).toContain('"elapsedDays":7');
+  it("成否と、経過を言葉にしたものを含む。日数の数字と開始・終了の日時は渡さない（AIが換算を誤るため。設計書 2026-12-15 描写の質）", () => {
+    const world = jsonOf(buildNarrationPrompt(narration()).user) as Record<string, unknown>;
+    expect(JSON.stringify(world)).toContain("success");
+    expect(world.elapsed).toBe("1週間");
+    for (const key of ["elapsedDays", "from", "to"]) expect(world, key).not.toHaveProperty(key);
+  });
+
+  it("経過は選んだ期間ではなく、実際に進んだ日数から作る（決断で途中で止まった場合）", () => {
+    const world = jsonOf(buildNarrationPrompt(narration({ elapsedDays: 2.25 })).user) as Record<string, unknown>;
+    expect(world.elapsed).toBe("2日と6時間");
+  });
+
+  it("数値の変化は既存の呼び方と増減の方向だけで、変化が0の項目は渡さない", () => {
+    const before = sampleState();
+    const after = sampleState();
+    after.protagonist.stats.morale = before.protagonist.stats.morale + 10;
+    after.characters[0].trust = before.characters[0].trust - 5;
+    const p = buildNarrationPrompt(
+      narration({ before, after, action: { intent: action.intent, outcome: { level: "success", chance: 0.6, effects: [] } } }),
+    );
+    const world = jsonOf(p.user) as Record<string, unknown>;
+    expect(world.statChanges).toEqual([{ name: "気力", direction: "上がった" }]);
+    expect(world.trustChanges).toEqual([{ name: after.characters[0].name, direction: "下がった" }]);
+    expect(p.user).not.toContain("morale");
+    expect(p.user).not.toContain("reputation");
+  });
+
+  it("このターンで変化が無ければ、数値の変化は空", () => {
+    const world = jsonOf(buildNarrationPrompt(narration({ before: sampleState(), after: sampleState() })).user) as Record<string, unknown>;
+    expect(world.statChanges).toEqual([]);
+    expect(world.trustChanges).toEqual([]);
+  });
+
+  it("これまでの出来事は、ターン前の履歴の直近3件のタイトルと要約だけ（今回の行動・出来事は入れない）", () => {
+    const before = sampleState();
+    before.eventHistory.push(
+      { id: "ev-5", turn: 3, at: before.currentDate, title: "T5", summary: "S5", category: "daily", causeEventIds: ["ev-2"], outcome: null },
+    );
+    const after = structuredClone(before);
+    after.eventHistory.push(
+      { id: "action-t4", turn: 4, at: before.currentDate, title: "THIS_TURN_ACTION", summary: "x", category: "daily", causeEventIds: [], outcome: "success" },
+      { id: "ev-6", turn: 4, at: before.currentDate, title: "THIS_TURN_EVENT", summary: "x", category: "daily", causeEventIds: [], outcome: null },
+    );
+    const world = jsonOf(buildNarrationPrompt(narration({ before, after })).user) as Record<string, unknown>;
+    expect(world.recentEvents).toEqual([
+      { title: "能力に気づく", summary: "朝、時間が止まった" },
+      { title: "友人の前で使う", summary: "物の位置が変わり友人が首をかしげた" },
+      { title: "T5", summary: "S5" },
+    ]);
+    expect(JSON.stringify(world.recentEvents)).not.toContain("THIS_TURN");
+  });
+
+  it("履歴が空なら、これまでの出来事は空", () => {
+    const before = sampleState();
+    before.eventHistory = [];
+    const world = jsonOf(buildNarrationPrompt(narration({ before })).user) as Record<string, unknown>;
+    expect(world.recentEvents).toEqual([]);
   });
 
   it("未公開の材料を含まない（伏線の説明・knownFactIds・目的・記憶・世界の出来事の add_fact／open_thread の中身。世界の出来事はタイトルと要約だけ）", () => {

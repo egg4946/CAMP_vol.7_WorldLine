@@ -127,3 +127,22 @@ function stripKindTag(label: string, kind: string): string {
 function unique<T>(items: readonly T[]): T[] {
   return [...new Set(items)];
 }
+
+/**
+ * 完全に同じ段落（前後の空白は除いて比べる）が続いていれば、最初の1つだけを残す（設計書 2026-12-15 描写の質）。
+ * 9Bが導入文の最後の段落を3回続けて出したため。離れた位置の繰り返しや、少しでも違う段落には触れない。
+ * 段落の区切り（空行）や末尾の改行は、取り除いた段落の前の区切り以外そのまま保つ。
+ */
+export function collapseRepeatedParagraphs(text: string): string {
+  // 偶数番目が段落、奇数番目がその前の区切り（split の括弧で区切りも残す）。改行は LF と CRLF の両方を扱う
+  const parts = text.split(/(\r?\n[ \t　]*\r?\n\s*)/);
+  const kept = [parts[0]];
+  let previous = parts[0].trim();
+  for (let i = 2; i < parts.length; i += 2) {
+    const paragraph = parts[i].trim();
+    if (paragraph !== "" && paragraph === previous) continue;
+    kept.push(parts[i - 1], parts[i]);
+    if (paragraph !== "") previous = paragraph;
+  }
+  return kept.join("");
+}

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { applyEffects } from "./apply";
 import { candidate, samplePersona, sampleState } from "./fixtures";
 import type { ActionKind, Choice, WorldEffect } from "./schema";
-import { tidyChoiceLabels, tidyEventCandidates } from "./tidy";
+import { collapseRepeatedParagraphs, tidyChoiceLabels, tidyEventCandidates } from "./tidy";
 import { validateCandidate } from "./validate";
 
 const threadIds = (effects: WorldEffect[]) => effects.map((e) => (e.type === "open_thread" ? e.thread.id : null));
@@ -173,5 +173,29 @@ describe("tidyChoiceLabels", () => {
     const before = structuredClone(c);
     expect(tidyChoiceLabels([c])).toEqual([{ ...before, label: "話す" }]);
     expect(c).toEqual(before);
+  });
+});
+
+describe("collapseRepeatedParagraphs", () => {
+  it("完全に同じ段落が続いていれば、1つにする（9Bが導入文の最後の段落を3回続けて出したため）", () => {
+    expect(collapseRepeatedParagraphs("A。\n\nB。\n\nB。\n\nB。")).toBe("A。\n\nB。");
+  });
+
+  it("離れた位置の同じ段落と、少し違う段落はそのまま", () => {
+    expect(collapseRepeatedParagraphs("A。\n\nB。\n\nA。")).toBe("A。\n\nB。\n\nA。");
+    expect(collapseRepeatedParagraphs("B。\n\nB！")).toBe("B。\n\nB！");
+  });
+
+  it("重複が無ければ、段落の区切りや末尾の改行も含めて元のまま", () => {
+    const text = "A。\n\n\nB。\n「台詞」\n\nC。\n";
+    expect(collapseRepeatedParagraphs(text)).toBe(text);
+  });
+
+  it("CRLFの区切りでも、続く同じ段落だけを1つにし、区切りは元のまま保つ", () => {
+    expect(collapseRepeatedParagraphs("A。\r\n\r\nB。\r\n\r\nB。\r\n\r\nA。")).toBe("A。\r\n\r\nB。\r\n\r\nA。");
+  });
+
+  it("前後の空白だけが違う段落も、同じ段落として1つにする", () => {
+    expect(collapseRepeatedParagraphs("A。\n\nB。\n\n B。 ")).toBe("A。\n\nB。");
   });
 });

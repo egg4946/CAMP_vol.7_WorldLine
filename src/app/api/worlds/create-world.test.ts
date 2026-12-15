@@ -215,6 +215,16 @@ describe("createWorld", () => {
     expect((root.choices as Choice[]).map((c) => c.label)).toEqual(base.choices.map((c) => c.label));
   });
 
+  it("導入文で完全に同じ段落が続いていれば、1つにして保存する", async () => {
+    const { persona } = await newPlayerWithPersona();
+    const base = await new MockWorldLineAi(0).createInitialWorld({ persona: { ...persona, facts: [] }, title: "t", premise, rules: [], startDate: gameStartDate() });
+    vi.spyOn(ai, "createInitialWorld").mockResolvedValue({ ...base, openingNarrative: "朝が来た。\n\n誰の声を聞くか決める。\n\n誰の声を聞くか決める。" });
+    const { res, json } = await createWorld(worldRequest(persona.id));
+    expect(res.status).toBe(201);
+    const root = await prisma.worldNode.findUniqueOrThrow({ where: { id: json.rootNodeId } });
+    expect(root.narrative).toBe("朝が来た。\n\n誰の声を聞くか決める。");
+  });
+
   it("回答は人物像の項目（区分 value・「質問：回答」・本人の入力・確認済み）として保存し、AIにも渡す（画面の固定データと同じ）", async () => {
     const { persona } = await newPlayerWithPersona();
     const spy = vi.spyOn(ai, "createInitialWorld");
