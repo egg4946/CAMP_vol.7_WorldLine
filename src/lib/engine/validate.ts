@@ -19,9 +19,12 @@ export type ValidationIssue = {
     | "MONEY_NOT_TRACKED"
     | "NEGATIVE_MONEY"
     | "DECISION_QUESTION_MISSING"
+    | "INTERNAL_ID_IN_TEXT"
     | "OUT_OF_SEED";
   message: string;
 };
+
+const UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
 /**
  * イベント候補が現在の世界状態と矛盾しないかをプログラムで検査する。
@@ -52,6 +55,19 @@ export function validateCandidate(
   // 空白だけの問いも、問いが無いのと同じに扱う
   if (candidate.requiresPlayerDecision && !candidate.decisionQuestion?.trim()) {
     issues.push({ code: "DECISION_QUESTION_MISSING", message: "決断が必要な出来事に、主人公への問いが無い" });
+  }
+
+  // プレイヤーに見える文に、AIに渡した内部のID（人物像の事実などのUUID）がそのまま出たら、その候補は使わない。
+  // 判定は標準のハイフン付きUUIDの形だけ（正当な引用でも落とす割り切り。設計書 2026-12-15 AI出力の整形 4）
+  const visibleText: [string, string | null][] = [
+    ["タイトル", candidate.title],
+    ["要約", candidate.description],
+    ["決断の問い", candidate.decisionQuestion],
+  ];
+  for (const [field, text] of visibleText) {
+    if (text !== null && UUID_PATTERN.test(text)) {
+      issues.push({ code: "INTERNAL_ID_IN_TEXT", message: `${field}に内部のID（UUID）が混ざっている` });
+    }
   }
 
   if (candidate.id.startsWith(ACTION_EVENT_ID_PREFIX)) {

@@ -11,6 +11,7 @@ import "dotenv/config";
 import { samplePersona, sampleState } from "@/lib/engine/fixtures";
 import { charactersFromPeople } from "@/lib/engine/relations";
 import { scoreCandidate, seededRng, selectEvent } from "@/lib/engine/scoring";
+import { tidyEventCandidates } from "@/lib/engine/tidy";
 import { validateCandidate } from "@/lib/engine/validate";
 import { chooseWorldEventSeed } from "@/lib/engine/world-events";
 import { AiError } from "@/server/ai/errors";
@@ -38,7 +39,8 @@ for (let i = 1; i <= runs; i++) {
     const seconds = ((Date.now() - started) / 1000).toFixed(1);
     console.log(`\n=== 試行 ${i}/${runs}: タネ ${seed.category}・人物${seed.characterIds.length}人 / ${output.candidates.length}件 / ${seconds}秒 ===`);
     const valid = [];
-    for (const c of output.candidates) {
+    // 本番（runTurn）と同じく、検証の前にプログラムで整えた候補を測る
+    for (const c of tidyEventCandidates(state, output.candidates, state.turn + 1)) {
       const issues = validateCandidate(state, persona, c, { seed });
       const score = scoreCandidate(c, state, persona).toFixed(1);
       console.log(`- [${c.category}] ${c.title}（S=${score}）${issues.length ? " ✗ " + issues.map((x) => x.message).join(" / ") : " ✓"}`);

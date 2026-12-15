@@ -202,6 +202,19 @@ describe("createWorld", () => {
     expect((root.choices as Choice[])[0].intent.targetCharacterId).toBe(aiPerson?.id);
   });
 
+  it("最初の選択肢の文言の末尾にある、行動の種類のタグを取り除いて保存する", async () => {
+    const { persona } = await newPlayerWithPersona();
+    const base = await new MockWorldLineAi(0).createInitialWorld({ persona: { ...persona, facts: [] }, title: "t", premise, rules: [], startDate: gameStartDate() });
+    vi.spyOn(ai, "createInitialWorld").mockResolvedValue({
+      ...base,
+      choices: base.choices.map((c) => ({ ...c, label: `${c.label}（${c.intent.kind}）` })),
+    });
+    const { res, json } = await createWorld(worldRequest(persona.id));
+    expect(res.status).toBe(201);
+    const root = await prisma.worldNode.findUniqueOrThrow({ where: { id: json.rootNodeId } });
+    expect((root.choices as Choice[]).map((c) => c.label)).toEqual(base.choices.map((c) => c.label));
+  });
+
   it("回答は人物像の項目（区分 value・「質問：回答」・本人の入力・確認済み）として保存し、AIにも渡す（画面の固定データと同じ）", async () => {
     const { persona } = await newPlayerWithPersona();
     const spy = vi.spyOn(ai, "createInitialWorld");

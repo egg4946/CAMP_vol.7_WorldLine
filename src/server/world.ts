@@ -19,6 +19,7 @@ import { ChoiceTaken } from "@/contracts/schemas";
 import type { Prisma } from "@/generated/prisma/client";
 import { PersonaFactSource, PersonaFactStatus } from "@/generated/prisma/enums";
 import { buildInitialWorld } from "@/lib/engine/relations";
+import { tidyChoiceLabels } from "@/lib/engine/tidy";
 import { Choice as StoredChoice, WorldState, type PersonaFact, type UserPersona, type WorldRule } from "@/lib/engine/schema";
 import { AiError } from "@/server/ai/errors";
 import type { WorldLineAi } from "@/server/ai/port";
@@ -200,7 +201,9 @@ export async function createWorld(
 
   const output = await options.ai.createInitialWorld({ ...setup, signal: options.signal });
   // 身近な人と数値の初期値を組み込み、AIの人物のIDが身近な人と重なったら付け替える（プログラムが決める）
-  const { state, choices } = buildInitialWorld(output, setup);
+  const { state, choices: built } = buildInitialWorld(output, setup);
+  // 文言の末尾の「（talk）」などは、プログラムで取り除く
+  const choices = tidyChoiceLabels(built);
 
   const world = await prisma.$transaction(async (tx) => {
     // 人物像の項目を足すので、推測（inferPersonaFacts）と同じく持ち主で絞ってロックし、読み直して重複を除く。

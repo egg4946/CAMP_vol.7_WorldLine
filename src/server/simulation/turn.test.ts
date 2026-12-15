@@ -255,16 +255,44 @@ describe("runTurn", () => {
     expect(result.state.eventHistory.some((e) => e.id === "ev-world")).toBe(false);
   });
 
-  it("世界の出来事が次の行動 ID を使っても、保留中の決断や重複した履歴を作らない", async () => {
+  it("世界の出来事が次の行動 ID を使ったら、付け替えて採用する。保留中の決断と次の行動の因果は付け替え後の出来事を指し、履歴のIDは重ならない", async () => {
     const state = sampleState();
     const collision = { id: `action-t${state.turn + 2}`, requiresPlayerDecision: true, decisionQuestion: "相談に乗る？" };
     const first = await run(input({ state, ai: new SpyAi(oneEvent(collision)), worldEvent: "always" }));
-    expect(first.events.some((event) => event.type === "event_selected")).toBe(false);
-    expect(first.result.state.pendingDecision).toBeNull();
+    const selected = first.events.find((e): e is Extract<TurnProgress, { type: "event_selected" }> => e.type === "event_selected");
+    const renamed = `ev-t${state.turn + 1}-1`;
+    expect(selected?.event.id).toBe(renamed);
+    expect(first.result.state.pendingDecision).toEqual({ eventId: renamed, question: "相談に乗る？" });
     const next = await run(input({ state: first.result.state }));
     expect(next.result.state.eventHistory.filter((event) => event.id === collision.id)).toMatchObject([
-      { outcome: next.result.outcome, causeEventIds: [] },
+      { outcome: next.result.outcome, causeEventIds: [renamed] },
     ]);
+    const ids = next.result.state.eventHistory.map((e) => e.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("世界の出来事の候補がすべて文のUUIDで落ちても、世界の出来事なしでターンが最後まで進む", async () => {
+    const ai = new SpyAi(oneEvent({ description: "3f2a9c1e-8b4d-4e2a-9f1c-0a1b2c3d4e5f のことが気になる" }));
+    const { events, result } = await run(input({ ai, worldEvent: "always", timeSkip: "week" }));
+    expect(ai.calls.proposeEvents).toBe(1);
+    expect(events.some((e) => e.type === "event_selected")).toBe(false);
+    expect(events.some((e) => e.type === "narrative_delta")).toBe(true);
+    expect(result.elapsedDays).toBe(7);
+    expect(result.choices.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("次の選択肢の文言の末尾にある、行動の種類のタグを取り除く", async () => {
+    class TaggedAi extends SpyAi {
+      originals: string[] = [];
+      override async proposeChoices(i: Parameters<WorldLineAi["proposeChoices"]>[0]) {
+        const out = await super.proposeChoices(i);
+        this.originals = out.choices.map((c) => c.label);
+        return { choices: out.choices.map((c) => ({ ...c, label: `${c.label}（${c.intent.kind}）` })) };
+      }
+    }
+    const ai = new TaggedAi();
+    const { result } = await run(input({ ai }));
+    expect(result.choices.map((c) => c.label)).toEqual(ai.originals);
   });
 
   it("proposeEvents が AI_BUSY を投げたら、runTurn も AiError(AI_BUSY) で失敗する", async () => {
