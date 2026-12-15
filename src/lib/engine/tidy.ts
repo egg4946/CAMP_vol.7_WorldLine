@@ -1,0 +1,109 @@
+import { ACTION_EVENT_ID_PREFIX, type EventCandidate, type WorldEffect, type WorldState } from "./schema";
+
+/**
+ * 世界の出来事の候補を、検証（validateCandidate）の前にプログラムで整える（設計書 2026-12-15 AI出力の整形）。
+ *
+ * - 新しく定義するIDだけを、衝突したときに付け替える：出来事のID（ev-t{turn}-{n}）、add_fact の事実ID（fact-t{turn}-{n}）、
+ *   open_thread の伏線ID（th-t{turn}-{n}）。付け替え先を決める前に、衝突していない元のIDを予約する（後ろの有効なIDを奪わない）
+ * - 既存のIDを指す参照（reveal_fact・resolve_thread・causeEventIds・requiredKnowledge など）は書き換えない。
+ *   今の生成スキーマでは、同じ候補の中で新しい事実・伏線を参照する欄が無いので、定義側だけを付け替えても参照は壊れない
+ * - 集合として扱う欄の重複を除く。change_bond の characterIds（別々の2人）は触らない
+ *
+ * turn は、その出来事が属するターン番号。入力は変更しない（変える配列・オブジェクトだけを新しく作る）。
+ */
+export function tidyEventCandidates(state: WorldState, candidates: readonly EventCandidate[], turn: number): EventCandidate[] {
+  const history = new Set(state.eventHistory.map((e) => e.id));
+  const ids = renumber(
+    candidates.map((c) => c.id),
+    (id) => id.startsWith(ACTION_EVENT_ID_PREFIX) || history.has(id),
+    history,
+    `ev-t${turn}-`,
+  );
+  // 事実・伏線の付け替え先は、呼び出し全体で重ならないようにする
+  const assignedFacts = new Set<string>();
+  const assignedThreads = new Set<string>();
+  const existingFacts = new Set(state.facts.map((f) => f.id));
+  const existingThreads = new Set(state.threads.map((t) => t.id));
+
+  return candidates.map((c, i) => {
+    const effects = tidyEffects(c.effects, {
+      facts: { existing: existingFacts, assigned: assignedFacts, prefix: `fact-t${turn}-` },
+      threads: { existing: existingThreads, assigned: assignedThreads, prefix: `th-t${turn}-` },
+    });
+    return {
+      ...c,
+      id: ids[i],
+      causeEventIds: unique(c.causeEventIds),
+      relatedPersonaFactIds: unique(c.relatedPersonaFactIds),
+      involvedCharacterIds: unique(c.involvedCharacterIds),
+      effects,
+    };
+  });
+}
+
+type IdSpace = { existing: ReadonlySet<string>; assigned: Set<string>; prefix: string };
+
+/** 1つの候補の効果：新しい事実・伏線のIDの付け替え（予約の範囲はこの候補の中だけ）と、人物の集合の重複除去 */
+function tidyEffects(effects: readonly WorldEffect[], spaces: { facts: IdSpace; threads: IdSpace }): WorldEffect[] {
+  const factIds = renumberIn(
+    effects.flatMap((e) => (e.type === "add_fact" ? [e.fact.id] : [])),
+    spaces.facts,
+  );
+  const threadIds = renumberIn(
+    effects.flatMap((e) => (e.type === "open_thread" ? [e.thread.id] : [])),
+    spaces.threads,
+  );
+  let f = 0;
+  let t = 0;
+  return effects.map((e) => {
+    switch (e.type) {
+      case "add_fact": {
+        const id = factIds[f++];
+        return { ...e, fact: id === e.fact.id ? e.fact : { ...e.fact, id }, characterIds: unique(e.characterIds) };
+      }
+      case "open_thread": {
+        const id = threadIds[t++];
+        return id === e.thread.id ? e : { ...e, thread: { ...e.thread, id } };
+      }
+      case "reveal_fact":
+        return { ...e, characterIds: unique(e.characterIds) };
+      default:
+        return e;
+    }
+  });
+}
+
+function renumberIn(ids: readonly string[], space: IdSpace): string[] {
+  const out = renumber(ids, (id) => space.existing.has(id), new Set([...space.existing, ...space.assigned]), space.prefix);
+  ids.forEach((id, i) => {
+    if (out[i] !== id) space.assigned.add(out[i]);
+  });
+  return out;
+}
+
+/**
+ * ids のうち、衝突するもの（collides が true、またはそれより前に同じIDがある）だけを prefix{n} に付け替える。
+ * 先に衝突していない元のIDを予約してから、taken・予約済み・付けたIDに当たらない最初の番号を選ぶ。
+ */
+function renumber(ids: readonly string[], collides: (id: string) => boolean, taken: ReadonlySet<string>, prefix: string): string[] {
+  const kept = new Set<string>();
+  const keep = ids.map((id) => {
+    if (collides(id) || kept.has(id)) return false;
+    kept.add(id);
+    return true;
+  });
+  const used = new Set([...taken, ...kept]);
+  let n = 1;
+  return ids.map((id, i) => {
+    if (keep[i]) return id;
+    while (used.has(`${prefix}${n}`)) n++;
+    const next = `${prefix}${n}`;
+    used.add(next);
+    return next;
+  });
+}
+
+/** 最初に出た順を保って重複を除く */
+function unique<T>(items: readonly T[]): T[] {
+  return [...new Set(items)];
+}

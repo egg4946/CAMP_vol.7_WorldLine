@@ -9,3 +9,4 @@ export * from "./time";
 export * from "./world-events";
 export * from "./action-schema";
 export * from "./initial-world-schema";
+export * from "./tidy";
