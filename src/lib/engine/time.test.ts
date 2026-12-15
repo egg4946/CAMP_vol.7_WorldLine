@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { sampleState } from "./fixtures";
 import { WorldState } from "./schema";
-import { addDays, advanceTime, skipDays } from "./time";
+import { addDays, advanceTime, describeElapsed, skipDays } from "./time";
 
 /** 状態の数値をすべて並べる（主人公の数値・信頼・親しさ） */
 function numbers(state: WorldState): number[] {
@@ -106,5 +106,23 @@ describe("advanceTime", () => {
     const s = withAll(0);
     advanceTime(s, 30);
     expect(s.protagonist.stats.stamina).toBe(0);
+  });
+});
+
+describe("describeElapsed", () => {
+  it("実際に進んだ日数を、描写にそのまま使える言葉にする（上位2つの単位まで。残りがあれば「約」）", () => {
+    const cases: [number, string][] = [
+      [0, "時間はほとんど進んでいない"],
+      [-1, "時間はほとんど進んでいない"],
+      [0.25, "6時間"],
+      [1, "1日"],
+      [2.25, "2日と6時間"],
+      [7, "1週間"],
+      [9, "1週間と2日"],
+      [30, "1か月"],
+      [365, "1年"],
+      [400, "約1年と1か月"],
+    ];
+    for (const [days, text] of cases) expect(describeElapsed(days), String(days)).toBe(text);
   });
 });

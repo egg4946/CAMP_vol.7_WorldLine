@@ -71,3 +71,31 @@ export function advanceTime(state: WorldState, days: number): WorldState {
   }
   return next;
 }
+
+/** 経過を表す単位（大きい順。1か月は30日、1年は365日として数える） */
+const ELAPSED_UNITS: [hours: number, label: string][] = [
+  [365 * 24, "年"],
+  [30 * 24, "か月"],
+  [7 * 24, "週間"],
+  [24, "日"],
+  [1, "時間"],
+];
+
+/**
+ * 実際に進んだ日数を、描写にそのまま書ける言葉にする（例：2.25 →「2日と6時間」）。
+ * AIに日数の数字を渡すと換算を誤る（「一日一万二千三百時間」など）ため、プログラムが言葉にしてから渡す。
+ * 0でない上位2つの単位までを書き、それより細かい残りがあれば先頭に「約」を付ける。
+ */
+export function describeElapsed(days: number): string {
+  let rest = Math.round(days * 24);
+  if (rest <= 0) return "時間はほとんど進んでいない";
+  const parts: string[] = [];
+  for (const [hours, label] of ELAPSED_UNITS) {
+    const count = Math.floor(rest / hours);
+    if (count === 0) continue;
+    if (parts.length === 2) return `約${parts.join("と")}`;
+    parts.push(`${count}${label}`);
+    rest -= count * hours;
+  }
+  return parts.join("と");
+}
