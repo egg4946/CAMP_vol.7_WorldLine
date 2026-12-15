@@ -247,6 +247,7 @@ const WORLD_SETUP_SYSTEM = `あなたは「WorldLine」の世界線の設計係�
 - rules：premise の具体的な限界・代償・条件を1〜6件（回数・時間・範囲・誰が知っているか など）。物語の途中で変えられないので、遊びの幅を残す
 - questions：premise が起きたとき、本人がどう動くかを聞く質問を1〜3問。選択肢は2〜5個。自由入力を許すなら allowFreeText=true。答えは主人公の人物像になる
 - 異世界転生や社会全体の大事件にしない。本人の生活の中で起きることにする
+- title・rules で、premise の言葉（能力や出来事の呼び方）を別の言葉に言い換えない（例：「心の声」を「心音」にしない）
 - 日本語`;
 
 export function buildWorldSetupPrompt(input: { persona: UserPersona; premise: string }): Prompt {
@@ -259,10 +260,12 @@ export function buildWorldSetupPrompt(input: { persona: UserPersona; premise: st
 const INITIAL_WORLD_SYSTEM = `あなたは「WorldLine」の世界の作り手。確定したルールの世界線で、主人公（現実のユーザー）の最初の状態・導入文・最初の選択肢を作る。
 ${ACTION_KINDS}
 - protagonist：出来事の直後の主人公（職業・所持金（扱わないなら null）・能力・今の目標）
+- protagonist.abilities の能力の名前は premise の言葉を使う。別の言葉に言い換えない（例：「心の声」を「心音」にしない）
 - people（身近な人）は、すでに登場人物としている。characters には入れない
 - characters：身近な人以外の人物を必ず1〜5人（0人にしない）。ID は npc-1 から順に重複なく。各人物は自分の目的（goals）を持つ
 - facts：世界の事実（秘密を含む）を最大10件。ID は fact-1 から順。knownByProtagonist は主人公が知っているか。人物の knownFactIds は、その人が知っている事実のID
 - openingNarrative：導入文。400〜600字、主人公を「あなた」とする二人称。出来事が起きた朝から始め、選択肢は書かない。世界の法則（rules）を守る
+- openingNarrative の地の文は常体（だ・である）。主人公を指すときは必ず「あなた」（「私」「僕」にしない）。台詞の中の一人称や敬語は自由
 - choices：最初の選択肢を3件。persona_aligned と unexpected を必ず1件以上ずつ含める。intent の相手は people の id か、作った npc-… の ID
 - talk・reveal・help・confront は相手が必須。reveal は、knownByProtagonist が true の事実の ID も必須。相手のいない行動は use_ability・work・rest・other にする（label と intent を一致させる）
 - 日本語`;
