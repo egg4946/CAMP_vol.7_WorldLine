@@ -173,7 +173,7 @@ describe("MockWorldLineAi は AI出力の契約を満たす", () => {
       after: state,
       action: { intent: action.intent, outcome: { level: "partial", chance: 0.5, effects: [] } },
       worldEvent: event,
-      worldEventWithoutProtagonist: seed.withoutProtagonist,
+      worldEventScene: { at: state.currentDate, withoutProtagonist: seed.withoutProtagonist },
       elapsedDays: 7,
       choiceTaken: { type: "free_text", text: "様子を見る" },
       respondedDecision: { eventId: "ev-2", question: "能力のことを話す？" },

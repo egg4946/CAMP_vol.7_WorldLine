@@ -45,7 +45,7 @@ function narration(overrides: Partial<NarrateTurnInput> = {}): NarrateTurnInput 
     after,
     action: { intent: action.intent, outcome: { level: "success", chance: 0.6, effects: [] } },
     worldEvent: null,
-    worldEventWithoutProtagonist: false,
+    worldEventScene: null,
     elapsedDays: 7,
     choiceTaken: { type: "choice", choiceId: "c-1", label: "友人Aと話す" },
     respondedDecision: null,
@@ -243,11 +243,38 @@ describe("buildNarrationPrompt", () => {
 
   it("世界の出来事が主人公のいない場面かは、プログラムが決めた印をそのまま渡す（本文から推測させない）", () => {
     for (const without of [true, false]) {
-      const p = buildNarrationPrompt(narration({ worldEvent: worldEvent(), worldEventWithoutProtagonist: without }));
+      const p = buildNarrationPrompt(narration({ worldEvent: worldEvent(), worldEventScene: { at: "2026-12-06T12:00:00+09:00", withoutProtagonist: without } }));
       const world = jsonOf(p.user) as { worldEvent: Record<string, unknown> };
       expect(world.worldEvent.withoutProtagonist).toBe(without);
     }
     expect(buildNarrationPrompt(narration()).system).toContain("worldEvent.withoutProtagonist");
+  });
+
+  it("世界の出来事の場面の日時は、ターンの終わりではなく出来事が起きた日時（決断の無い出来事のあとも時間が進むため）", () => {
+    const before = sampleState();
+    before.currentDate = "2026-12-05T09:00:00+09:00";
+    const after = sampleState();
+    after.currentDate = "2027-12-05T09:00:00+09:00";
+    const at = "2027-01-10T13:00:00+09:00";
+    const p = buildNarrationPrompt(
+      narration({ before, after, elapsedDays: 365, worldEvent: worldEvent(), worldEventScene: { at, withoutProtagonist: false } }),
+    );
+    const world = jsonOf(p.user) as { time: unknown; worldEvent: Record<string, unknown> };
+    expect(world.worldEvent.time).toBe("1月10日の昼");
+    expect(world.time).toEqual({ action: "12月5日の朝", end: "12月5日の朝" });
+    expect(p.user).not.toContain(at);
+    expect(p.system).toContain("worldEvent.time");
+  });
+
+  it("打ち明けた事実は、打ち明けが成功した（reveal_fact の効果がある）ときだけ渡す。一部成功・失敗では null", () => {
+    const reveal = { kind: "reveal" as const, targetCharacterId: "npc-a", factId: "fact-ability", approach: "normal" as const, summary: "友人Aに能力の秘密を打ち明ける" };
+    const revealedFactOf = (outcome: NarrateTurnInput["action"]["outcome"]) =>
+      (jsonOf(buildNarrationPrompt(narration({ action: { intent: reveal, outcome } })).user) as { action: { revealedFact: unknown } }).action.revealedFact;
+    expect(
+      revealedFactOf({ level: "success", chance: 0.5, effects: [{ type: "reveal_fact", factId: "fact-ability", characterIds: ["npc-a"] }] }),
+    ).toBe("主人公は時間を止められる");
+    expect(revealedFactOf({ level: "partial", chance: 0.5, effects: [] })).toBeNull();
+    expect(revealedFactOf({ level: "failure", chance: 0.5, effects: [] })).toBeNull();
   });
 
   it("履歴が空なら、これまでの出来事は空", () => {

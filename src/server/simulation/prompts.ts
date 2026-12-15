@@ -125,7 +125,7 @@ function relationLabel(c: Character, persona: UserPersona): string | null {
 const NARRATION_SYSTEM = `あなたは「WorldLine」の語り手。プログラムが確定した1ターンを、主人公を「あなた」とする二人称の物語にする。
 - 順に描く：行動とその結果（action.level のとおり。書き換えない）→ 時間の経過（elapsed）→ 世界の出来事（worldEvent があれば）
 - 時間の経過は elapsed の言葉のまま書く。日数や時間を計算し直さない
-- time.action は行動をした日時、time.end はこのターンの最後の場面の日時。季節や時間帯の描写に使い、time.end の時間帯を行動の場面に当てはめない。日付どうしで経過を計算しない
+- 日時：行動の場面は time.action、世界の出来事の場面は worldEvent.time、このターンが終わった時点は time.end。季節や時間帯は、その場面の日時に合わせ、別の場面の日時を当てはめない。日付どうしで経過を計算しない
 - 新しい出来事や設定を足さない
 - worldEvent.withoutProtagonist が true なら、主人公のいない場面として描く（主人公はまだ知らない）
 - recentEvents はこれまでに起きたこと（古い順）。もう一度起きたように描き直さない
@@ -154,13 +154,15 @@ function narrationHistoryEntry(e: EventRecord) {
 }
 
 export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): Prompt {
-  const { persona, before, after, action, worldEvent, worldEventWithoutProtagonist, elapsedDays, choiceTaken, respondedDecision } = input;
+  const { persona, before, after, action, worldEvent, worldEventScene, elapsedDays, choiceTaken, respondedDecision } = input;
   const involved = new Set<string>([
     ...(action.intent.targetCharacterId ? [action.intent.targetCharacterId] : []),
     ...(worldEvent?.involvedCharacterIds ?? []),
   ]);
   const beforeTrust = new Map(before.characters.map((c) => [c.id, c.trust]));
-  const revealed = action.intent.factId ? after.facts.find((f) => f.id === action.intent.factId && f.knownByProtagonist) : undefined;
+  // 打ち明けた事実は、打ち明けが成功した（エンジンが reveal_fact を適用した）ときだけ渡す。一部成功・失敗では相手に伝わっていない
+  const revealedFactId = action.outcome.effects.some((e) => e.type === "reveal_fact" && e.factId === action.intent.factId) ? action.intent.factId : null;
+  const revealed = revealedFactId ? after.facts.find((f) => f.id === revealedFactId && f.knownByProtagonist) : undefined;
   const user = JSON.stringify({
     premise: after.premise,
     rules: after.rules.map((r) => r.description),
@@ -179,7 +181,8 @@ export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): P
     ...(respondedDecision ? { respondedDecision: { question: respondedDecision.question } } : {}),
     // 経過は実際に進んだ日数を言葉にして渡す（日数の数字や開始・終了の日時は渡さない。AIが換算を誤るため）
     elapsed: describeElapsed(elapsedDays),
-    // 日時は言葉で、どの場面の日時かを分けて渡す（ISO の日時を渡すと、AIが日付どうしで経過を計算し直すため）
+    // 日時は言葉で、どの場面の日時かを分けて渡す（ISO の日時を渡すと、AIが日付どうしで経過を計算し直すため）。
+    // 世界の出来事の日時は worldEvent.time（決断の無い出来事のあとも時間は進むので、ターンの終わりとは違う）
     time: { action: describeGameTime(before.currentDate), end: describeGameTime(after.currentDate) },
     // 数値は増減の向きだけ。変化が0の項目は渡さない（渡すと「〜への影響はまだない」と書かれるため）
     statChanges: (Object.keys(after.protagonist.stats) as Stat[])
@@ -196,7 +199,14 @@ export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): P
     recentEvents: before.eventHistory.slice(-NARRATION_RECENT_EVENTS).map(narrationHistoryEntry),
     // 世界の出来事は、プレイヤーに見せる文（タイトルと要約）だけを渡す（効果の中身は渡さない。設計書 11章）。
     // 主人公のいない場面かは、本文から推測させずにプログラムが決めた印を渡す
-    worldEvent: worldEvent ? { title: worldEvent.title, summary: worldEvent.description, withoutProtagonist: worldEventWithoutProtagonist } : null,
+    worldEvent: worldEvent
+      ? {
+          title: worldEvent.title,
+          summary: worldEvent.description,
+          time: worldEventScene ? describeGameTime(worldEventScene.at) : null,
+          withoutProtagonist: worldEventScene?.withoutProtagonist ?? false,
+        }
+      : null,
   });
   const system = respondedDecision ? NARRATION_SYSTEM + NARRATION_DECISION_RULE : NARRATION_SYSTEM;
   return { system, user: `# このターンに確定したこと\n${user}\n\n物語として描写してください。` };
