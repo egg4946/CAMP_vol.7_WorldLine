@@ -129,13 +129,26 @@ function unique<T>(items: readonly T[]): T[] {
 }
 
 /**
+ * 段落の区切り：空行（LF と CRLF。空白だけの行や、続く空行もまとめて1つの区切り）。
+ * 保存の前の整形（collapseRepeatedParagraphs）と、画面の段落分け（splitParagraphs）で同じものを使う。
+ * 段落の頭の字下げ（全角の空白）は区切りに含めず、段落の側に残す。
+ */
+const PARAGRAPH_BREAK = /\r?\n(?:[ \t\u3000]*\r?\n)+/;
+
+/** 本文を段落に分ける（空の段落は除く。段落の中の改行と頭の字下げはそのまま） */
+export function splitParagraphs(text: string): string[] {
+  return text.split(PARAGRAPH_BREAK).filter((p) => p.trim() !== "");
+}
+
+/**
  * 完全に同じ段落（前後の空白は除いて比べる）が続いていれば、最初の1つだけを残す（設計書 2026-12-15 描写の質）。
  * 9Bが導入文の最後の段落を3回続けて出したため。離れた位置の繰り返しや、少しでも違う段落には触れない。
- * 段落の区切り（空行）や末尾の改行は、取り除いた段落の前の区切り以外そのまま保つ。
+ * 重複が無ければ元の文字列のまま。取り除くときは、その段落と直前の区切りを一緒に取り除く
+ * （取り除いた段落の後ろに付いていた空白や改行も消える。AIの導入文は前後を trim してから届くので、末尾の改行は元から無い）。
  */
 export function collapseRepeatedParagraphs(text: string): string {
-  // 偶数番目が段落、奇数番目がその前の区切り（split の括弧で区切りも残す）。改行は LF と CRLF の両方を扱う
-  const parts = text.split(/(\r?\n[ \t　]*\r?\n\s*)/);
+  // 偶数番目が段落、奇数番目がその前の区切り（split の括弧で区切りも残す）
+  const parts = text.split(new RegExp(`(${PARAGRAPH_BREAK.source})`));
   const kept = [parts[0]];
   let previous = parts[0].trim();
   for (let i = 2; i < parts.length; i += 2) {

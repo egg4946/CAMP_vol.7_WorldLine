@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { applyEffects } from "./apply";
 import { candidate, samplePersona, sampleState } from "./fixtures";
 import type { ActionKind, Choice, WorldEffect } from "./schema";
-import { collapseRepeatedParagraphs, tidyChoiceLabels, tidyEventCandidates } from "./tidy";
+import { collapseRepeatedParagraphs, splitParagraphs, tidyChoiceLabels, tidyEventCandidates } from "./tidy";
 import { validateCandidate } from "./validate";
 
 const threadIds = (effects: WorldEffect[]) => effects.map((e) => (e.type === "open_thread" ? e.thread.id : null));
@@ -197,5 +197,17 @@ describe("collapseRepeatedParagraphs", () => {
 
   it("前後の空白だけが違う段落も、同じ段落として1つにする", () => {
     expect(collapseRepeatedParagraphs("A。\n\nB。\n\n B。 ")).toBe("A。\n\nB。");
+  });
+});
+
+describe("splitParagraphs", () => {
+  it("空行で段落に分ける（LF・CRLF・空白だけの行・続く空行を同じ区切りとして扱う。collapseRepeatedParagraphs と同じ区切り）", () => {
+    expect(splitParagraphs("A。\n\nB。")).toEqual(["A。", "B。"]);
+    expect(splitParagraphs("A。\r\n\r\nB。")).toEqual(["A。", "B。"]);
+    expect(splitParagraphs("A。\n \u3000\nB。\n\n\n\nC。")).toEqual(["A。", "B。", "C。"]);
+  });
+
+  it("段落の中の改行と、段落の頭の字下げ（全角の空白）はそのまま。空の段落は除く", () => {
+    expect(splitParagraphs("\n\nA。\n「台詞」\n\n\u3000B。\n\n")).toEqual(["A。\n「台詞」", "\u3000B。"]);
   });
 });
