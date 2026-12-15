@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { appendEvent, applyEffects, applyEvent } from "./apply";
 import { candidate, samplePersona, sampleState } from "./fixtures";
-import { SimulationOutput, WorldState, type EventCategory, type WorldEffect } from "./schema";
+import { SimulationOutput, WorldState, type EventCandidate, type EventCategory, type WorldEffect } from "./schema";
 import { computeScores, scoreCandidate, seededRng, selectEvent } from "./scoring";
 import { validateCandidate } from "./validate";
 
@@ -108,6 +108,24 @@ describe("validateCandidate：IDの重複（同じ候補の中も含む）", () 
         ],
       }),
     ).toEqual([]);
+  });
+});
+
+describe("validateCandidate：プレイヤーに見える文に内部のID（UUID）が混ざった候補（INTERNAL_ID_IN_TEXT）", () => {
+  const uuid = "3f2a9c1e-8b4d-4e2a-9f1c-0a1b2c3d4e5f";
+  const codes = (overrides: Partial<EventCandidate>) =>
+    validateCandidate(sampleState(), samplePersona(), candidate(overrides)).map((i) => i.code);
+
+  it("タイトル・要約・決断の問いのどれかに標準のハイフン付きUUIDがあれば落とす（大文字も）", () => {
+    expect(codes({ description: `${uuid} のことが気になる` })).toContain("INTERNAL_ID_IN_TEXT");
+    expect(codes({ title: `秘密 ${uuid.toUpperCase()}` })).toContain("INTERNAL_ID_IN_TEXT");
+    expect(codes({ decisionQuestion: `${uuid} を話す？` })).toContain("INTERNAL_ID_IN_TEXT");
+  });
+
+  it("ハイフンの無い32桁・ふつうのID・文以外の欄のUUIDは対象外", () => {
+    expect(codes({ description: "3f2a9c1e8b4d4e2a9f1c0a1b2c3d4e5f と fact-ability" })).not.toContain("INTERNAL_ID_IN_TEXT");
+    expect(codes({ relatedPersonaFactIds: [uuid] })).not.toContain("INTERNAL_ID_IN_TEXT");
+    expect(codes({ requiresPlayerDecision: false, decisionQuestion: null })).not.toContain("INTERNAL_ID_IN_TEXT");
   });
 });
 
