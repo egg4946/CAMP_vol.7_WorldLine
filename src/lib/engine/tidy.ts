@@ -1,4 +1,4 @@
-import { ACTION_EVENT_ID_PREFIX, type EventCandidate, type WorldEffect, type WorldState } from "./schema";
+import { ACTION_EVENT_ID_PREFIX, type Choice, type EventCandidate, type WorldEffect, type WorldState } from "./schema";
 
 /**
  * 世界の出来事の候補を、検証（validateCandidate）の前にプログラムで整える（設計書 2026-12-15 AI出力の整形）。
@@ -101,6 +101,26 @@ function renumber(ids: readonly string[], collides: (id: string) => boolean, tak
     used.add(next);
     return next;
   });
+}
+
+/**
+ * 選択肢の文言の末尾にある、その選択肢の行動の種類のタグ（「（talk）」「(rest)」など）を取り除く。
+ * 種類と違うタグ・末尾でないタグは残す。取り除くと空になる、またはほかの選択肢の文言（取り除いた後・元のどちらでも）と
+ * 重なるものは、重なった全部を元の文言に戻す（並び順に依存させない）。入力は変更しない。
+ */
+export function tidyChoiceLabels(choices: readonly Choice[]): Choice[] {
+  const stripped = choices.map((c) => stripKindTag(c.label, c.intent.kind));
+  return choices.map((c, i) => {
+    const label = stripped[i];
+    if (label === c.label) return c;
+    const clashes = label === "" || choices.some((other, j) => j !== i && (stripped[j] === label || other.label === label));
+    return clashes ? c : { ...c, label };
+  });
+}
+
+/** 行動の種類は英小文字と _ だけなので、そのまま正規表現に入れてよい */
+function stripKindTag(label: string, kind: string): string {
+  return label.replace(new RegExp(`\\s*[（(]\\s*${kind}\\s*[）)]\\s*$`, "i"), "").trim();
 }
 
 /** 最初に出た順を保って重複を除く */

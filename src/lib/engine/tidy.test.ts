@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { applyEffects } from "./apply";
 import { candidate, samplePersona, sampleState } from "./fixtures";
-import type { WorldEffect } from "./schema";
-import { tidyEventCandidates } from "./tidy";
+import type { ActionKind, Choice, WorldEffect } from "./schema";
+import { tidyChoiceLabels, tidyEventCandidates } from "./tidy";
 import { validateCandidate } from "./validate";
 
 const threadIds = (effects: WorldEffect[]) => effects.map((e) => (e.type === "open_thread" ? e.thread.id : null));
@@ -131,6 +131,47 @@ describe("tidyEventCandidates", () => {
     });
     const before = structuredClone(c);
     tidyEventCandidates(sampleState(), [c], 3);
+    expect(c).toEqual(before);
+  });
+});
+
+describe("tidyChoiceLabels", () => {
+  const ch = (id: string, label: string, kind: ActionKind = "talk"): Choice => ({
+    id,
+    label,
+    kind: "persona_aligned",
+    intent: { kind, targetCharacterId: null, factId: null, approach: "normal", summary: "s" },
+  });
+  const labels = (choices: Choice[]) => tidyChoiceLabels(choices).map((c) => c.label);
+
+  it("末尾の、種類と一致するタグを取り除く（全角・半角・大文字）", () => {
+    expect(labels([ch("a", "友人Aに話しかける（talk）"), ch("b", "休む (Rest)", "rest")])).toEqual(["友人Aに話しかける", "休む"]);
+  });
+
+  it("種類と違うタグ・末尾でないタグは残す", () => {
+    expect(labels([ch("a", "話す（rest）"), ch("b", "（talk）で話す")])).toEqual(["話す（rest）", "（talk）で話す"]);
+  });
+
+  it("取り除くと空になるなら元のまま", () => {
+    expect(labels([ch("a", "（talk）")])).toEqual(["（talk）"]);
+  });
+
+  it("取り除いた結果が重なるものは、重なった全部を元に戻す（並び順を入れ替えても同じ）", () => {
+    const a = ch("a", "話す（talk）");
+    const b = ch("b", "話す (talk)");
+    expect(labels([a, b])).toEqual(["話す（talk）", "話す (talk)"]);
+    expect(labels([b, a])).toEqual(["話す (talk)", "話す（talk）"]);
+  });
+
+  it("取り除いた結果が、ほかの選択肢の元の文言と重なるなら元に戻す", () => {
+    expect(labels([ch("a", "話す"), ch("b", "話す（talk）")])).toEqual(["話す", "話す（talk）"]);
+    expect(labels([ch("b", "話す（talk）"), ch("a", "話す")])).toEqual(["話す（talk）", "話す"]);
+  });
+
+  it("文言以外は変えず、入力を変更しない", () => {
+    const c = ch("a", "話す（talk）");
+    const before = structuredClone(c);
+    expect(tidyChoiceLabels([c])).toEqual([{ ...before, label: "話す" }]);
     expect(c).toEqual(before);
   });
 });
