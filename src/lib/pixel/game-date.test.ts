@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatGameDate, formatGameDay, gameHour } from "./game-date";
+import { describeGameTime, formatGameDate, formatGameDay, gameHour } from "./game-date";
 
 describe("gameHour は文字どおりの時刻を返す", () => {
   it("タイムゾーンの付いた日時でも、書かれている時刻を返す", () => {
@@ -33,5 +33,24 @@ describe("formatGameDate", () => {
 describe("formatGameDay", () => {
   it("年を含む日付の部分だけ（時刻を除く）", () => {
     expect(formatGameDay("2026-12-08T18:40:00+09:00")).toBe("2026年12月8日（火）");
+  });
+});
+
+describe("describeGameTime", () => {
+  it("描写に渡す「12月5日の朝」の形（年・曜日・時刻の数字は入れない。時間帯の境目は場面の絵の夜 19〜4時と合わせる）", () => {
+    const cases: [string, string][] = [
+      ["2026-12-05T05:00:00+09:00", "12月5日の朝"],
+      ["2026-12-05T09:59:00+09:00", "12月5日の朝"],
+      ["2026-12-05T10:00:00+09:00", "12月5日の昼"],
+      ["2026-12-05T16:00:00+09:00", "12月5日の夕方"],
+      ["2026-12-05T19:00:00+09:00", "12月5日の夜"],
+      ["2026-12-05T23:00:00+09:00", "12月5日の深夜"],
+      ["2027-01-06T04:59:00+09:00", "1月6日の深夜"],
+    ];
+    for (const [iso, text] of cases) expect(describeGameTime(iso), iso).toBe(text);
+  });
+
+  it("形の違う文字は null", () => {
+    expect(describeGameTime("ある日")).toBeNull();
   });
 });

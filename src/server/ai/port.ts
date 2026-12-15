@@ -51,6 +51,8 @@ export type NarrateTurnInput = {
   action: { intent: ActionIntent; outcome: ActionOutcome };
   /** このターンに起きた世界の出来事（無ければ null） */
   worldEvent: EventCandidate | null;
+  /** worldEvent が主人公のいない場面か（プログラムが決めたタネの withoutProtagonist。worldEvent が無ければ false） */
+  worldEventWithoutProtagonist: boolean;
   /** 実際に経過した日数 */
   elapsedDays: number;
   choiceTaken: ChoiceTakenValue;

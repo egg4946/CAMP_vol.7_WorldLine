@@ -183,6 +183,25 @@ describe("runTurn", () => {
     }
   });
 
+  it("narrateTurn には、採用した世界の出来事が主人公のいない場面か（タネの withoutProtagonist）を渡す。出来事が無ければ false", async () => {
+    const seen = new Set<boolean>();
+    for (let seed = 0; seed < 40; seed++) {
+      const ai = new SpyAi();
+      await run(input({ ai, worldEvent: "always", timeSkip: "month", rng: seededRng(seed) }));
+      const narrate = ai.narrateInputs[0];
+      if (!narrate.worldEvent) {
+        expect(narrate.worldEventWithoutProtagonist).toBe(false);
+        continue;
+      }
+      expect(narrate.worldEventWithoutProtagonist).toBe(ai.eventInputs[0].seed.withoutProtagonist);
+      seen.add(narrate.worldEventWithoutProtagonist);
+    }
+    expect([...seen].sort()).toEqual([false, true]);
+    const never = new SpyAi();
+    await run(input({ ai: never, worldEvent: "never" }));
+    expect(never.narrateInputs[0].worldEventWithoutProtagonist).toBe(false);
+  });
+
   it("proposeEvents に渡す状態の日付と at は、開始日ではなく出来事の日", async () => {
     let checked = 0;
     for (let seed = 0; seed < 10; seed++) {

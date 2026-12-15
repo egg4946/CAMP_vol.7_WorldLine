@@ -7,8 +7,9 @@
 import { STAT_LABELS } from "@/lib/copy";
 import { RELATION_LABELS } from "@/lib/engine/relations";
 import { charactersFromPeople } from "@/lib/engine/relations";
-import type { Character, OutcomeLevel, Stat, UserPersona, WorldRule, WorldState } from "@/lib/engine/schema";
+import type { Character, EventRecord, OutcomeLevel, Stat, UserPersona, WorldRule, WorldState } from "@/lib/engine/schema";
 import { describeElapsed } from "@/lib/engine/time";
+import { describeGameTime } from "@/lib/pixel/game-date";
 import type { Prompt } from "@/server/ai/gateway";
 import type { NarrateTurnInput, ProposeEventsInput } from "@/server/ai/port";
 
@@ -124,9 +125,12 @@ function relationLabel(c: Character, persona: UserPersona): string | null {
 const NARRATION_SYSTEM = `あなたは「WorldLine」の語り手。プログラムが確定した1ターンを、主人公を「あなた」とする二人称の物語にする。
 - 順に描く：行動とその結果（action.level のとおり。書き換えない）→ 時間の経過（elapsed）→ 世界の出来事（worldEvent があれば）
 - 時間の経過は elapsed の言葉のまま書く。日数や時間を計算し直さない
+- time.action は行動をした日時、time.end はこのターンの最後の場面の日時。季節や時間帯の描写に使い、time.end の時間帯を行動の場面に当てはめない。日付どうしで経過を計算しない
 - 新しい出来事や設定を足さない
-- worldEvent が主人公のいない場面なら、そのように描く（主人公はまだ知らない）
-- recentEvents はこれまでに起きた出来事。もう一度起きたように描き直さない。主人公のいない場面だったものを、主人公が知っていたことにしない
+- worldEvent.withoutProtagonist が true なら、主人公のいない場面として描く（主人公はまだ知らない）
+- recentEvents はこれまでに起きたこと（古い順）。もう一度起きたように描き直さない
+- recentEvents の kind が action のものは主人公がした行動。levelLabel（成否）のとおりに扱い、失敗した行動を成し遂げたことにしない
+- recentEvents の kind が world_event のものは、主人公が知っているか分からない。それを根拠に、主人公が思い出す・知っている描写にしない
 - premise の出来事は導入ですでに描いた。それが起きた瞬間を描き直さない
 - 能力は protagonist.abilities の呼び方のまま書く（言い換えない）
 - statChanges・trustChanges は、このターン全体（行動・時間の経過・出来事）での増減の向き。すべてを行動の結果として語らず、数字でなく様子で表す
@@ -142,8 +146,15 @@ function direction(change: number): string {
   return change > 0 ? "上がった" : "下がった";
 }
 
+/** 描写に渡す履歴の1件。行動の記録（outcome あり）は成否つき、世界の出来事はタイトルと要約だけ（行動の記録のタイトルは要約と同じ） */
+function narrationHistoryEntry(e: EventRecord) {
+  return e.outcome === null
+    ? { kind: "world_event" as const, title: e.title, summary: e.summary }
+    : { kind: "action" as const, summary: e.summary, level: e.outcome, levelLabel: LEVEL_LABELS[e.outcome] };
+}
+
 export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): Prompt {
-  const { persona, before, after, action, worldEvent, elapsedDays, choiceTaken, respondedDecision } = input;
+  const { persona, before, after, action, worldEvent, worldEventWithoutProtagonist, elapsedDays, choiceTaken, respondedDecision } = input;
   const involved = new Set<string>([
     ...(action.intent.targetCharacterId ? [action.intent.targetCharacterId] : []),
     ...(worldEvent?.involvedCharacterIds ?? []),
@@ -168,6 +179,8 @@ export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): P
     ...(respondedDecision ? { respondedDecision: { question: respondedDecision.question } } : {}),
     // 経過は実際に進んだ日数を言葉にして渡す（日数の数字や開始・終了の日時は渡さない。AIが換算を誤るため）
     elapsed: describeElapsed(elapsedDays),
+    // 日時は言葉で、どの場面の日時かを分けて渡す（ISO の日時を渡すと、AIが日付どうしで経過を計算し直すため）
+    time: { action: describeGameTime(before.currentDate), end: describeGameTime(after.currentDate) },
     // 数値は増減の向きだけ。変化が0の項目は渡さない（渡すと「〜への影響はまだない」と書かれるため）
     statChanges: (Object.keys(after.protagonist.stats) as Stat[])
       .map((stat) => ({ name: STAT_LABELS[stat], change: after.protagonist.stats[stat] - before.protagonist.stats[stat] }))
@@ -178,10 +191,12 @@ export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): P
       .map((c) => ({ name: c.name, change: c.trust - (beforeTrust.get(c.id) ?? c.trust) }))
       .filter((c) => c.change !== 0)
       .map(({ name, change }) => ({ name, direction: direction(change) })),
-    // これまでの出来事は、ターン前の履歴の公開済みの文だけ（after には今回の行動・出来事が混ざる）
-    recentEvents: before.eventHistory.slice(-NARRATION_RECENT_EVENTS).map(({ title, summary }) => ({ title, summary })),
-    // 世界の出来事は、プレイヤーに見せる文（タイトルと要約）だけを渡す（効果の中身は渡さない。設計書 11章）
-    worldEvent: worldEvent ? { title: worldEvent.title, summary: worldEvent.description } : null,
+    // これまでの出来事は、ターン前の履歴の公開済みの文だけ（after には今回の行動・出来事が混ざる）。
+    // 行動は成否つきで渡す（行動の記録の文は成否に関わらず行動の要約なので、成否が無いと失敗した行動も起きたことになる）
+    recentEvents: before.eventHistory.slice(-NARRATION_RECENT_EVENTS).map(narrationHistoryEntry),
+    // 世界の出来事は、プレイヤーに見せる文（タイトルと要約）だけを渡す（効果の中身は渡さない。設計書 11章）。
+    // 主人公のいない場面かは、本文から推測させずにプログラムが決めた印を渡す
+    worldEvent: worldEvent ? { title: worldEvent.title, summary: worldEvent.description, withoutProtagonist: worldEventWithoutProtagonist } : null,
   });
   const system = respondedDecision ? NARRATION_SYSTEM + NARRATION_DECISION_RULE : NARRATION_SYSTEM;
   return { system, user: `# このターンに確定したこと\n${user}\n\n物語として描写してください。` };
