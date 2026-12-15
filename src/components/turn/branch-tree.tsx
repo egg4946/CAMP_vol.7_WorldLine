@@ -133,13 +133,15 @@ export function BranchTree({
                   type="button"
                   onClick={() => onOpen(n.id)}
                   className={cn(
-                    "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-muted/50",
+                    "flex w-full flex-wrap items-center gap-x-2 rounded px-2 py-1.5 text-left text-sm hover:bg-muted/50",
                     n.id === currentId && "bg-primary/10",
                   )}
                 >
+                  {/* 日付に年が入って長いので、説明は2段目にする（細い欄でも説明と印が切れないように） */}
                   <span className="w-14 shrink-0 font-dot">ターン{n.turn}</span>
                   <span className="shrink-0 text-xs text-muted-foreground">{point?.date}</span>
-                  <span className="min-w-0 flex-1 truncate">{point?.label}</span>
+                  <span className="basis-full" aria-hidden />
+                  <span className="min-w-0 flex-1 truncate pl-16">{point?.label}</span>
                   {n.id === currentId && <span className="shrink-0 font-dot text-xs text-primary">いま</span>}
                   {n.id === latestId && <span className="shrink-0 font-dot text-xs text-accent">最新</span>}
                 </button>

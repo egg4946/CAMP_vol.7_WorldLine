@@ -123,6 +123,8 @@ export class MockWorldLineAi implements WorldLineAi {
     }
     if (target === null && PERSONAL_KINDS.has(kind)) kind = "other";
     const knownFact = state.facts.find((f) => f.knownByProtagonist);
+    // 打ち明ける事実が無ければ、打ち明けるにはしない（相手と事実の両方が必須。buildActionIntentSchema）
+    if (kind === "reveal" && !knownFact) kind = "talk";
     const factId = kind === "reveal" && knownFact ? knownFact.id : null;
     const approach: ActionApproach = /慎重|そっと|こっそり/.test(text) ? "careful" : /思い切|大胆|堂々/.test(text) ? "bold" : "normal";
     const seconds = /(\d+)\s*秒/.exec(text);

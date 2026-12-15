@@ -144,6 +144,14 @@ describe("MockWorldLineAi は AI出力の契約を満たす", () => {
     expect(reveal.feasible).toBe(true);
   });
 
+  it("主人公が知っている事実が無いときの「打ち明ける」は、reveal にしない（buildInterpretationSchema を通る）", async () => {
+    const s = structuredClone(state);
+    s.facts = s.facts.map((f) => ({ ...f, knownByProtagonist: false }));
+    const out = await ai.interpretAction({ persona, state: s, text: "友人Aに能力のことを打ち明ける" });
+    buildInterpretationSchema(s).parse(out);
+    expect(out.intent.kind).not.toBe("reveal");
+  });
+
   it("ルールに反する自由入力（mock では「100秒止める」）は feasible=false", async () => {
     expect((await ai.interpretAction({ persona, state, text: "時間を100秒止める" })).feasible).toBe(false);
   });

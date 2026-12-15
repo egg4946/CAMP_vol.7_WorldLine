@@ -27,6 +27,13 @@ describe("buildActionIntentSchema", () => {
     expect(schema.safeParse(intent({ kind: "reveal", factId: "fact-secret" })).success).toBe(false);
   });
 
+  it("打ち明ける（reveal）は、相手と対象の事実が両方そろっていないと受け付けない（作り直しに回す）", () => {
+    const schema = buildActionIntentSchema(state());
+    expect(schema.safeParse(intent({ kind: "reveal", factId: "fact-ability" })).success).toBe(true);
+    expect(schema.safeParse(intent({ kind: "reveal", factId: null })).success).toBe(false);
+    expect(schema.safeParse(intent({ kind: "reveal", targetCharacterId: null, factId: "fact-ability" })).success).toBe(false);
+  });
+
   it("登場人物も知っている事実も無い状態でも作れて、null だけを受け付ける", () => {
     const s = sampleState();
     s.characters = [];
@@ -51,6 +58,11 @@ describe("buildChoicesOutputSchema", () => {
     expect(schema.safeParse({ choices: [choice("c-1"), choice("c-2", intent({ targetCharacterId: "ghost" }))] }).success).toBe(false);
     expect(schema.safeParse({ choices: [choice("c-1"), choice("c-1")] }).success).toBe(false);
   });
+
+  it("対象の事実の無い「打ち明ける」の選択肢は受け付けない", () => {
+    const schema = buildChoicesOutputSchema(state());
+    expect(schema.safeParse({ choices: [choice("c-1"), choice("c-2", intent({ kind: "reveal", factId: null }))] }).success).toBe(false);
+  });
 });
 
 describe("buildInterpretationSchema", () => {
@@ -58,5 +70,10 @@ describe("buildInterpretationSchema", () => {
     const out = buildInterpretationSchema(state()).parse({ intent: intent(), feasible: false });
     expect(ActionInterpretation.parse(out)).toEqual({ intent: intent(), feasible: false });
     expect(buildInterpretationSchema(state()).safeParse({ intent: intent({ targetCharacterId: "ghost" }), feasible: true }).success).toBe(false);
+  });
+
+  it("対象の事実の無い「打ち明ける」は受け付けない（成功しても相手に何も伝わらないため）", () => {
+    const schema = buildInterpretationSchema(state());
+    expect(schema.safeParse({ intent: intent({ kind: "reveal", factId: null }), feasible: true }).success).toBe(false);
   });
 });
