@@ -41,11 +41,11 @@
 - Produces: `tidyEventCandidates(state: WorldState, candidates: readonly EventCandidate[], turn: number): EventCandidate[]`
   - `turn` は、その出来事が属するターン番号（`runTurn` では `start.turn + 1`、`try:simulation` では `state.turn + 1`）
 
-ルール（この順で、候補ごとに）：
-1. 出来事のID：`action-` で始まる／`state.eventHistory` にある／同じ回でそれより前の候補が使った、のどれかなら `ev-t{turn}-{n}` に付け替える（`n` は1から、履歴と同じ回の使用済みに当たらない最初の番号）。それ以外はそのまま
-2. `add_fact.fact.id`：`state.facts` にある／同じ候補でそれより前の `add_fact` が使った、なら `fact-t{turn}-{n}` に付け替え。`open_thread.thread.id` も同様に `state.threads` と同じ候補の中で見て `th-t{turn}-{n}`。番号は呼び出し全体で共有の使用済み集合（state にあるID＋この呼び出しで付けたID）を見て、空いている最初の番号
+ルール：
+1. 出来事のID：`action-` で始まる／`state.eventHistory` にある／同じ回でそれより前の候補が使った、のどれかなら `ev-t{turn}-{n}` に付け替える。それ以外はそのまま。**付け替え先を決める前に、衝突していない元のIDを同じ回の全候補ぶん予約する**（候補が `action-t3`・`ev-t3-1` の順なら、先頭の付け替え先は `ev-t3-2`。後ろの有効な `ev-t3-1` を奪わない）。`n` は1から、履歴・予約済み・この回で付けたIDに当たらない最初の番号
+2. `add_fact.fact.id`：`state.facts` にある／同じ候補でそれより前の `add_fact` が使った、なら `fact-t{turn}-{n}` に付け替え。`open_thread.thread.id` も同様に `state.threads` と同じ候補の中で見て `th-t{turn}-{n}`。**付け替え先を決める前に、その候補の中の衝突していない元のIDを予約する**（予約の範囲は各候補の中だけ）。番号は、state にあるID・その候補の予約済み・この呼び出しで付けたIDに当たらない最初の番号
 3. 重複を除く（最初に出た順を保つ）：`involvedCharacterIds`・`causeEventIds`・`relatedPersonaFactIds`・`add_fact.characterIds`・`reveal_fact.characterIds`。`change_bond` は触らない
-4. 入力を変更しない（`structuredClone` してから直す）
+4. 入力を変更しない（候補全体を複製する必要はなく、変更する配列・オブジェクトだけを新しく作る）
 
 - [ ] **Step 1: 失敗するテストを書く**（`src/lib/engine/tidy.test.ts`、`sampleState`・`samplePersona`・`candidate` は `./fixtures`）
 
@@ -59,6 +59,15 @@ describe("tidyEventCandidates", () => {
     const s = sampleState(); // eventHistory に ev-1, ev-2
     const out = tidyEventCandidates(s, [candidate({ id: "action-t3" }), candidate({ id: "ev-2" }), candidate({ id: "ev-x" }), candidate({ id: "ev-x" })], 3);
     expect(out.map((c) => c.id)).toEqual(["ev-t3-1", "ev-t3-2", "ev-x", "ev-t3-3"]);
+  });
+  it("付け替え先を決める前に、衝突していない元のIDを予約する（後ろの有効なIDを奪わない）", () => {
+    const out = tidyEventCandidates(sampleState(), [candidate({ id: "action-t3" }), candidate({ id: "ev-t3-1" })], 3);
+    expect(out.map((c) => c.id)).toEqual(["ev-t3-2", "ev-t3-1"]);
+    const [c] = tidyEventCandidates(sampleState(), [candidate({ effects: [
+      { type: "open_thread", thread: { id: "th-1", description: "a" } },
+      { type: "open_thread", thread: { id: "th-t3-1", description: "b" } },
+    ] })], 3);
+    expect(c.effects.map((e) => e.type === "open_thread" && e.thread.id)).toEqual(["th-t3-2", "th-t3-1"]);
   });
   it("付け替え先が埋まっていれば番号を進める", () => {
     const s = sampleState();
@@ -203,9 +212,9 @@ describe("tidyChoiceLabels", () => {
   - 「世界の出来事の候補がすべてUUIDで落ちても、世界の出来事なしでターンが最後まで進む」：`SpyAi(async () => ({ candidates: [eventCandidate({ category: …タネ…, description: "3f2a9c1e-8b4d-4e2a-9f1c-0a1b2c3d4e5f が気になる" })] }))`、`worldEvent: "always"` → `event_selected` 無し、`result.elapsedDays` が7、`narrative_delta` があり、`result.choices` が2件以上
   - 「AIが予約ID（次の行動のID）を使った出来事は、付け替えて採用する」：**既存のテスト「世界の出来事が次の行動 ID を使っても、保留中の決断や重複した履歴を作らない」を、この設計で変わる振る舞いに合わせて書き直す**（設計どおりの仕様変更。テストの目的＝保留中の決断が予約IDを指さない・履歴のIDが重複しない、は保つ）：
     - 1ターン目：`event_selected` があり、その `id` は `action-` で始まらない。`pendingDecision.eventId` はその新しいID
-    - 2ターン目：履歴の `action-t{turn+2}` は1件だけで、その `outcome` は2ターン目の outcome。履歴のIDに重複が無い
+    - 2ターン目：履歴の `action-t{turn+2}` は1件だけで、その `outcome` は2ターン目の outcome、**その `causeEventIds` は付け替え後の出来事のID**（決断への応答が正しい出来事につながる。`turn.ts` の `applyAction` の `causeEventIds`）。履歴のIDに重複が無い
   - 「次の選択肢の文言の末尾のタグを取り除く」：`proposeChoices` を差し替えて `話しかける（talk）` を返させ、`result.choices[0].label` が `話しかける`
-- [ ] **Step 2: 失敗を確かめる** — Run: `npx vitest run src/server/simulation/turn.test.ts` / Expected: 新しいテストが FAIL
+- [ ] **Step 2: 失敗を確かめる** — Run: `npx vitest run src/server/simulation/turn.test.ts` / Expected: 予約IDのテストとタグのテストが FAIL。UUIDの完走テストは Task 3 の時点で通り得る（検証で落とす仕組みが Task 3 で入るため）ので、通っていてよい
 - [ ] **Step 3: `turn.ts`・`try-simulation.mts`・`world.ts` に組み込む**
 - [ ] **Step 4: 初期の世界のテストを足す** — `createInitialWorld` が `休む（rest）`（kind rest）を返すとき、保存・返却される最初の選択肢の文言が `休む`。既存のテストファイルの書き方（mock の差し替え方）に合わせる
 - [ ] **Step 5: 通ることを確かめる** — Run: `npm run typecheck && npm run lint && npm test` / Expected: すべて PASS

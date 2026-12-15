@@ -64,7 +64,7 @@
 
 - 1・2・3 の整形は、LLM・DB・Next.js に依存しない純粋な関数として `src/lib/engine` に置き、テストする。
 - **出来事の整形（1・2）は、生成のあとに通す共通の関数にして、本番（`src/server/simulation/turn.ts` の検証の直前）と `scripts/try-simulation.mts`（検証の直前）の両方から呼ぶ。** `try:simulation` は `proposeEvents` の出力を直接検証しているので、`turn.ts` だけに入れると整形する前の候補を測ってしまう。
-- 定義側だけを付け替えるのは、「同じ候補の中では既存のIDしか参照できない」今の生成スキーマを前提にした整形。この前提は生成の経路のものなので、**汎用の `validateCandidate`（同じ候補の中で追加した事実・伏線を、それ以降の効果から参照できる）は変えない。**
+- 定義側だけを付け替えるのは、「同じ候補の中では既存のIDしか参照できない」今の生成スキーマを前提にした整形。この前提は生成の経路のものなので、**付け替えは `validateCandidate` の外に置き、汎用の `validateCandidate` の既存の検査（参照・知識。同じ候補の中で追加した事実・伏線を、それ以降の効果から参照できる）は変えない。** `validateCandidate` に足すのは、4 のUUIDの文言の検査（`INTERNAL_ID_IN_TEXT`）だけ。
 - 4 は `validateCandidate` の新しい検証コードにする（候補を落とす今の流れにそのまま乗る）。
 - 選択肢の整形（3）は、初期の世界（`src/server/world.ts` で `createInitialWorld` を受け取ったところ）とターンの選択肢（`turn.ts` で `proposeChoices` を受け取ったところ）の両方で通す。
 - `AI_PROVIDER=mock` でも同じ整形を通り、今のテストが通ること。
