@@ -183,6 +183,30 @@ describe("runTurn", () => {
     }
   });
 
+  it("narrateTurn には、採用した世界の出来事の起きた日時と、主人公のいない場面か（タネの withoutProtagonist）を渡す。出来事が無ければ null", async () => {
+    const seen = new Set<boolean>();
+    let laterEnd = 0;
+    for (let seed = 0; seed < 40; seed++) {
+      const ai = new SpyAi();
+      const { result } = await run(input({ ai, worldEvent: "always", timeSkip: "month", rng: seededRng(seed) }));
+      const narrate = ai.narrateInputs[0];
+      if (!narrate.worldEvent) {
+        expect(narrate.worldEventScene).toBeNull();
+        continue;
+      }
+      const { at, seed: eventSeed } = ai.eventInputs[0];
+      expect(narrate.worldEventScene).toEqual({ at, withoutProtagonist: eventSeed.withoutProtagonist });
+      seen.add(eventSeed.withoutProtagonist);
+      // 決断の無い出来事のあとも時間は進むので、ターンの終わりの日時とは別に渡す
+      if (at !== result.state.currentDate) laterEnd++;
+    }
+    expect([...seen].sort()).toEqual([false, true]);
+    expect(laterEnd).toBeGreaterThan(0);
+    const never = new SpyAi();
+    await run(input({ ai: never, worldEvent: "never" }));
+    expect(never.narrateInputs[0].worldEventScene).toBeNull();
+  });
+
   it("proposeEvents に渡す状態の日付と at は、開始日ではなく出来事の日", async () => {
     let checked = 0;
     for (let seed = 0; seed < 10; seed++) {

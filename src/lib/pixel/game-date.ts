@@ -26,3 +26,25 @@ export function formatGameDay(currentDate: string): string {
   const full = formatGameDate(currentDate);
   return full === currentDate ? currentDate : full.replace(/\d{2}:\d{2}$/, "");
 }
+
+/** 時間帯の呼び方（始まる時の大きい順。夜 19〜4時は場面の絵の夜と同じ境目） */
+const TIME_OF_DAY: [fromHour: number, label: string][] = [
+  [23, "深夜"],
+  [19, "夜"],
+  [16, "夕方"],
+  [10, "昼"],
+  [5, "朝"],
+  [0, "深夜"],
+];
+
+/**
+ * 描写に渡す「12月5日の朝」の形。形が違えば null。
+ * AIに ISO の日時を渡すと、日付どうしで経過を計算し直して誤るため、年・曜日・時刻の数字は入れない（経過は describeElapsed）。
+ */
+export function describeGameTime(currentDate: string): string | null {
+  const m = DATE_TIME.exec(currentDate);
+  if (!m) return null;
+  const hour = Number(m[4]);
+  const label = TIME_OF_DAY.find(([from]) => hour >= from)?.[1] ?? "深夜";
+  return `${Number(m[2])}月${Number(m[3])}日の${label}`;
+}

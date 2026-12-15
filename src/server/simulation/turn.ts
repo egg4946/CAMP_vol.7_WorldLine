@@ -100,6 +100,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
   const days = skipDays(input.timeSkip);
   let elapsedDays = days;
   let worldEvent: EventCandidate | null = null;
+  let worldEventScene: { at: string; withoutProtagonist: boolean } | null = null;
   const mode = input.worldEvent ?? "auto";
   const trigger =
     mode === "always" ||
@@ -127,6 +128,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
       state = advanceTime(state, days);
     } else {
       worldEvent = picked.candidate;
+      worldEventScene = { at, withoutProtagonist: seed.withoutProtagonist };
       state = appendEvent(applyEffects(atEvent, worldEvent.effects, worldEvent.id), {
         id: worldEvent.id,
         turn: start.turn + 1,
@@ -162,6 +164,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
     after: state,
     action: { intent, outcome },
     worldEvent,
+    worldEventScene,
     elapsedDays,
     choiceTaken,
     respondedDecision,
