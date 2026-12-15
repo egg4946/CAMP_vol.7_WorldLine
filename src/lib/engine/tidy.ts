@@ -134,8 +134,8 @@ function unique<T>(items: readonly T[]): T[] {
  * 段落の区切り（空行）や末尾の改行は、取り除いた段落の前の区切り以外そのまま保つ。
  */
 export function collapseRepeatedParagraphs(text: string): string {
-  // 偶数番目が段落、奇数番目がその前の区切り（split の括弧で区切りも残す）
-  const parts = text.split(/(\n[ \t　]*\n\s*)/);
+  // 偶数番目が段落、奇数番目がその前の区切り（split の括弧で区切りも残す）。改行は LF と CRLF の両方を扱う
+  const parts = text.split(/(\r?\n[ \t　]*\r?\n\s*)/);
   const kept = [parts[0]];
   let previous = parts[0].trim();
   for (let i = 2; i < parts.length; i += 2) {

@@ -191,6 +191,10 @@ describe("collapseRepeatedParagraphs", () => {
     expect(collapseRepeatedParagraphs(text)).toBe(text);
   });
 
+  it("CRLFの区切りでも、続く同じ段落だけを1つにし、区切りは元のまま保つ", () => {
+    expect(collapseRepeatedParagraphs("A。\r\n\r\nB。\r\n\r\nB。\r\n\r\nA。")).toBe("A。\r\n\r\nB。\r\n\r\nA。");
+  });
+
   it("前後の空白だけが違う段落も、同じ段落として1つにする", () => {
     expect(collapseRepeatedParagraphs("A。\n\nB。\n\n B。 ")).toBe("A。\n\nB。");
   });
