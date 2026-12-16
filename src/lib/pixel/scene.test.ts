@@ -34,6 +34,7 @@ function character(id: string, name: string, trust: number): Character {
 
 const NOON = "2026-12-08T12:00:00+09:00";
 const NIGHT = "2026-12-08T21:30:00+09:00";
+const SPRING_NOON = "2027-04-02T12:00:00+09:00";
 
 describe("pickBackground", () => {
   it("「家族」は部屋の言葉として扱わない", () => {
@@ -55,9 +56,9 @@ describe("pickBackground", () => {
     expect(pickBackground({ eventHistory: [], currentDate: "2026-12-08T05:00:00+09:00", narrative: "自分の部屋で考えた" })).toBe("room");
   });
 
-  it("駅・電車の言葉なら station、夜は屋外として night", () => {
-    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative: "駅のホームで電車を待った" })).toBe("station");
-    expect(pickBackground({ eventHistory: [event({ title: "改札で" })], currentDate: NOON, narrative: "" })).toBe("station");
+  it("駅・電車の言葉なら station（駅の絵は桜が咲いているので3〜4月だけ）、夜は屋外として night", () => {
+    expect(pickBackground({ eventHistory: [], currentDate: SPRING_NOON, narrative: "駅のホームで電車を待った" })).toBe("station");
+    expect(pickBackground({ eventHistory: [event({ title: "改札で" })], currentDate: SPRING_NOON, narrative: "" })).toBe("station");
     expect(pickBackground({ eventHistory: [], currentDate: NIGHT, narrative: "駅前を歩いた" })).toBe("night");
   });
 
@@ -100,6 +101,20 @@ describe("pickBackground", () => {
 
   it("日時の形が違えば夜とは判定しない", () => {
     expect(pickBackground({ eventHistory: [], currentDate: "ある夜", narrative: "" })).toBe("town");
+  });
+});
+
+describe("pickBackground の季節", () => {
+  it("駅の絵は桜が咲いているので、3〜4月以外の昼は街（town）にする", () => {
+    expect(pickBackground({ eventHistory: [], currentDate: "2027-03-01T12:00:00+09:00", narrative: "駅で" })).toBe("station");
+    expect(pickBackground({ eventHistory: [], currentDate: "2027-04-30T12:00:00+09:00", narrative: "駅で" })).toBe("station");
+    expect(pickBackground({ eventHistory: [], currentDate: "2027-01-16T09:00:00+09:00", narrative: "駅前の人混みを歩く" })).toBe("town");
+    expect(pickBackground({ eventHistory: [], currentDate: "2027-05-01T12:00:00+09:00", narrative: "駅で" })).toBe("town");
+  });
+
+  it("夜は季節に関係なく night", () => {
+    expect(pickBackground({ eventHistory: [], currentDate: "2027-04-02T21:00:00+09:00", narrative: "駅で" })).toBe("night");
+    expect(pickBackground({ eventHistory: [], currentDate: NIGHT, narrative: "駅で" })).toBe("night");
   });
 });
 

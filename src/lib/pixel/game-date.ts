@@ -6,6 +6,12 @@
 const DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/;
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"] as const;
 
+/** 書かれている日付の「月」（1〜12）。形が違えば null */
+export function gameMonth(currentDate: string): number | null {
+  const m = DATE_TIME.exec(currentDate);
+  return m ? Number(m[2]) : null;
+}
+
 /** 書かれている時刻の「時」。形が違えば null */
 export function gameHour(currentDate: string): number | null {
   const m = DATE_TIME.exec(currentDate);

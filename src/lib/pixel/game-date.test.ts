@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { describeGameTime, formatGameDate, formatGameDay, gameHour } from "./game-date";
+import { describeGameTime, formatGameDate, formatGameDay, gameHour, gameMonth } from "./game-date";
+
+describe("gameMonth は文字どおりの月を返す", () => {
+  it("タイムゾーンに関係なく、書かれている月を返す", () => {
+    expect(gameMonth("2027-01-16T09:00:00+09:00")).toBe(1);
+    expect(gameMonth("2026-12-31T23:59:00Z")).toBe(12);
+  });
+
+  it("形の違う文字なら null", () => {
+    expect(gameMonth("12月8日")).toBeNull();
+  });
+});
 
 describe("gameHour は文字どおりの時刻を返す", () => {
   it("タイムゾーンの付いた日時でも、書かれている時刻を返す", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WorldNodeSummary } from "@/lib/screen-api";
-import { bannerFor, buildTreeLayout, latestNodeIdOf } from "./tree";
+import { bannerFor, branchView, buildTreeLayout, latestNodeIdOf } from "./tree";
 
 let clock = 0;
 function node(id: string, parentId: string | null, turn: number, extra: Partial<WorldNodeSummary> = {}): WorldNodeSummary {
@@ -102,5 +102,52 @@ describe("bannerFor", () => {
     expect(bannerFor("a", nodes)).toBe("branch_point");
     expect(bannerFor("b", nodes)).toBe("branch_point");
     expect(bannerFor("c", nodes)).toBe("other_tip");
+  });
+});
+
+describe("branchView", () => {
+  it("1本道なら、全部がいまの世界線で、ほかの枝は無い", () => {
+    const nodes = [node("a", null, 0), node("b", "a", 1), node("c", "b", 2)];
+    expect(branchView("c", nodes)).toEqual({ line: ["a", "b", "c"], others: [] });
+  });
+
+  it("いまのターンまでの道と、その先（いちばん新しく作った先端まで）をいまの世界線にする", () => {
+    // a ─ b ─ c
+    //       └ d ─ e（d と e が後で作られた）
+    const nodes = [node("a", null, 0), node("b", "a", 1), node("c", "b", 2), node("d", "b", 2), node("e", "d", 3)];
+    expect(branchView("b", nodes).line).toEqual(["a", "b", "d", "e"]);
+    expect(branchView("b", nodes).others).toEqual([{ tipId: "c", fromTurn: 1 }]);
+  });
+
+  it("ほかの枝は、先端と、いまの世界線から分かれたターンを、新しい順に返す", () => {
+    // a ─ b ─ c ─ g
+    // │   └ d ─ e
+    // └ f
+    const nodes = [
+      node("a", null, 0),
+      node("b", "a", 1),
+      node("c", "b", 2),
+      node("d", "b", 2),
+      node("e", "d", 3),
+      node("f", "a", 1),
+      node("g", "c", 3),
+    ];
+    const view = branchView("g", nodes);
+    expect(view.line).toEqual(["a", "b", "c", "g"]);
+    expect(view.others).toEqual([
+      { tipId: "f", fromTurn: 0 },
+      { tipId: "e", fromTurn: 1 },
+    ]);
+  });
+
+  it("枝の途中から分かれた先端は、いまの世界線に近い分かれ目のターンを返す", () => {
+    // a ─ b ─ c
+    //     └ d ─ e
+    //         └ f（d から分かれた）
+    const nodes = [node("a", null, 0), node("b", "a", 1), node("c", "b", 2), node("d", "a", 1), node("e", "d", 2), node("f", "d", 2)];
+    expect(branchView("c", nodes).others).toEqual([
+      { tipId: "f", fromTurn: 0 },
+      { tipId: "e", fromTurn: 0 },
+    ]);
   });
 });

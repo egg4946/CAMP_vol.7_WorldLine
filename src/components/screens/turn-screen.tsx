@@ -1,10 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { z } from "zod";
 import { useConsentedCall } from "@/components/consent/consent-provider";
 import { ErrorNotice } from "@/components/error-notice";
+import { LoadingScene } from "@/components/loading-scene";
 import { TourOverlay } from "@/components/guide/tour-overlay";
 import { SceneView } from "@/components/pixel/scene-view";
 import { AdvanceProgress } from "@/components/turn/advance-progress";
@@ -15,9 +17,11 @@ import { IntroCard } from "@/components/turn/intro-card";
 import { MobileDock } from "@/components/turn/mobile-dock";
 import { ProtagonistPanel, StatLine } from "@/components/turn/protagonist-panel";
 import { StoryView } from "@/components/turn/story-view";
-import { Button } from "@/components/ui/button";
+import { TurnResultCard } from "@/components/turn/turn-result-card";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { ApiClientError } from "@/lib/api/client";
 import type { TimeSkip } from "@/lib/engine/schema";
+import { loadTimeSkip, saveTimeSkip } from "@/lib/turn/time-skip-choice";
 import { localStore, sessionStore } from "@/lib/browser-storage";
 import { hasConsent } from "@/lib/consent";
 import { BRANCH_TREE_HELP, TOUR_LABELS } from "@/lib/copy";
@@ -28,12 +32,14 @@ import { advanceWorldNode, apiModeOf, getWorld, getWorldNode, type WorldDetail, 
 import { initialView, runAdvance, type AdvanceView } from "@/lib/turn/advance";
 import { clearTurnHandoff, loadTurnNode, peekTurnHandoff, setTurnHandoff } from "@/lib/turn/handoff";
 import { clearPending, loadPending, newPending, savePending, type PendingAdvance } from "@/lib/turn/pending";
-import { statDeltas, type Stats } from "@/lib/turn/stat-delta";
+import { statDeltas, trustDeltas, trustOf, type Stats, type Trust } from "@/lib/turn/stat-delta";
 import { bannerFor, latestNodeIdOf } from "@/lib/turn/tree";
+import { turnResultOf } from "@/lib/turn/turn-result";
+import { cn } from "@/lib/utils";
 
 const introKey = (worldId: string) => `wl.introSeen.${worldId}`;
 
-type Loaded = { node: WorldNode; prevStats: Stats | null; fromHandoff: boolean };
+type Loaded = { node: WorldNode; prevStats: Stats | null; prevTrust: Trust | null; fromHandoff: boolean };
 
 function isAbort(error: unknown) {
   return error instanceof DOMException && error.name === "AbortError";
@@ -61,7 +67,8 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
   const [touring, setTouring] = useState(false);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const refocusStory = useRef(false);
-  const [timeSkip, setTimeSkip] = useState<z.infer<typeof TimeSkip>>("day");
+  // 進める時間は、同じ世界線なら前のターンで選んだものを引き継ぐ（最初の描画は読み込み中の表示なので、サーバーとずれても画面は変わらない）
+  const [timeSkip, setTimeSkip] = useState<z.infer<typeof TimeSkip>>(() => loadTimeSkip(sessionStore(), worldId));
   const [view, setView] = useState<AdvanceView>(initialView);
   // このターンから送った（または再読み込み前に送っていた）入力一式。「前の行動の結果を取りに行く」に使う
   const [pending, setPending] = useState<PendingAdvance | null>(null);
@@ -120,7 +127,7 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
   const openNode = (id: string) => router.push(`/worlds/${worldId}/nodes/${id}`);
 
   /** 保存した入力一式で送る（最初の送信・自動の送り直し・「もう一度」・再読み込み後のすべて） */
-  const send = async (p: PendingAdvance, prevStats: Stats) => {
+  const send = async (p: PendingAdvance, prevStats: Stats, prevTrust: Trust) => {
     advanceAbort.current?.abort();
     const controller = new AbortController();
     advanceAbort.current = controller;
@@ -139,7 +146,7 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
       if (result.phase === "done" && result.node) {
         clearPending(sessionStore(), p.requestId);
         setPending(null);
-        setTurnHandoff({ worldId, node: result.node, prevStats });
+        setTurnHandoff({ worldId, node: result.node, prevStats, prevTrust });
         router.replace(`/worlds/${worldId}/nodes/${result.node.id}`);
         return;
       }
@@ -168,11 +175,13 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
       </div>
     );
   }
-  if (!loaded || !world) return <p className="px-4 py-10 text-center text-muted-foreground">読み込んでいます…</p>;
+  if (!loaded || !world) return <LoadingScene message="物語を読み込んでいます…" />;
 
-  const { node, prevStats } = loaded;
+  const { node, prevStats, prevTrust } = loaded;
   const state = node.state;
   const deltas = statDeltas(prevStats, state.protagonist.stats);
+  const trustChanges = trustDeltas(prevTrust, state.characters);
+  const result = turnResultOf(state, node.choiceTaken);
   const banner = bannerFor(node.id, world.nodes);
   const latestId = world.nodes.length > 0 ? latestNodeIdOf(world.nodes) : node.id;
   const advanceUnavailable = apiModeOf("advanceWorldNode") === "unavailable";
@@ -183,14 +192,14 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
     savePending(sessionStore(), p);
     setPending(p);
     setSelectedChoiceId(action.type === "choice" ? action.choiceId : null);
-    void send(p, state.protagonist.stats);
+    void send(p, state.protagonist.stats, trustOf(state.characters));
   };
 
   /** 保存した一式を、押したときに読み直して送る（画面に残った古い一式は使わない） */
   const resend = () => {
     const p = loadPending(sessionStore(), worldId, node.id);
     setPending(p);
-    if (p) void send(p, state.protagonist.stats);
+    if (p) void send(p, state.protagonist.stats, trustOf(state.characters));
     else setView(initialView());
   };
 
@@ -223,6 +232,22 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
 
   return (
     <div ref={setRoot} inert={touring} className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-3 pt-4 pb-20 md:px-4 md:pb-8">
+      {/* 上の帯：トップと世界線の一覧へ戻る（展示で次の人に交代するときにも使う） */}
+      <header className="flex items-center gap-3">
+        <Link href="/" className="shrink-0 font-dot text-xs tracking-widest text-muted-foreground hover:text-foreground">
+          WORLDLINE
+        </Link>
+        <p className="min-w-0 flex-1 truncate font-dot text-sm text-foreground/80">{world.title}</p>
+        <nav className="flex shrink-0 gap-2">
+          <Link href="/worlds" className={cn(buttonVariants({ variant: "outline", size: "sm" }), "font-dot")}>
+            世界線の一覧
+          </Link>
+          <Link href="/" className={cn(buttonVariants({ variant: "outline", size: "sm" }), "font-dot")}>
+            トップへ
+          </Link>
+        </nav>
+      </header>
+
       {banner && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent/50 bg-accent/10 px-3 py-2 text-sm">
           <span>{BANNER_TEXT[banner]}</span>
@@ -260,6 +285,7 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
               </div>
             </div>
 
+            {result && <TurnResultCard key={node.id} result={result} deltas={deltas} trust={trustChanges} characters={state.characters} />}
             <StoryView text={node.narrative} />
           </div>
 
@@ -276,23 +302,29 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
               </div>
             )}
             {view.phase === "failed" && view.error !== null && <ErrorNotice error={view.error} place="turn" onAction={onAdvanceError} />}
-            <ChoiceList
-              choices={node.choices}
-              pendingDecision={state.pendingDecision}
-              disabled={advanceUnavailable || running}
-              selectedChoiceId={selectedChoiceId}
-              onChoose={(choiceId) => choose({ type: "choice", choiceId })}
-              onFreeText={(text) => choose({ type: "free_text", text })}
-              timeSkip={timeSkip}
-              onTimeSkip={setTimeSkip}
-            />
+            {/* 進めているあいだは隠す（外すと、自分で書いた文が消える。失敗したら同じ文で選び直せるように残す） */}
+            <div className={running ? "hidden" : "contents"}>
+              <ChoiceList
+                choices={node.choices}
+                pendingDecision={state.pendingDecision}
+                disabled={advanceUnavailable || running}
+                selectedChoiceId={selectedChoiceId}
+                onChoose={(choiceId) => choose({ type: "choice", choiceId })}
+                onFreeText={(text) => choose({ type: "free_text", text })}
+                timeSkip={timeSkip}
+                onTimeSkip={(skip) => {
+                  setTimeSkip(skip);
+                  saveTimeSkip(sessionStore(), worldId, skip);
+                }}
+              />
+            </div>
           </div>
         </section>
 
         <aside className="hidden flex-col gap-6 self-start rounded-lg border border-border bg-card p-4 md:flex">
           <div className="flex flex-col gap-3">
             <h2 className="font-dot text-sm text-muted-foreground">登場人物</h2>
-            <CharactersPanel characters={state.characters} />
+            <CharactersPanel characters={state.characters} trustDeltas={trustChanges} />
           </div>
           <div className="flex flex-col gap-3">
             <h2 className="font-dot text-sm text-muted-foreground">世界のルール</h2>
@@ -311,7 +343,7 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
       <MobileDock
         tabs={[
           { id: "protagonist", label: "主人公", content: <ProtagonistPanel protagonist={state.protagonist} deltas={deltas} /> },
-          { id: "characters", label: "人物", content: <CharactersPanel characters={state.characters} /> },
+          { id: "characters", label: "人物", content: <CharactersPanel characters={state.characters} trustDeltas={trustChanges} /> },
           { id: "rules", label: "ルール", content: <RulesPanel rules={state.rules} /> },
           {
             id: "tree",

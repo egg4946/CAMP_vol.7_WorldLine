@@ -43,7 +43,9 @@ type Phase =
   | { kind: "consent_needed" }
   /** step：やり直す処理（人物像の読み込みか、提案か） */
   | { kind: "failed"; error: unknown; place: "persona" | "other"; step: "load" | "propose" }
-  | { kind: "editing" };
+  | { kind: "editing" }
+  /** 作成できて、ターン画面へ移るところ（移り終わるまで待ちの絵を出したままにする） */
+  | { kind: "opening" };
 
 /** readFailed：一覧そのものが読めなかった（候補が無いとは言えない） */
 type Unknown = { kind: "checking" } | { kind: "listed"; candidates: WorldSummary[]; readFailed: boolean };
@@ -246,7 +248,7 @@ export function WorldSetupScreen() {
       // 送った画面をもう離れた（戻って別の操作を始めたかもしれない）：画面を移らない。世界線は一覧から開ける
       if (visit !== life.current || visit?.signal.aborted) return;
       setDraft(null);
-      setPhase({ kind: "persona" });
+      setPhase({ kind: "opening" });
       router.push(`/worlds/${result.id}/nodes/${result.rootNodeId}`);
     } catch (error) {
       // 送ったあとに画面を離れた：作れたか分からないので、印は残す
@@ -269,6 +271,7 @@ export function WorldSetupScreen() {
   };
 
   if (phase.kind === "persona") return <p className="text-muted-foreground">読み込んでいます…</p>;
+  if (phase.kind === "opening") return <LoadingScene message="物語をひらいています…" />;
   if (phase.kind === "failed") {
     return (
       <ErrorNotice

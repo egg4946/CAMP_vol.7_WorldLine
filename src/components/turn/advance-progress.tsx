@@ -1,35 +1,53 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
 import { WalkingHero } from "@/components/pixel/walking-hero";
 import { StoryView } from "@/components/turn/story-view";
 import { OUTCOME_LABELS } from "@/lib/copy";
 import type { AdvanceView } from "@/lib/turn/advance";
+import { progressMessage } from "@/lib/turn/progress";
 import { cn } from "@/lib/utils";
 
-/** 次のターンが流れてくる様子（設計書 5.5「行動して進める」）。物語の下に出す */
+/** 次のターンが流れてくる様子（設計書 5.5「行動して進める」）。進めているあいだは選択肢の代わりにここを出す */
 export function AdvanceProgress({ view }: { view: AdvanceView }) {
   if (view.phase !== "running" && view.phase !== "done") return null;
-  const waiting = view.queuedPosition !== null;
-  const simulating = !waiting && view.outcome === null && view.text === "";
+  return <Running view={view} />;
+}
+
+function Running({ view }: { view: AdvanceView }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [seconds, setSeconds] = useState(0);
+
+  // 進め始めたら、待ちの表示が見える位置までスクロールする（選択肢を押した場所が画面の下でも気づけるように）
+  useEffect(() => {
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    box.current?.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   return (
-    <div className="flex flex-col gap-4 border-t border-dashed border-border pt-4" aria-live="polite">
-      {waiting && (
-        // position は「前に待っている数+1」。「あと0人」にならないよう、そのまま出す
-        <p className="font-dot text-sm text-muted-foreground">順番を待っています（あと{view.queuedPosition}人）</p>
-      )}
-      {simulating && (
-        <div className="flex items-end gap-3" role="status">
-          <WalkingHero scale={2} />
-          <p className="font-dot text-sm text-primary">世界が動いています…</p>
+    <div ref={box} className="flex scroll-mb-24 flex-col gap-4 rounded-lg border border-primary/40 bg-card p-4" aria-live="polite">
+      <div className="flex items-end gap-4" role="status">
+        <WalkingHero scale={3} />
+        <div className="flex min-w-0 flex-1 flex-col gap-1 pb-1">
+          <p className="font-dot text-base text-primary">{progressMessage(view)}</p>
+          <p className="text-xs text-muted-foreground">
+            AIが次のターンを作っています。少し時間がかかります<span className="font-dot">（{seconds}秒）</span>
+          </p>
         </div>
-      )}
+      </div>
       {view.outcome && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span
             className={cn(
-              "rounded-sm border px-1.5 py-0.5 font-dot text-[11px]",
-              view.outcome.level === "success" && "border-primary/60 text-primary",
-              view.outcome.level === "partial" && "border-accent/60 text-accent",
-              view.outcome.level === "failure" && "border-destructive/60 text-destructive",
+              "rounded-sm px-2 py-0.5 font-dot text-sm",
+              view.outcome.level === "success" && "bg-primary text-primary-foreground",
+              view.outcome.level === "partial" && "bg-accent text-accent-foreground",
+              view.outcome.level === "failure" && "bg-destructive text-white",
             )}
           >
             {OUTCOME_LABELS[view.outcome.level]}
