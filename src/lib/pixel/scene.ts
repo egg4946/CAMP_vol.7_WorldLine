@@ -3,7 +3,7 @@
  */
 import type { z } from "zod";
 import type { PublicWorldState } from "@/contracts/schemas";
-import { gameHour } from "./game-date";
+import { gameHour, gameMonth } from "./game-date";
 
 type State = z.infer<typeof PublicWorldState>;
 
@@ -81,6 +81,13 @@ function isNight(currentDate: string): boolean {
   return hour !== null && (hour >= 19 || hour < 5);
 }
 
+/** 駅の絵は桜が咲いている。3〜4月以外の昼は、季節が合わないので街の絵にする（月が読めなければ駅のまま） */
+function fitsSeason(background: SceneBackground, currentDate: string): boolean {
+  if (background !== "station") return true;
+  const month = gameMonth(currentDate);
+  return month === null || month === 3 || month === 4;
+}
+
 export function pickBackground(input: {
   eventHistory: State["eventHistory"];
   currentDate: string;
@@ -93,7 +100,8 @@ export function pickBackground(input: {
   const night = isNight(input.currentDate);
   for (const [background, words] of KEYWORDS) {
     if (!words.some((w) => text.includes(w))) continue;
-    return night ? (AT_NIGHT[background] ?? background) : background;
+    if (night) return AT_NIGHT[background] ?? background;
+    return fitsSeason(background, input.currentDate) ? background : "town";
   }
   return night ? "night" : "town";
 }

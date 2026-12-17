@@ -44,8 +44,9 @@ export function TitleScreen() {
     router.push("/start");
   };
 
+  // 広い画面では、絵と説明を左に、「もしも」の選択肢を右に並べる（最初の画面で、何を押せばよいかが見えるように）
   return (
-    <div className="flex flex-col gap-10">
+    <div className="flex flex-col gap-10 lg:grid lg:grid-cols-2 lg:items-start lg:gap-12">
       <div className="flex flex-col gap-4">
         {/* タイトルの絵（640×256）。主人公は道の真ん中に立たせ、絵のドットの大きさに合わせて伸び縮みさせる */}
         <div className="relative aspect-[5/2] overflow-hidden rounded-lg border border-border bg-card">
@@ -77,21 +78,23 @@ export function TitleScreen() {
         </GuideNote>
       </div>
 
-      {persona.kind === "found" && (
-        <div className="flex flex-col gap-3 rounded-lg border border-primary/40 bg-card p-4">
-          <p className="text-sm text-muted-foreground">おかえりなさい。</p>
-          <div className="flex flex-wrap gap-3">
-            <Button size="lg" className="font-dot" onClick={() => router.push("/worlds")}>
-              続きから（世界線の一覧）
-            </Button>
+      <div className="flex flex-col gap-10 lg:gap-6">
+        {persona.kind === "found" && (
+          <div className="flex flex-col gap-3 rounded-lg border border-primary/40 bg-card p-4">
+            <p className="text-sm text-muted-foreground">おかえりなさい。</p>
+            <div className="flex flex-wrap gap-3">
+              <Button size="lg" className="font-dot" onClick={() => router.push("/worlds")}>
+                続きから（世界線の一覧）
+              </Button>
+            </div>
+            <button type="button" className="self-start text-sm text-muted-foreground underline underline-offset-4" onClick={editProfile}>
+              あなたのことを直す
+            </button>
           </div>
-          <button type="button" className="self-start text-sm text-muted-foreground underline underline-offset-4" onClick={editProfile}>
-            あなたのことを直す
-          </button>
-        </div>
-      )}
+        )}
 
-      <PremisePicker title={persona.kind === "found" ? "新しい世界線をつくる" : "もしも、○○だったら？"} hint={PREMISE_PICK_HINT} onChoose={choose} />
+        <PremisePicker title={persona.kind === "found" ? "新しい世界線をつくる" : "もしも、○○だったら？"} hint={PREMISE_PICK_HINT} onChoose={choose} />
+      </div>
     </div>
   );
 }

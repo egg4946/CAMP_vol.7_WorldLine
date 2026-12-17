@@ -44,6 +44,8 @@ export function MeScreen() {
   const [inferError, setInferError] = useState<unknown>(null);
   // 推測は最新の1件だけを生かす。手動（もう一度推測する）でも、画面を離れたら止め、遅れて返った結果は反映しない
   const [latest] = useState(createLatestRequest);
+  // この画面で「違う」と答えた項目。下の折りたたみへすぐ移さず、その場に残して戻せるようにする
+  const [justRejected, setJustRejected] = useState<ReadonlySet<string>>(() => new Set());
 
   const runInfer = useCallback(
     async (personaId: string, show: "full" | "inline" = "inline") => {
@@ -69,6 +71,7 @@ export function MeScreen() {
   const load = useCallback(
     async (signal?: AbortSignal) => {
       setInferring(null);
+      setJustRejected(new Set());
       try {
         const p = await getCurrentPersona(signal);
         if (signal?.aborted) return;
@@ -92,8 +95,10 @@ export function MeScreen() {
     };
   }, [load, latest]);
 
-  const replaceFact = (fact: PersonaFact) =>
+  const replaceFact = (fact: PersonaFact) => {
+    if (fact.status === "rejected") setJustRejected((ids) => new Set(ids).add(fact.id));
     setPersona((p) => (p ? { ...p, facts: p.facts.some((f) => f.id === fact.id) ? p.facts.map((f) => (f.id === fact.id ? fact : f)) : [...p.facts, fact] } : p));
+  };
 
   if (loadError !== null) {
     return (
@@ -110,8 +115,8 @@ export function MeScreen() {
   }
   if (!persona || inferring === "full") return <LoadingScene message="AIがあなたを読み取っています…" />;
 
-  const visible = persona.facts.filter((f) => f.status !== "rejected");
-  const rejected = persona.facts.filter((f) => f.status === "rejected");
+  const visible = persona.facts.filter((f) => f.status !== "rejected" || justRejected.has(f.id));
+  const rejected = persona.facts.filter((f) => f.status === "rejected" && !justRejected.has(f.id));
 
   return (
     <div className="flex flex-col gap-8">
@@ -145,7 +150,7 @@ export function MeScreen() {
         );
       })}
 
-      {visible.length === 0 && !inferDeclined && <p className="text-muted-foreground">まだ項目がありません。</p>}
+      {visible.every((f) => f.status === "rejected") && !inferDeclined && <p className="text-muted-foreground">まだ項目がありません。</p>}
 
       {rejected.length > 0 && (
         <details className="rounded-lg border border-border bg-card/60 p-4">
@@ -180,6 +185,7 @@ function FactCard({ personaId, fact, onChanged }: { personaId: string; fact: Per
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [lastBody, setLastBody] = useState<FactBody | null>(null);
+  const sending = busy ? lastBody?.action : undefined;
 
   const send = async (body: FactBody) => {
     setError(null);
@@ -209,49 +215,69 @@ function FactCard({ personaId, fact, onChanged }: { personaId: string; fact: Per
     if (action === "retry" && lastBody) void send(lastBody);
   };
 
+  const rejected = fact.status === "rejected";
+
   return (
-    <li className={cn("flex flex-col gap-3 rounded-lg border bg-card p-4", fact.status === "confirmed" ? "border-primary/40" : "border-border")}>
+    <li
+      className={cn(
+        "flex flex-col gap-3 rounded-lg border bg-card p-4 transition-colors",
+        fact.status === "confirmed" && "border-primary/40",
+        fact.status === "unconfirmed" && "border-border",
+        rejected && "border-dashed border-border bg-card/40",
+      )}
+    >
       <div className="flex items-start gap-3">
-        <p className="flex-1 leading-relaxed">{fact.content}</p>
+        <p className={cn("flex-1 leading-relaxed", rejected && "text-muted-foreground line-through")}>{fact.content}</p>
         {fact.status === "confirmed" && (
-          <span className="font-dot text-sm text-primary" aria-label="確認済み">
+          <span className="font-dot text-sm text-primary" aria-hidden>
             ✓
           </span>
         )}
       </div>
-      <p className="text-xs text-muted-foreground">{fact.source === "ai_inference" ? "AIの推測" : "あなたが書いた"}</p>
+      <p className={cn("text-xs", fact.status === "confirmed" ? "text-primary" : "text-muted-foreground")}>{factStatusLabel(fact)}</p>
       {editing ? (
         <div className="flex flex-col gap-2">
           <textarea className={cn(fieldClass, "min-h-20")} value={draft} maxLength={200} onChange={(e) => setDraft(e.target.value)} autoFocus />
           <FieldError message={draft.trim().length === 0 ? "1〜200字で書いてください" : undefined} />
           <div className="flex gap-2">
             <Button size="sm" className="font-dot" disabled={busy || draft.trim().length === 0} onClick={() => void send({ action: "edit", content: draft })}>
-              保存
+              {sending === "edit" ? "保存しています…" : "保存"}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
               やめる
             </Button>
           </div>
         </div>
+      ) : fact.status === "unconfirmed" ? (
+        // 3つとも同じ枠線のボタンにする（「合ってる」だけを塗ると、選択済みに見える）
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" className="font-dot" disabled={busy} onClick={() => void send({ action: "confirm" })}>
+            {sending === "confirm" ? "送っています…" : "合ってる"}
+          </Button>
+          <Button size="sm" variant="outline" className="font-dot" disabled={busy} onClick={() => void send({ action: "reject" })}>
+            {sending === "reject" ? "送っています…" : "違う"}
+          </Button>
+          <Button size="sm" variant="outline" className="font-dot" disabled={busy} onClick={() => void openEdit()}>
+            直す
+          </Button>
+        </div>
       ) : (
-        fact.status === "unconfirmed" && (
-          // 3つとも同じ枠線のボタンにする（「合ってる」だけを塗ると、選択済みに見える）
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" className="font-dot" disabled={busy} onClick={() => void send({ action: "confirm" })}>
-              合ってる
-            </Button>
-            <Button size="sm" variant="outline" className="font-dot" disabled={busy} onClick={() => void send({ action: "reject" })}>
-              違う
-            </Button>
-            <Button size="sm" variant="outline" className="font-dot" disabled={busy} onClick={() => void openEdit()}>
-              直す
-            </Button>
-          </div>
+        rejected && (
+          <Button size="sm" variant="ghost" className="self-start font-dot" disabled={busy} onClick={() => void send({ action: "confirm" })}>
+            {sending === "confirm" ? "送っています…" : "やっぱり合ってる"}
+          </Button>
         )
       )}
       {error !== null && <ErrorNotice error={error} place="other" onAction={onAction} />}
     </li>
   );
+}
+
+/** 項目の下に出す、誰が書いたか・どう答えたか */
+function factStatusLabel(fact: PersonaFact): string {
+  if (fact.status === "rejected") return "違うと答えました（物語には使いません）";
+  if (fact.source === "user") return "あなたが書いた";
+  return fact.status === "confirmed" ? "AIの推測・合ってると答えました" : "AIの推測";
 }
 
 type AddUnknown = { kind: "checking" } | { kind: "found"; facts: PersonaFact[] } | { kind: "not_confirmed" };

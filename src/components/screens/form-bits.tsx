@@ -88,8 +88,16 @@ export function MultiChoice({
             }
           }}
         />
-        <Button type="button" variant="outline" size="lg" className="font-dot" onClick={add} disabled={draft.trim() === ""}>
-          追加
+        {/* 空欄のあいだは押せないが、薄くしすぎると文字に見えるので、ボタンの形は残す */}
+        <Button
+          type="button"
+          variant="outline"
+          size="lg"
+          className="h-auto shrink-0 self-stretch border-accent/60 px-4 font-dot text-accent disabled:opacity-60"
+          onClick={add}
+          disabled={draft.trim() === ""}
+        >
+          ＋ 追加
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">

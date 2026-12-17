@@ -2,16 +2,18 @@ import type { z } from "zod";
 import { PixelPerson } from "@/components/pixel/pixel-person";
 import type { PublicWorldState } from "@/contracts/schemas";
 import { relationshipNoteOf } from "@/lib/turn/character-note";
+import { cn } from "@/lib/utils";
 
 type State = z.infer<typeof PublicWorldState>;
 
 /** 右：登場人物（ドット絵・名前・役割・信頼・関係）。身近な人から作った人物に印 */
-export function CharactersPanel({ characters }: { characters: State["characters"] }) {
+export function CharactersPanel({ characters, trustDeltas = null }: { characters: State["characters"]; trustDeltas?: Record<string, number> | null }) {
   if (characters.length === 0) return <p className="text-sm text-muted-foreground">まだ登場人物はいません。</p>;
   return (
     <ul className="flex flex-col gap-3">
       {characters.map((c) => {
         const note = relationshipNoteOf(c);
+        const delta = trustDeltas?.[c.id] ?? 0;
         return (
           <li key={c.id} className="flex gap-3">
             <PixelPerson id={c.id} scale={2} className="shrink-0" />
@@ -31,6 +33,12 @@ export function CharactersPanel({ characters }: { characters: State["characters"
                   <span className="absolute inset-y-0 left-0 bg-primary" style={{ width: `${c.trust}%` }} />
                 </span>
                 <span className="font-dot text-primary">{c.trust}</span>
+                {/* 前のターンからの増減（主人公の数値と同じ見せ方） */}
+                {delta !== 0 && (
+                  <span className={cn("font-dot motion-safe:animate-pulse", delta > 0 ? "text-primary" : "text-destructive")}>
+                    {delta > 0 ? `+${delta}` : delta}
+                  </span>
+                )}
               </div>
               {note !== null && <p className="text-xs leading-relaxed">{note}</p>}
             </div>

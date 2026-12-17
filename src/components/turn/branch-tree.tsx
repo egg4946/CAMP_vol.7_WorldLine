@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { WorldNodeSummary } from "@/lib/screen-api";
-import { buildTreeLayout, latestNodeIdOf } from "@/lib/turn/tree";
+import { branchView, buildTreeLayout, latestNodeIdOf, type TreePoint } from "@/lib/turn/tree";
 import { cn } from "@/lib/utils";
 
 const CELL_X = 40;
@@ -45,6 +45,9 @@ export function BranchTree({
   const height = PAD * 2 + (layout.height - 1) * CELL_Y;
   const focused = layout.points.find((p) => p.id === focusId) ?? null;
   const turnOf = new Map(nodes.map((n) => [n.id, n.turn]));
+  const view = branchView(currentId, nodes);
+  const onLine = new Set(view.line);
+  const pointOf = new Map(layout.points.map((p) => [p.id, p]));
 
   return (
     <div className="flex flex-col gap-3">
@@ -60,7 +63,9 @@ export function BranchTree({
                 key={`${from}-${to}`}
                 points={`${a.cx},${a.cy} ${a.cx},${b.cy} ${b.cx},${b.cy}`}
                 fill="none"
-                stroke="var(--muted-foreground)"
+                // いまの世界線は明るく、ほかの枝は控えめに
+                stroke={onLine.has(from) && onLine.has(to) ? "var(--primary)" : "var(--muted-foreground)"}
+                strokeOpacity={onLine.has(from) && onLine.has(to) ? 1 : 0.5}
                 strokeWidth={2}
               />
             );
@@ -122,33 +127,76 @@ export function BranchTree({
         </div>
       )}
 
-      <ol className="flex flex-col gap-1">
-        {[...nodes]
-          .sort((a, b) => a.turn - b.turn || Date.parse(a.createdAt) - Date.parse(b.createdAt))
-          .map((n) => {
-            const point = layout.points.find((p) => p.id === n.id);
-            return (
-              <li key={n.id}>
-                <button
-                  type="button"
-                  onClick={() => onOpen(n.id)}
-                  className={cn(
-                    "flex w-full flex-wrap items-center gap-x-2 rounded px-2 py-1.5 text-left text-sm hover:bg-muted/50",
-                    n.id === currentId && "bg-primary/10",
-                  )}
-                >
-                  {/* 日付に年が入って長いので、説明は2段目にする（細い欄でも説明と印が切れないように） */}
-                  <span className="w-14 shrink-0 font-dot">ターン{n.turn}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">{point?.date}</span>
-                  <span className="basis-full" aria-hidden />
-                  <span className="min-w-0 flex-1 truncate pl-16">{point?.label}</span>
-                  {n.id === currentId && <span className="shrink-0 font-dot text-xs text-primary">いま</span>}
-                  {n.id === latestId && <span className="shrink-0 font-dot text-xs text-accent">最新</span>}
-                </button>
+      {/* 一覧は、いまの世界線（古い順）と、ほかの枝の先端に分ける（別々の枝のターンを1列に混ぜない） */}
+      <div className="flex flex-col gap-1">
+        <p className="font-dot text-xs text-primary">いまの世界線</p>
+        <ol className="flex flex-col gap-1">
+          {view.line.map((id) => (
+            <li key={id}>
+              <NodeButton
+                turn={turnOf.get(id) ?? 0}
+                point={pointOf.get(id)}
+                current={id === currentId}
+                latest={id === latestId}
+                onOpen={() => onOpen(id)}
+              />
+            </li>
+          ))}
+        </ol>
+      </div>
+
+      {view.others.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <p className="font-dot text-xs text-muted-foreground">ほかの枝の先</p>
+          <ol className="flex flex-col gap-1">
+            {view.others.map(({ tipId, fromTurn }) => (
+              <li key={tipId}>
+                <NodeButton
+                  turn={turnOf.get(tipId) ?? 0}
+                  point={pointOf.get(tipId)}
+                  current={false}
+                  latest={tipId === latestId}
+                  note={`ターン${fromTurn}から分かれた`}
+                  onOpen={() => onOpen(tipId)}
+                />
               </li>
-            );
-          })}
-      </ol>
+            ))}
+          </ol>
+        </div>
+      )}
     </div>
+  );
+}
+
+/** 一覧の1行（ターン・日付・説明と印）。日付に年が入って長いので、説明は2段目にする（細い欄でも説明と印が切れないように） */
+function NodeButton({
+  turn,
+  point,
+  current,
+  latest,
+  note,
+  onOpen,
+}: {
+  turn: number;
+  point: TreePoint | undefined;
+  current: boolean;
+  latest: boolean;
+  note?: string;
+  onOpen: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className={cn("flex w-full flex-wrap items-center gap-x-2 rounded px-2 py-1.5 text-left text-sm hover:bg-muted/50", current && "bg-primary/10")}
+    >
+      <span className="w-14 shrink-0 font-dot">ターン{turn}</span>
+      <span className="shrink-0 text-xs text-muted-foreground">{point?.date}</span>
+      <span className="basis-full" aria-hidden />
+      <span className="min-w-0 flex-1 truncate pl-16">{point?.label}</span>
+      {current && <span className="shrink-0 font-dot text-xs text-primary">いま</span>}
+      {latest && <span className="shrink-0 font-dot text-xs text-accent">最新</span>}
+      {note && <span className="basis-full pl-16 text-[11px] text-muted-foreground">{note}</span>}
+    </button>
   );
 }
