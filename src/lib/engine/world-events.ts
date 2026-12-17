@@ -4,7 +4,7 @@
  */
 import { getCloseness } from "./relations";
 import { CATEGORY_INTENSITY, categoryCounts, type Rng } from "./scoring";
-import { EventCategory, type ActionKind, type Character, type OutcomeLevel, type UserPersona, type WorldState } from "./schema";
+import { EventCategory, type ActionIntent, type ActionKind, type Character, type OutcomeLevel, type UserPersona, type WorldState } from "./schema";
 
 /** 世界の出来事のタネ（AIはこの範囲で出来事を書く） */
 export type WorldEventSeed = {
@@ -17,7 +17,26 @@ export type WorldEventSeed = {
   causeEventIds: string[];
   /** 主人公がいない、登場人物どうしの出来事か */
   withoutProtagonist: boolean;
+  /**
+   * 主人公の今の行動への反応（目撃・噂・疑い・ニュース）を書くタネか。無ければ false。
+   * 反応のタネは主人公起因・伏線なし・原因は今の行動だけ（設計書 2026-12-17 世界が行動に反応する）
+   */
+  reactsToAction?: boolean;
 };
+
+/** 目立つ行動：能力を使う・対立する・大胆なやり方（世界が反応しやすい） */
+export function isConspicuous(intent: Pick<ActionIntent, "kind" | "approach">): boolean {
+  return intent.kind === "use_ability" || intent.kind === "confront" || intent.approach === "bold";
+}
+
+/** 目立つ行動のターンに足す、世界の出来事の起きやすさ */
+const CONSPICUOUS_BONUS = 0.3;
+/** 目立つ行動のあと、世界の出来事を「行動への反応」にする確率 */
+const REACTION_CHANCE = 0.75;
+/** 反応を、主人公のいない場での噂にする確率（登録した人が2人以上いるときだけ） */
+const REACTION_GOSSIP_CHANCE = 0.4;
+/** 反応が起きる日（行動の何日後か）。時間を長く進めても、反応は行動の直後に来る */
+export const REACTION_EVENT_DAY = 0.25;
 
 const BASE_CHANCE = 1 / 3;
 const MIN_CHANCE = 0.05;
@@ -37,11 +56,11 @@ function oldestOpenThreadAge(state: WorldState): number {
 
 /**
  * このターンに世界の出来事を起こすか。基本は約1/3。
- * 進める期間が長いほど・未解決の伏線が古いほど起きやすく、秘密を打ち明けた・対立したなど行動の結果が大きかったターンは起きにくい。
+ * 進める期間が長いほど・未解決の伏線が古いほど・行動が目立つほど起きやすく、秘密を打ち明けた・対立したなど行動の結果が大きかったターンは起きにくい。
  */
 export function shouldTriggerWorldEvent(
   state: WorldState,
-  input: { days: number; actionLevel: OutcomeLevel; actionKind: ActionKind },
+  input: { days: number; actionLevel: OutcomeLevel; actionKind: ActionKind; actionApproach?: ActionIntent["approach"] },
   rng: Rng,
 ): boolean {
   let chance = BASE_CHANCE;
@@ -49,6 +68,8 @@ export function shouldTriggerWorldEvent(
   const age = oldestOpenThreadAge(state);
   if (age > 0) chance += Math.min(0.2, 0.03 * age);
   if ((input.actionKind === "reveal" || input.actionKind === "confront") && input.actionLevel === "success") chance -= 0.15;
+  // 目立つ行動は世界が反応しやすい（足してから上限・下限で丸める）
+  if (isConspicuous({ kind: input.actionKind, approach: input.actionApproach ?? "normal" })) chance += CONSPICUOUS_BONUS;
   chance = Math.min(MAX_CHANCE, Math.max(MIN_CHANCE, chance));
   return rng() < chance;
 }
@@ -90,8 +111,46 @@ function categoryWeight(state: WorldState, persona: UserPersona, category: Event
   return weight;
 }
 
-/** 世界の出来事のタネを決める（カテゴリ・人物・伏線） */
-export function chooseWorldEventSeed(state: WorldState, persona: UserPersona, actionEventId: string, rng: Rng): WorldEventSeed {
+/** 親しい組ほど選ばれやすく、登録した人どうしの組を1つ選ぶ（2人以上いるときだけ呼ぶ） */
+function pickRegisteredPair(state: WorldState, registered: Character[], rng: Rng): [Character, Character] {
+  const pairs: [Character, Character][] = [];
+  for (let i = 0; i < registered.length; i++) {
+    for (let j = i + 1; j < registered.length; j++) pairs.push([registered[i], registered[j]]);
+  }
+  return pickWeighted(pairs, ([x, y]) => 10 + getCloseness(state, x.id, y.id), rng);
+}
+
+/**
+ * 行動への反応のタネ。配役は、主人公のいない場での噂（登録した人が2人以上のとき）→ 行動の相手 → 登録した人1人 → 人物なし の順。
+ * 人物なしなら、AIは架空の目撃者を作らず、行動の痕跡で反応を描く。
+ */
+function reactionSeed(state: WorldState, actionEventId: string, targetCharacterId: string | null, rng: Rng): WorldEventSeed {
+  const common = { category: "protagonist" as const, threadId: null, causeEventIds: [actionEventId], reactsToAction: true };
+  const registered = state.characters.filter((c) => c.registeredPersonId !== null);
+  if (registered.length >= 2 && rng() < REACTION_GOSSIP_CHANCE) {
+    const [a, b] = pickRegisteredPair(state, registered, rng);
+    return { ...common, characterIds: [a.id, b.id], withoutProtagonist: true };
+  }
+  const target = targetCharacterId === null ? undefined : state.characters.find((c) => c.id === targetCharacterId);
+  if (target) return { ...common, characterIds: [target.id], withoutProtagonist: false };
+  if (registered.length > 0) return { ...common, characterIds: [registered[Math.floor(rng() * registered.length)].id], withoutProtagonist: false };
+  return { ...common, characterIds: [], withoutProtagonist: false };
+}
+
+/**
+ * 世界の出来事のタネを決める（カテゴリ・人物・伏線）。
+ * 目立つ行動のあとは、確率 REACTION_CHANCE でその行動への反応のタネにする。目立たない行動・行動を渡さないときは今までと同じ
+ */
+export function chooseWorldEventSeed(
+  state: WorldState,
+  persona: UserPersona,
+  actionEventId: string,
+  rng: Rng,
+  action?: Pick<ActionIntent, "kind" | "approach" | "targetCharacterId">,
+): WorldEventSeed {
+  if (action && isConspicuous(action) && rng() < REACTION_CHANCE) {
+    return reactionSeed(state, actionEventId, action.targetCharacterId, rng);
+  }
   const category = pickWeighted(EventCategory.options, (c) => categoryWeight(state, persona, c), rng);
 
   const registered = state.characters.filter((c) => c.registeredPersonId !== null);
@@ -99,11 +158,7 @@ export function chooseWorldEventSeed(state: WorldState, persona: UserPersona, ac
   let withoutProtagonist = false;
   if (registered.length >= 2 && rng() < WITHOUT_PROTAGONIST_CHANCE) {
     // 友人同士の出来事：親しい組ほど選ばれやすい
-    const pairs: [Character, Character][] = [];
-    for (let i = 0; i < registered.length; i++) {
-      for (let j = i + 1; j < registered.length; j++) pairs.push([registered[i], registered[j]]);
-    }
-    const [a, b] = pickWeighted(pairs, ([x, y]) => 10 + getCloseness(state, x.id, y.id), rng);
+    const [a, b] = pickRegisteredPair(state, registered, rng);
     characterIds = [a.id, b.id];
     withoutProtagonist = true;
   } else if (state.characters.length > 0) {
@@ -122,7 +177,7 @@ export function chooseWorldEventSeed(state: WorldState, persona: UserPersona, ac
     if (turnOf.has(thread.originEventId) && !causeEventIds.includes(thread.originEventId)) causeEventIds.push(thread.originEventId);
   }
 
-  return { category, characterIds, threadId, causeEventIds, withoutProtagonist };
+  return { category, characterIds, threadId, causeEventIds, withoutProtagonist, reactsToAction: false };
 }
 
 /** 出来事が起きる日（開始から何日後か。0〜days、6時間刻み） */
