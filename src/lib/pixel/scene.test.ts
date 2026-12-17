@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { z } from "zod";
 import type { PublicWorldState } from "@/contracts/schemas";
-import { footYFor, pickBackground, pickCast, pickEffect, SCENE_IMAGES_READY, type SceneBackground } from "./scene";
+import { footYFor, pickBackground, pickCast, pickEffect, pickProp, placeProp, SCENE_IMAGES_READY, SCENE_PROP_SIZES, type SceneBackground } from "./scene";
 
 type State = z.infer<typeof PublicWorldState>;
 type EventRecord = State["eventHistory"][number];
@@ -221,5 +221,62 @@ describe("pickEffect（天候・異変の演出）", () => {
   it("最新の出来事のタイトル・要約も見る（古い出来事は見ない）", () => {
     expect(pick("", "town", [event({ title: "空の裂け目" })])).toBe("sky-rift");
     expect(pick("", "town", [event({ id: "e-1", title: "空の裂け目" }), event({ id: "e-2", title: "散歩" })])).toBeNull();
+  });
+});
+
+describe("pickProp（床の小物）", () => {
+  const pick = (narrative: string, background: SceneBackground = "town", history: EventRecord[] = []) =>
+    pickProp({ eventHistory: history, narrative, background });
+
+  it("言葉が無ければ小物なし", () => {
+    expect(pick("友人と話した")).toBeNull();
+  });
+
+  it("物語の言葉で床の小物を1つ選ぶ", () => {
+    expect(pick("キャリーケースを引いて駅へ向かった", "station")).toBe("suitcase");
+    expect(pick("引っ越しの準備を始めた", "room")).toBe("cardboard-boxes");
+    expect(pick("段ボールを開けると、中は空だった", "room")).toBe("cardboard-boxes-open");
+    expect(pick("玄関に小包が届いていた", "room")).toBe("parcel");
+    expect(pick("買い物の帰りに声をかけられた")).toBe("paper-bag");
+    expect(pick("リュックを背負い直した", "classroom")).toBe("backpack");
+    expect(pick("通行止めの先で何かが起きている")).toBe("barricade");
+    expect(pick("工事中の道を避けた")).toBe("traffic-cone");
+    expect(pick("自転車で川沿いを走った", "park")).toBe("bicycle");
+  });
+
+  it("傘は屋外なら開いた傘、屋内なら閉じた傘", () => {
+    expect(pick("傘を置いて空を見上げた", "park")).toBe("umbrella");
+    expect(pick("傘を置いて空を見上げた", "hospital-waiting")).toBe("umbrella-folded");
+  });
+
+  it("屋外にしか置かない小物（規制柵・コーン・自転車）は、屋内の背景では置かない", () => {
+    expect(pick("通行止めのニュースを見た", "room")).toBeNull();
+    expect(pick("自転車の鍵を探した", "room")).toBeNull();
+  });
+
+  it("「コーンスープ」はコーンにしない", () => {
+    expect(pick("コーンスープを飲んだ")).toBeNull();
+  });
+
+  it("最新の出来事のタイトル・要約も見る", () => {
+    expect(pick("", "room", [event({ title: "見知らぬ小包" })])).toBe("parcel");
+  });
+});
+
+describe("placeProp（小物の置き場所）", () => {
+  it("小物の下辺を足元にそろえ、並んだ人物の右に間をあけて置く", () => {
+    const p = placeProp({ prop: "suitcase", footY: 115, peopleRight: 180 });
+    expect(p).toEqual({ x: 188, y: 115 - SCENE_PROP_SIZES.suitcase.height, ...SCENE_PROP_SIZES.suitcase });
+  });
+
+  it("右にはみ出すなら、場面（320）の中に収める", () => {
+    const p = placeProp({ prop: "barricade", footY: 112, peopleRight: 300 });
+    expect(p.x + p.width).toBeLessThanOrEqual(320);
+  });
+
+  it("小物の大きさは素材の原寸", () => {
+    expect(SCENE_PROP_SIZES.barricade).toEqual({ width: 38, height: 17 });
+    expect(SCENE_PROP_SIZES.parcel).toEqual({ width: 15, height: 11 });
+    expect(SCENE_PROP_SIZES["umbrella-folded"]).toEqual({ width: 22, height: 17 });
   });
 });

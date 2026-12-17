@@ -173,6 +173,75 @@ export function pickEffect(input: { eventHistory: State["eventHistory"]; narrati
   return hit?.effect ?? null;
 }
 
+/**
+ * 床に置く小物（public/scenes/props/<名前>.png。docs/scene-assets.md）。
+ * 背景には机の高さの情報が無いので、机の上に置く小物（スマートフォン・マグカップなど）は使わない
+ */
+export type SceneProp =
+  | "suitcase"
+  | "cardboard-boxes"
+  | "cardboard-boxes-open"
+  | "parcel"
+  | "paper-bag"
+  | "backpack"
+  | "umbrella"
+  | "umbrella-folded"
+  | "barricade"
+  | "traffic-cone"
+  | "bicycle";
+
+/** 小物の原寸（px） */
+export const SCENE_PROP_SIZES: Record<SceneProp, { width: number; height: number }> = {
+  suitcase: { width: 13, height: 21 },
+  "cardboard-boxes": { width: 27, height: 17 },
+  "cardboard-boxes-open": { width: 27, height: 17 },
+  parcel: { width: 15, height: 11 },
+  "paper-bag": { width: 12, height: 15 },
+  backpack: { width: 12, height: 15 },
+  umbrella: { width: 22, height: 17 },
+  "umbrella-folded": { width: 22, height: 17 },
+  barricade: { width: 38, height: 17 },
+  "traffic-cone": { width: 10, height: 13 },
+  bicycle: { width: 28, height: 17 },
+};
+
+/**
+ * 言葉で選ぶ小物（上から順に探し、置くのは1つだけ）。outdoorOnly は屋外の背景だけに置く。
+ * indoor があれば、屋内の背景ではそちらを置く（傘は屋内では閉じた傘）
+ */
+const PROP_PATTERNS: ReadonlyArray<{ prop: SceneProp; pattern: RegExp; outdoorOnly?: boolean; indoor?: SceneProp }> = [
+  { prop: "barricade", pattern: /通行止め|規制線|立入禁止|立ち入り禁止/, outdoorOnly: true },
+  // 「コーンスープ」に当たらないよう、コーンは呼び方を限る
+  { prop: "traffic-cone", pattern: /工事中|工事現場|交通コーン|カラーコーン/, outdoorOnly: true },
+  { prop: "cardboard-boxes-open", pattern: /(段ボール|ダンボール|箱)を開け|開封/ },
+  { prop: "cardboard-boxes", pattern: /引っ越し|段ボール|ダンボール/ },
+  { prop: "parcel", pattern: /小包|荷物が届|宅配/ },
+  { prop: "suitcase", pattern: /キャリーケース|スーツケース|旅行/ },
+  { prop: "paper-bag", pattern: /紙袋|買い物|お土産|おみやげ/ },
+  { prop: "backpack", pattern: /リュック|バックパック/ },
+  { prop: "umbrella", pattern: /傘/, indoor: "umbrella-folded" },
+  { prop: "bicycle", pattern: /自転車/, outdoorOnly: true },
+];
+
+/** 床に置く小物を、最新の出来事と物語の言葉から選ぶ（AIは使わない）。無ければ null */
+export function pickProp(input: { eventHistory: State["eventHistory"]; narrative: string; background: SceneBackground }): SceneProp | null {
+  const latest = input.eventHistory.at(-1);
+  const text = [latest?.title ?? "", latest?.summary ?? "", input.narrative].join("\n");
+  const outdoor = OUTDOOR.has(input.background);
+  const hit = PROP_PATTERNS.find(({ pattern, outdoorOnly }) => (outdoor || !outdoorOnly) && pattern.test(text));
+  if (!hit) return null;
+  return !outdoor && hit.indoor ? hit.indoor : hit.prop;
+}
+
+/** 小物と人物のあいだ（px） */
+const PROP_GAP = 8;
+
+/** 小物の置き場所：下辺を足元にそろえ、並んだ人物の右（peopleRight）に間をあけて置く。右にはみ出すなら場面の中に収める */
+export function placeProp(input: { prop: SceneProp; footY: number; peopleRight: number }): { x: number; y: number; width: number; height: number } {
+  const { width, height } = SCENE_PROP_SIZES[input.prop];
+  return { x: Math.min(input.peopleRight + PROP_GAP, 320 - width), y: input.footY - height, width, height };
+}
+
 /** 場面に並べる人物：物語に名前が出てくる人を最大3人、出てこなければ信頼の高い順に2人 */
 export function pickCast(characters: State["characters"], narrative: string): State["characters"] {
   const named = characters.filter((c) => c.name !== "" && narrative.includes(c.name));
