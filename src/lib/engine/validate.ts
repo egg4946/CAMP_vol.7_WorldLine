@@ -230,6 +230,9 @@ function seedIssues(seed: WorldEventSeed, candidate: EventCandidate): Validation
     if (effect.type === "resolve_thread" && effect.threadId !== seed.threadId) {
       issues.push({ code: "OUT_OF_SEED", message: `伏線 ${effect.threadId} はタネの伏線ではない` });
     }
+    if (seed.withoutProtagonist && (effect.type === "add_goal" || effect.type === "remove_goal")) {
+      issues.push({ code: "OUT_OF_SEED", message: "主人公のいない場面なのに、主人公の目標を変えている" });
+    }
   }
   return issues;
 }

@@ -42,7 +42,6 @@ export function buildSimulationOutputSchema(
       knownByProtagonist: z.boolean(),
       characterIds: listOf(characterId),
     }),
-    z.object({ type: z.literal("add_goal"), goal: z.string() }),
     z.object({ type: z.literal("open_thread"), thread: z.object({ id: EntityId.describe("新しい英数字ID"), description: z.string() }) }),
     z.object({
       type: z.literal("change_stat").describe("主人公の数値を変える（-15〜15。プログラムが上限と丸めをかける）"),
@@ -78,8 +77,12 @@ export function buildSimulationOutputSchema(
   }
   if (openThreadId) effects.push(z.object({ type: z.literal("resolve_thread"), threadId: openThreadId }));
   if (state.protagonist.money !== null) effects.push(z.object({ type: z.literal("change_money"), delta: z.number() }));
-  if (state.protagonist.currentGoals.length > 0) {
-    effects.push(z.object({ type: z.literal("remove_goal"), goal: z.enum(state.protagonist.currentGoals as [string, ...string[]]) }));
+  // 主人公のいないタネでは、主人公の目標を変えさせない（主人公が知らないことが、目標から画面と選択肢に漏れるため）
+  if (!seed?.withoutProtagonist) {
+    effects.push(z.object({ type: z.literal("add_goal"), goal: z.string() }));
+    if (state.protagonist.currentGoals.length > 0) {
+      effects.push(z.object({ type: z.literal("remove_goal"), goal: z.enum(state.protagonist.currentGoals as [string, ...string[]]) }));
+    }
   }
 
   const requiredKnowledge =
