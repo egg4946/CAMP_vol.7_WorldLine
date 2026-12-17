@@ -10,6 +10,7 @@ import { advanceTime } from "@/lib/engine/time";
 import { AiError } from "@/server/ai/errors";
 import { MockWorldLineAi } from "@/server/ai/mock";
 import type { ProposeEventsInput, WorldLineAi } from "@/server/ai/port";
+import { buildWorldEventPrompt } from "./prompts";
 import { runTurn, type TurnInput, type TurnProgress, type TurnResult } from "./turn";
 
 type Action = z.infer<typeof AdvanceRequest>["action"];
@@ -460,5 +461,34 @@ describe("runTurn（世界が行動に反応する）", () => {
     const ai = new SpyAi();
     await run(input({ ai, choices: four }));
     expect(ai.choiceInputs[0].previousChoiceLabels).toEqual(["友人Aと話す", "図書館で暖かく過ごす", "カフェの裏口を探る"]);
+  });
+
+  it("反応のタネで選択肢を選んだときは、要約が抽象的でも、選んだラベルが出来事のプロンプトに届く（成否は level のまま）", async () => {
+    const vague: Choice = {
+      ...loud,
+      label: "教室の時計を止めて、黒板の文字を消してみせる",
+      intent: { ...loud.intent, summary: "能力を使う" },
+    };
+    const ai = new SpyAi(oneEvent({ category: "protagonist" }));
+    await run(input({ ai, choices: [vague], action: { type: "choice", choiceId: "c-loud" }, worldEvent: "always", rng: constant(0.5) }));
+    expect(ai.eventInputs[0].seed.reactsToAction).toBe(true);
+    expect(ai.eventInputs[0].action.choiceLabel).toBe("教室の時計を止めて、黒板の文字を消してみせる");
+    const world = JSON.parse(buildWorldEventPrompt(ai.eventInputs[0]).user.split("\n")[1]) as {
+      thisTurnAction: { summary: string; choiceLabel: string | null; level: string };
+    };
+    expect(world.thisTurnAction.choiceLabel).toBe("教室の時計を止めて、黒板の文字を消してみせる");
+    expect(world.thisTurnAction.summary).toBe("能力を使う");
+    expect(world.thisTurnAction.level).toBe(ai.eventInputs[0].action.level);
+  });
+
+  it("反応ではないタネや自由入力の行動では、ラベルを出来事のプロンプトに渡さない", async () => {
+    const quiet = new SpyAi(oneEvent({ category: "relationship" }));
+    // 目立たない行動（talk・normal）のあとのタネは反応にならない
+    await run(input({ ai: quiet, worldEvent: "always", rng: constant(0.5) }));
+    expect(quiet.eventInputs[0].seed.reactsToAction).toBe(false);
+    expect(quiet.eventInputs[0].action.choiceLabel).toBeNull();
+    const free = new SpyAi(oneEvent({ category: "protagonist" }));
+    await run(input({ ai: free, action: { type: "free_text", text: "教室で時間を止めて大胆にいたずらする" }, worldEvent: "always", rng: constant(0.5) }));
+    expect(free.eventInputs[0].action.choiceLabel).toBeNull();
   });
 });

@@ -35,8 +35,12 @@ export type ProposeEventsInput = {
   seed: WorldEventSeed;
   /** 出来事が起きた日（ISO 8601） */
   at: string;
-  /** このターンの行動と結果（行動の記録のID） */
-  action: { intent: ActionIntent; level: OutcomeLevel; eventId: string };
+  /**
+   * このターンの行動と結果（行動の記録のID）。
+   * choiceLabel は、反応のタネで選択肢を選んだときだけ、そのラベル（intent.summary は抽象的なことがあるので、何をしたかの具体的な中身として添える）。
+   * それ以外は null。成否は level が正
+   */
+  action: { intent: ActionIntent; level: OutcomeLevel; eventId: string; choiceLabel?: string | null };
   signal?: AbortSignal;
 };
 

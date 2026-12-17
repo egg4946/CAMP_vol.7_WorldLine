@@ -117,7 +117,13 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
       state: atEvent,
       seed,
       at,
-      action: { intent, level: outcome.level, eventId: applied.eventId },
+      action: {
+        intent,
+        level: outcome.level,
+        eventId: applied.eventId,
+        // 反応のタネで選択肢を選んだときだけ、何をしたかの具体的な中身としてラベルを添える（成否は level が正。設計書 2026-12-17 B-2）
+        choiceLabel: seed.reactsToAction && choiceTaken.type === "choice" ? choiceTaken.label : null,
+      },
       signal,
     });
     // 新しいIDの衝突と集合の重複は、検証の前にプログラムで整える（設計書 2026-12-15 AI出力の整形）

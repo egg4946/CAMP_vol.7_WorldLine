@@ -38,6 +38,7 @@ Groqの無料枠でのリハーサル（世界線「透明な一日」）で、�
 
 **B-2. 世界の出来事のプロンプト**（`WORLD_EVENT_SYSTEM`・`buildWorldEventPrompt`）
 - `seed.reactsToAction` を渡す。true なら「thisTurnAction（とその成否）に、人や世界がどう気づき・反応したかを書く（目撃・噂・疑い・ニュース）。成否と矛盾させない。人物がいなければ行動の痕跡で描く」
+- 反応のタネで選択肢を選んだときだけ、選んだラベルを `thisTurnAction.choiceLabel` として添える（行動の要約 `intent.summary` は「能力を使う」のように抽象的なことがあり、何をしたかが届かないため。2026-12-18 レビューで追加）。成否は引き続き `level` が正。自由入力や反応でないタネでは null
 - **mock**（`src/server/ai/mock.ts`）：新しい項目で壊れないこと（`mock.test.ts`）
 - 行動の設計書（`docs/superpowers/specs/2026-12-03-action-driven-turn-design.md` の 6.7）に、反応のタネ・起きやすさ・因果の固定・起きる日を追記する
 

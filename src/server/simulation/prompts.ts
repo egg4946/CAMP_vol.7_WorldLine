@@ -80,7 +80,7 @@ const WORLD_EVENT_SYSTEM = `あなたは「WorldLine」の世界シミュレー�
 - カテゴリは seed.category、人物は characters（タネの人物）だけ。seed.thread があれば、それを進めるか解決する
 - seed.withoutProtagonist が true なら、主人公のいない登場人物どうしの場面にする（主人公はまだ知らない）
 - thisTurnAction（主人公の行動と結果）を受けてよい。原因にした出来事のIDは causeEventIds に書く
-- seed.reactsToAction が true なら、thisTurnAction のあと（currentDate の時点）に、人や世界がどう気づき・反応したかを書く（目撃・噂・疑い・ニュース など）。行動の場面そのものは書き直さない。成否（level）と矛盾させない。characters が空なら、架空の目撃者を作らず、その行動から自然に残る痕跡（物の位置・記録・ニュース など）で描く
+- seed.reactsToAction が true なら、thisTurnAction のあと（currentDate の時点）に、人や世界がどう気づき・反応したかを書く（目撃・噂・疑い・ニュース など）。行動の場面そのものは書き直さない。成否（level）と矛盾させない。characters が空なら、架空の目撃者を作らず、その行動から自然に残る痕跡（物の位置・記録・ニュース など）で描く。thisTurnAction.choiceLabel があれば、それが主人公のしようとした具体的な行動（成否は level が正。label のとおりに成し遂げたことにしない）
 - 結末や最終的な成否を決めず、次の一歩として自然に起こることだけ。世界の法則（rules）を守る
 - 人物は自分の目的（goals）と知っている事実（knownFactIds）で動く。知らない事実を前提にするなら requiredKnowledge に書く
 - 人物像（personaFacts）が関係するなら relatedPersonaFactIds にIDを書く
@@ -115,7 +115,14 @@ export function buildWorldEventPrompt(input: Omit<ProposeEventsInput, "signal">)
     })),
     bonds: state.bonds.filter((b) => seedIds.has(b.characterIds[0]) && seedIds.has(b.characterIds[1])),
     facts: state.facts,
-    thisTurnAction: { eventId: action.eventId, summary: action.intent.summary, kind: action.intent.kind, approach: action.intent.approach, level: action.level },
+    thisTurnAction: {
+      eventId: action.eventId,
+      summary: action.intent.summary,
+      choiceLabel: action.choiceLabel ?? null,
+      kind: action.intent.kind,
+      approach: action.intent.approach,
+      level: action.level,
+    },
     recentEvents: state.eventHistory.slice(-RECENT_EVENTS).map(({ id, title, summary }) => ({ id, title, summary })),
   });
   return { system: WORLD_EVENT_SYSTEM, user: `# 現在の世界とタネ\n${user}\n\nタネに沿った出来事を1件、JSONで出力してください。` };
