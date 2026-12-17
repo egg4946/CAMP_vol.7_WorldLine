@@ -134,6 +134,42 @@ export function pickBackground(input: {
   return night ? "night" : "town";
 }
 
+/** 背景に重ねる演出（public/scenes/overlays/<名前>.png。320×128 の透過画像。docs/scene-assets.md） */
+export type SceneEffect = "time-stop" | "sky-rift" | "floating-debris" | "snow" | "rain" | "fog";
+
+/** 演出の呼び方（場面の読み上げに使う） */
+export const SCENE_EFFECT_LABELS: Record<SceneEffect, string> = {
+  "time-stop": "時間停止",
+  "sky-rift": "空の裂け目",
+  "floating-debris": "浮遊物",
+  snow: "雪",
+  rain: "雨",
+  fog: "霧",
+};
+
+/** 言葉で選ぶ演出（上から順に探す。異変を天候より先にし、出すのは1つだけ）。outdoorOnly は屋外の背景だけに出す */
+const EFFECT_KEYWORDS: ReadonlyArray<{ effect: SceneEffect; words: readonly string[]; outdoorOnly: boolean }> = [
+  { effect: "time-stop", words: ["時間停止", "時間が止ま", "時間を止め", "時が止ま", "時を止め"], outdoorOnly: false },
+  { effect: "sky-rift", words: ["裂け目", "空が割れ", "空に亀裂"], outdoorOnly: false },
+  { effect: "floating-debris", words: ["宙に浮", "浮かび上が", "浮き上が"], outdoorOnly: false },
+  // 「雨上がり」のような、降っていない言い方に当たらないよう、降っている言い方だけにする
+  { effect: "snow", words: ["雪が", "雪の", "雪に", "吹雪", "粉雪", "雪景色"], outdoorOnly: true },
+  { effect: "rain", words: ["雨が", "雨の", "雨に", "雨粒", "雨音", "土砂降り", "小雨", "大雨", "にわか雨"], outdoorOnly: true },
+  { effect: "fog", words: ["霧"], outdoorOnly: true },
+];
+
+/** 天候の演出を重ねる屋外の背景（屋内の絵に雨や雪を降らせない） */
+const OUTDOOR: ReadonlySet<SceneBackground> = new Set(["town", "station", "park", "park_night", "night", "unreal"]);
+
+/** 背景に重ねる演出を、最新の出来事と物語の言葉から選ぶ（AIは使わない）。無ければ null */
+export function pickEffect(input: { eventHistory: State["eventHistory"]; narrative: string; background: SceneBackground }): SceneEffect | null {
+  const latest = input.eventHistory.at(-1);
+  const text = [latest?.title ?? "", latest?.summary ?? "", input.narrative].join("\n");
+  const outdoor = OUTDOOR.has(input.background);
+  const hit = EFFECT_KEYWORDS.find(({ words, outdoorOnly }) => (outdoor || !outdoorOnly) && words.some((w) => text.includes(w)));
+  return hit?.effect ?? null;
+}
+
 /** 場面に並べる人物：物語に名前が出てくる人を最大3人、出てこなければ信頼の高い順に2人 */
 export function pickCast(characters: State["characters"], narrative: string): State["characters"] {
   const named = characters.filter((c) => c.name !== "" && narrative.includes(c.name));

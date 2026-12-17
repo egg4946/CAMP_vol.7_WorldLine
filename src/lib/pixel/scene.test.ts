@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { z } from "zod";
 import type { PublicWorldState } from "@/contracts/schemas";
-import { footYFor, pickBackground, pickCast, SCENE_IMAGES_READY, type SceneBackground } from "./scene";
+import { footYFor, pickBackground, pickCast, pickEffect, SCENE_IMAGES_READY, type SceneBackground } from "./scene";
 
 type State = z.infer<typeof PublicWorldState>;
 type EventRecord = State["eventHistory"][number];
@@ -177,5 +177,43 @@ describe("pickCast", () => {
 
   it("0人なら空", () => {
     expect(pickCast([], "タク")).toEqual([]);
+  });
+});
+
+describe("pickEffect（天候・異変の演出）", () => {
+  const pick = (narrative: string, background: SceneBackground = "town", history: EventRecord[] = []) =>
+    pickEffect({ eventHistory: history, narrative, background });
+
+  it("言葉が無ければ演出なし", () => {
+    expect(pick("友人と話した")).toBeNull();
+    expect(pick("")).toBeNull();
+  });
+
+  it("異変：時間停止・空の裂け目・浮遊物（屋内の背景でも出す）", () => {
+    expect(pick("あなたが時間を止めると、雨粒が空中で止まった", "room")).toBe("time-stop");
+    expect(pick("時が止まったように静かだった", "classroom")).toBe("time-stop");
+    expect(pick("空に裂け目が走った")).toBe("sky-rift");
+    expect(pick("紙片が宙に浮いた", "indoor")).toBe("floating-debris");
+  });
+
+  it("天候：雨・雪・霧は屋外の背景だけ（部屋の中に雨を降らせない）", () => {
+    expect(pick("冷たい雨が降り出した")).toBe("rain");
+    expect(pick("雪が舞う公園", "park")).toBe("snow");
+    expect(pick("川沿いに霧が出ていた", "park_night")).toBe("fog");
+    expect(pick("窓の外で雨が降っている", "room")).toBeNull();
+    expect(pick("雨の中、病院に駆け込んだ", "hospital-waiting")).toBeNull();
+  });
+
+  it("雨上がりは雨にしない", () => {
+    expect(pick("雨上がりの道を歩いた")).toBeNull();
+  });
+
+  it("異変を天候より優先する（演出は1つだけ）", () => {
+    expect(pick("雨の中で時間を止めた")).toBe("time-stop");
+  });
+
+  it("最新の出来事のタイトル・要約も見る（古い出来事は見ない）", () => {
+    expect(pick("", "town", [event({ title: "空の裂け目" })])).toBe("sky-rift");
+    expect(pick("", "town", [event({ id: "e-1", title: "空の裂け目" }), event({ id: "e-2", title: "散歩" })])).toBeNull();
   });
 });
