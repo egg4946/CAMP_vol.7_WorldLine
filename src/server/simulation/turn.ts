@@ -13,7 +13,7 @@ import { selectEvent, type Rng } from "@/lib/engine/scoring";
 import { tidyChoiceLabels, tidyEventCandidates } from "@/lib/engine/tidy";
 import { addDays, advanceTime, skipDays } from "@/lib/engine/time";
 import { validateCandidate } from "@/lib/engine/validate";
-import { chooseWorldEventSeed, pickEventDay, shouldTriggerWorldEvent } from "@/lib/engine/world-events";
+import { chooseWorldEventSeed, pickCandidatesDay, pinCandidatesToSeed, shouldTriggerWorldEvent } from "@/lib/engine/world-events";
 import type { ChoiceTakenValue, WorldLineAi } from "@/server/ai/port";
 
 /** 途中経過（APIのストリームと同じ形。そのまま送って契約の検証を通る） */
@@ -104,11 +104,12 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
   const mode = input.worldEvent ?? "auto";
   const trigger =
     mode === "always" ||
-    (mode === "auto" && shouldTriggerWorldEvent(state, { days, actionLevel: outcome.level, actionKind: intent.kind }, rng));
+    (mode === "auto" && shouldTriggerWorldEvent(state, { days, actionLevel: outcome.level, actionKind: intent.kind, actionApproach: intent.approach }, rng));
 
   if (trigger) {
-    const seed = chooseWorldEventSeed(state, persona, applied.eventId, rng);
-    const day = pickEventDay(days, rng);
+    // 目立つ行動のあとは、その行動への反応のタネになりやすい（設計書 2026-12-17 B-1）
+    const seed = chooseWorldEventSeed(state, persona, applied.eventId, rng, intent);
+    const day = pickCandidatesDay(seed, days, rng);
     const at = addDays(start.currentDate, day);
     const atEvent: WorldState = { ...advanceTime(state, day), currentDate: at };
     const output = await ai.proposeEvents({
@@ -120,7 +121,8 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
       signal,
     });
     // 新しいIDの衝突と集合の重複は、検証の前にプログラムで整える（設計書 2026-12-15 AI出力の整形）
-    const candidates = tidyEventCandidates(atEvent, output.candidates, start.turn + 1);
+    // 反応の原因・主人公のいない場面の事実は、AIの出力に任せずプログラムで固定する（設計書 2026-12-17 B-1）
+    const candidates = pinCandidatesToSeed(tidyEventCandidates(atEvent, output.candidates, start.turn + 1), seed, applied.eventId);
     const valid = candidates.filter((c) => validateCandidate(atEvent, persona, c, { seed }).length === 0);
     const picked = selectEvent(valid, atEvent, persona, { rng });
     if (!picked) {
@@ -177,7 +179,14 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
 
   // 9. 次の選択肢（保留中の決断があれば、それに答えるもの）
   // 文言の末尾の「（talk）」などは、プログラムで取り除く
-  const choices = tidyChoiceLabels((await ai.proposeChoices({ persona, state, narrative, signal })).choices);
+  // 前のターンの選択肢（選ばれなかったものも）を渡して、同じ案の繰り返しを避ける。
+  // 主人公のいない場面の出来事は「主人公は知らない」と渡し、それを前提にした案を作らせない（設計書 2026-12-17 A-3・A-4）
+  const unknownToProtagonist =
+    worldEvent && worldEventScene?.withoutProtagonist ? { title: worldEvent.title, summary: worldEvent.description } : null;
+  const previousChoiceLabels = input.choices.slice(0, 3).map((c) => c.label);
+  const choices = tidyChoiceLabels(
+    (await ai.proposeChoices({ persona, state, narrative, previousChoiceLabels, unknownToProtagonist, signal })).choices,
+  );
 
   return {
     state,

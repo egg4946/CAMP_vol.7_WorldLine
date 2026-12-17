@@ -190,7 +190,7 @@ describe("MockWorldLineAi は AI出力の契約を満たす", () => {
 
   it("proposeChoices の出力は buildChoicesOutputSchema を通り、IDはそのまま次のターンに渡せる", async () => {
     for (const s of [state, stateWithPeople()]) {
-      const out = buildChoicesOutputSchema(s).parse(await ai.proposeChoices({ persona, state: s, narrative: "..." }));
+      const out = buildChoicesOutputSchema(s).parse(await ai.proposeChoices({ persona, state: s, narrative: "...", previousChoiceLabels: [], unknownToProtagonist: null }));
       ChoicesOutput.parse(out);
       for (const c of out.choices) {
         AdvanceRequest.parse({ requestId: crypto.randomUUID(), action: { type: "choice", choiceId: c.id } });
@@ -202,7 +202,7 @@ describe("MockWorldLineAi は AI出力の契約を満たす", () => {
   it("proposeChoices：pendingDecision があれば、選択肢の文がその問いに触れる", async () => {
     const s = sampleState();
     s.pendingDecision = { eventId: "ev-2", question: "友人Aの誘いに乗る？" };
-    const { choices } = await ai.proposeChoices({ persona, state: s, narrative: "..." });
+    const { choices } = await ai.proposeChoices({ persona, state: s, narrative: "...", previousChoiceLabels: [], unknownToProtagonist: null });
     expect(choices.some((c) => c.label.includes("友人Aの誘いに乗る？"))).toBe(true);
   });
 });

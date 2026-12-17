@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { samplePersona, sampleState } from "./fixtures";
 import { charactersFromPeople } from "./relations";
-import type { WorldState } from "./schema";
+import type { EventCandidate, WorldState } from "./schema";
 import { seededRng } from "./scoring";
-import { chooseWorldEventSeed, isConspicuous, pickEventDay, REACTION_EVENT_DAY, shouldTriggerWorldEvent } from "./world-events";
+import { chooseWorldEventSeed, isConspicuous, pickEventDay, pinCandidatesToSeed, REACTION_EVENT_DAY, shouldTriggerWorldEvent, type WorldEventSeed } from "./world-events";
 
 /** 身近な人2人（タク・ミナ）を登場人物に加えた状態 */
 function stateWithPeople(): WorldState {
@@ -228,5 +228,53 @@ describe("pickEventDay", () => {
         expect(d).toBeLessThanOrEqual(days);
       }
     }
+  });
+});
+
+describe("pinCandidatesToSeed（タネの決まりを、保存の前にプログラムで固定する）", () => {
+  const candidate: EventCandidate = {
+    id: "ev-x",
+    title: "t",
+    description: "d",
+    category: "protagonist",
+    causeEventIds: ["ev-1"],
+    relatedPersonaFactIds: [],
+    involvedCharacterIds: [],
+    requiredKnowledge: [],
+    effects: [
+      { type: "add_fact", fact: { id: "fact-x", content: "x" }, knownByProtagonist: true, characterIds: [] },
+      { type: "change_stat", stat: "stamina", delta: 3 },
+    ],
+    requiresPlayerDecision: false,
+    decisionQuestion: null,
+  };
+  const seed = (over: Partial<WorldEventSeed>): WorldEventSeed => ({
+    category: "protagonist",
+    characterIds: [],
+    threadId: null,
+    causeEventIds: ["action-t3"],
+    withoutProtagonist: false,
+    reactsToAction: false,
+    ...over,
+  });
+
+  it("反応のタネなら、原因を今の行動IDだけにする", () => {
+    const [c] = pinCandidatesToSeed([candidate], seed({ reactsToAction: true }), "action-t3");
+    expect(c.causeEventIds).toEqual(["action-t3"]);
+  });
+
+  it("主人公のいない場面なら（反応でなくても）、新しい事実を主人公が知らないことにする。ほかの効果は変えない", () => {
+    const [c] = pinCandidatesToSeed([candidate], seed({ withoutProtagonist: true, category: "relationship" }), "action-t3");
+    expect(c.effects[0]).toMatchObject({ type: "add_fact", knownByProtagonist: false });
+    expect(c.effects[1]).toEqual(candidate.effects[1]);
+    expect(c.causeEventIds).toEqual(["ev-1"]);
+  });
+
+  it("どちらでもなければ、そのまま（元の候補も書き換えない）", () => {
+    const [c] = pinCandidatesToSeed([candidate], seed({}), "action-t3");
+    expect(c).toEqual(candidate);
+    pinCandidatesToSeed([candidate], seed({ reactsToAction: true, withoutProtagonist: true }), "action-t3");
+    expect(candidate.causeEventIds).toEqual(["ev-1"]);
+    expect(candidate.effects[0]).toMatchObject({ knownByProtagonist: true });
   });
 });

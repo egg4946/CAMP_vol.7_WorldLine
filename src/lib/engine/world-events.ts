@@ -4,7 +4,7 @@
  */
 import { getCloseness } from "./relations";
 import { CATEGORY_INTENSITY, categoryCounts, type Rng } from "./scoring";
-import { EventCategory, type ActionIntent, type ActionKind, type Character, type OutcomeLevel, type UserPersona, type WorldState } from "./schema";
+import { EventCategory, type ActionIntent, type ActionKind, type Character, type EventCandidate, type OutcomeLevel, type UserPersona, type WorldState } from "./schema";
 
 /** 世界の出来事のタネ（AIはこの範囲で出来事を書く） */
 export type WorldEventSeed = {
@@ -184,4 +184,22 @@ export function chooseWorldEventSeed(
 export function pickEventDay(days: number, rng: Rng): number {
   if (days <= 0) return 0;
   return Math.min(days, Math.floor(rng() * (days * 4 + 1)) / 4);
+}
+
+/**
+ * タネの決まりを、AIの候補に保存の前にプログラムで当てはめる（AIの出力に任せない。設計書 2026-12-17）。
+ * - 反応のタネ：原因は今の行動だけ（AIが空や別の履歴のIDを返しても、行動への反応として残す）
+ * - 主人公のいない場面：新しい事実は主人公が知らないもの（選択肢の「知っている事実」に入れない）
+ */
+export function pinCandidatesToSeed(candidates: EventCandidate[], seed: WorldEventSeed, actionEventId: string): EventCandidate[] {
+  return candidates.map((c) => ({
+    ...c,
+    causeEventIds: seed.reactsToAction ? [actionEventId] : c.causeEventIds,
+    effects: seed.withoutProtagonist ? c.effects.map((e) => (e.type === "add_fact" ? { ...e, knownByProtagonist: false } : e)) : c.effects,
+  }));
+}
+
+/** 出来事が起きる日（ターンの開始から何日後か）。反応のタネは行動の直後、それ以外は期間の中から抽選する */
+export function pickCandidatesDay(seed: WorldEventSeed, days: number, rng: Rng): number {
+  return seed.reactsToAction ? Math.min(days, REACTION_EVENT_DAY) : pickEventDay(days, rng);
 }
