@@ -402,3 +402,88 @@ describe("上限いっぱいの入力", () => {
   });
 });
 
+describe("物語を場面にし、世界が行動に反応する（設計書 2026-12-17）", () => {
+  const withPeople = () => {
+    const s = sampleState();
+    s.characters.push(...charactersFromPeople(samplePersona().people));
+    return s;
+  };
+
+  it("世界の出来事：反応のタネなら reactsToAction=true と行動のやり方を渡し、反応の書き方（人物なしなら痕跡）の指示がある", () => {
+    const reaction: WorldEventSeed = { ...seed, category: "protagonist", threadId: null, characterIds: [], reactsToAction: true };
+    const p = buildWorldEventPrompt({ state: sampleState(), persona: samplePersona(), seed: reaction, at: sampleState().currentDate, action });
+    const world = jsonOf(p.user) as { seed: { reactsToAction: boolean }; thisTurnAction: { approach: string } };
+    expect(world.seed.reactsToAction).toBe(true);
+    expect(world.thisTurnAction.approach).toBe("normal");
+    expect(p.system).toContain("seed.reactsToAction");
+    expect(p.system).toContain("痕跡");
+    const plain = jsonOf(buildWorldEventPrompt({ state: sampleState(), persona: samplePersona(), seed, at: sampleState().currentDate, action }).user) as {
+      seed: { reactsToAction: boolean };
+    };
+    expect(plain.seed.reactsToAction).toBe(false);
+  });
+
+  it("描写：nearbyPeople は行動にも出来事にも関わらない登録した人だけ・最大2人・目的や記憶を含まない", () => {
+    const s = withPeople();
+    const registered = s.characters.filter((c) => c.registeredPersonId !== null);
+    registered[0].goals = ["SECRET_GOAL"];
+    registered[0].memories = ["SECRET_MEMORY"];
+    // 3人目の登録した人を足しても、渡すのは2人まで
+    s.characters.push({ ...registered[0], id: "npc-third", name: "三人目" });
+    const p = buildNarrationPrompt(narration({ before: s, after: s }));
+    const world = jsonOf(p.user) as { nearbyPeople: { id: string }[] };
+    expect(world.nearbyPeople.length).toBe(2);
+    for (const n of world.nearbyPeople) {
+      expect(s.characters.find((c) => c.id === n.id)?.registeredPersonId).not.toBeNull();
+      expect(n.id).not.toBe("npc-a");
+    }
+    expect(p.user).not.toContain("SECRET_GOAL");
+    expect(p.user).not.toContain("SECRET_MEMORY");
+    // 行動の相手（登録した人）なら nearbyPeople に入れない
+    const target = registered[1].id;
+    const q = buildNarrationPrompt(narration({ before: s, after: s, action: { intent: { ...action.intent, targetCharacterId: target }, outcome: { level: "success", chance: 0.6, effects: [] } } }));
+    expect((jsonOf(q.user) as { nearbyPeople: { id: string }[] }).nearbyPeople.map((n) => n.id)).not.toContain(target);
+  });
+
+  it("描写：場面は確定した日時の順、elapsed はターン全体の経過、記録に無い事実を作らない、数値の名前を書かない、の指示がある", () => {
+    const { system } = buildNarrationPrompt(narration());
+    expect(system).toContain("確定した日時の順");
+    expect(system).toContain("elapsed はこのターン全体の経過");
+    expect(system).toContain("nearbyPeople");
+    expect(system).toContain("確定した出来事");
+    expect(system).toContain("台詞");
+    expect(system).not.toContain("最後に次の行動を考えたくなる余白を残す");
+  });
+
+  it("選択肢：recentActions は主人公の行動の要約だけ（直近3件）、previousChoiceLabels と unknownToProtagonist を渡す", () => {
+    const s = sampleState();
+    for (let i = 3; i <= 6; i++) {
+      s.eventHistory.push({ id: `action-t${i}`, turn: i, at: s.currentDate, title: `行動${i}`, summary: `行動の要約${i}`, category: "protagonist", causeEventIds: [], outcome: "success" });
+      s.eventHistory.push({ id: `ev-w${i}`, turn: i, at: s.currentDate, title: `出来事${i}`, summary: `出来事の要約${i}`, category: "daily", causeEventIds: [], outcome: null });
+    }
+    const p = buildChoicesPrompt({
+      state: s,
+      persona: samplePersona(),
+      narrative: "物語",
+      previousChoiceLabels: ["図書館で暖かく過ごす"],
+      unknownToProtagonist: { title: "ふたりの噂話", summary: "タクとミナがあなたの話をした" },
+    });
+    const world = jsonOf(p.user) as { recentActions: string[]; previousChoiceLabels: string[]; unknownToProtagonist: { title: string } | null };
+    expect(world.recentActions).toEqual(["行動の要約4", "行動の要約5", "行動の要約6"]);
+    expect(world.previousChoiceLabels).toEqual(["図書館で暖かく過ごす"]);
+    expect(world.unknownToProtagonist?.title).toBe("ふたりの噂話");
+    const plain = jsonOf(buildChoicesPrompt({ state: sampleState(), persona: samplePersona(), narrative: "物語" }).user) as { previousChoiceLabels: string[]; unknownToProtagonist: unknown };
+    expect(plain.previousChoiceLabels).toEqual([]);
+    expect(plain.unknownToProtagonist).toBeNull();
+  });
+
+  it("選択肢：繰り返さない・主人公の知らないことを前提にしない・やらかし・決断の優先 の指示がある", () => {
+    const { system } = buildChoicesPrompt({ state: sampleState(), persona: samplePersona(), narrative: "物語" });
+    expect(system).toContain("previousChoiceLabels");
+    expect(system).toContain("recentActions");
+    expect(system).toContain("unknownToProtagonist");
+    expect(system).toContain("やらかし");
+    expect(system).toContain("pendingDecision があれば、すべての選択肢をその問いへの答えにする");
+    expect(system).toContain("より優先");
+  });
+});

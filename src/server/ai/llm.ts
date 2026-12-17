@@ -87,8 +87,8 @@ export class LlmWorldLineAi implements WorldLineAi {
     yield* this.gateway.streamText(buildNarrationPrompt(input), { signal });
   }
 
-  async proposeChoices({ state, persona, narrative, signal }: Parameters<WorldLineAi["proposeChoices"]>[0]): Promise<ChoicesOutput> {
-    const output = await this.gateway.generateStructured(buildChoicesPrompt({ state, persona, narrative }), buildChoicesOutputSchema(state), { signal });
+  async proposeChoices({ signal, ...input }: Parameters<WorldLineAi["proposeChoices"]>[0]): Promise<ChoicesOutput> {
+    const output = await this.gateway.generateStructured(buildChoicesPrompt(input), buildChoicesOutputSchema(input.state), { signal });
     return ChoicesOutput.parse(output);
   }
 }
