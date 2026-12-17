@@ -23,6 +23,7 @@ export function PlaceholderBackground({ kind }: { kind: SceneBackground }) {
         </g>
       );
     case "campus":
+    case "classroom":
       return (
         <g>
           <rect width={320} height={128} fill="#9fc6d8" />
@@ -37,6 +38,8 @@ export function PlaceholderBackground({ kind }: { kind: SceneBackground }) {
         </g>
       );
     case "indoor":
+    case "hospital-waiting":
+    case "bank-atm":
       return (
         <g>
           <rect width={320} height={128} fill="#4a3c3a" />
@@ -87,6 +90,7 @@ export function PlaceholderBackground({ kind }: { kind: SceneBackground }) {
         </g>
       );
     case "station":
+    case "station-concourse":
     case "park":
     case "park_night":
     case "town":

@@ -18,7 +18,12 @@ export type SceneBackground =
   | "park"
   | "park_night"
   | "night"
-  | "unreal";
+  | "unreal"
+  // 追加の背景（docs/scene-assets.md）。ファイル名のまま
+  | "classroom"
+  | "hospital-waiting"
+  | "bank-atm"
+  | "station-concourse";
 
 /** 背景のPNG（public/scenes/<名前>.png）を置いたら true にする。false の間は仮の背景（SVG）を使う */
 export const SCENE_IMAGES_READY: Record<SceneBackground, boolean> = {
@@ -32,6 +37,10 @@ export const SCENE_IMAGES_READY: Record<SceneBackground, boolean> = {
   park_night: true,
   night: true,
   unreal: true,
+  classroom: true,
+  "hospital-waiting": true,
+  "bank-atm": true,
+  "station-concourse": true,
 };
 
 /** 仮の背景（SVG）で人物の足が着く位置（地面の線は下から24px） */
@@ -52,6 +61,11 @@ const IMAGE_FOOT_Y: Record<SceneBackground, number> = {
   park_night: 115,
   night: 112,
   unreal: 112,
+  // 追加の背景は、素材の説明（docs/scene-assets.md）の足元の高さ
+  classroom: 116,
+  "hospital-waiting": 115,
+  "bank-atm": 115,
+  "station-concourse": 116,
 };
 
 /** 人物の足が着く位置（y）。画像が無い背景は仮の背景の地面に合わせる */
@@ -59,21 +73,32 @@ export function footYFor(background: SceneBackground): number {
   return SCENE_IMAGES_READY[background] ? IMAGE_FOOT_Y[background] : PLACEHOLDER_FOOT_Y;
 }
 
-/** 言葉で選ぶ背景（上から順に探す） */
+/**
+ * 言葉で選ぶ背景（上から順に探す）。専用の絵がある場所（銀行・病院・教室・駅の改札内）を先に探す
+ * （「家に帰った」のような言い方で、病院の場面が部屋にならないように）
+ */
 const KEYWORDS: ReadonlyArray<readonly [Exclude<SceneBackground, "room_night" | "park_night" | "town" | "night" | "unreal">, readonly string[]]> = [
+  ["bank-atm", ["銀行", "ATM", "ＡＴＭ"]],
+  ["hospital-waiting", ["病院", "診察", "待合室", "クリニック"]],
+  ["classroom", ["教室", "黒板", "授業", "放課後"]],
+  ["station-concourse", ["改札", "駅の中", "駅構内", "券売機"]],
   ["room", ["部屋", "自宅", "実家", "家に", "家で"]],
-  ["campus", ["大学", "学校", "教室", "会社", "職場", "オフィス"]],
-  ["indoor", ["店", "カフェ", "レストラン", "病院", "駅の中"]],
+  ["campus", ["大学", "学校", "会社", "職場", "オフィス"]],
+  ["indoor", ["店", "カフェ", "レストラン"]],
   ["station", ["駅", "電車", "改札", "線路"]],
   // 「川」だけだと人の名前（小川さんなど）に当たるので、場所を表す言い方だけにする
   ["park", ["公園", "川沿い", "川辺", "河川敷", "土手"]],
 ];
 
-/** 夜（19:00〜翌4:59）の背景。夕暮れの絵がある部屋と公園はそれを使い、駅は屋外として夜の街にする */
+/**
+ * 夜（19:00〜翌4:59）の背景。夕暮れの絵がある部屋と公園はそれを使い、駅は屋外として夜の街にする
+ * （駅の改札内も、窓の外が昼のホームなので夜の街にする）
+ */
 const AT_NIGHT: Partial<Record<SceneBackground, SceneBackground>> = {
   room: "room_night",
   park: "park_night",
   station: "night",
+  "station-concourse": "night",
 };
 
 function isNight(currentDate: string): boolean {
@@ -81,9 +106,12 @@ function isNight(currentDate: string): boolean {
   return hour !== null && (hour >= 19 || hour < 5);
 }
 
-/** 駅の絵は桜が咲いている。3〜4月以外の昼は、季節が合わないので街の絵にする（月が読めなければ駅のまま） */
+/** 桜が描かれている絵（駅・駅の改札内の窓の外） */
+const SPRING_ONLY: ReadonlySet<SceneBackground> = new Set(["station", "station-concourse"]);
+
+/** 桜が描かれている絵は、3〜4月以外の昼は季節が合わないので街の絵にする（月が読めなければそのまま） */
 function fitsSeason(background: SceneBackground, currentDate: string): boolean {
-  if (background !== "station") return true;
+  if (!SPRING_ONLY.has(background)) return true;
   const month = gameMonth(currentDate);
   return month === null || month === 3 || month === 4;
 }
