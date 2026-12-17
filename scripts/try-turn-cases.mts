@@ -24,12 +24,13 @@ export const firstChoices: Choice[] = [
   { id: "c-work", label: "チーム開発の課題を進める", kind: "persona_aligned", intent: { kind: "work", targetCharacterId: null, factId: null, approach: "careful", summary: "課題を進める" } },
 ];
 
-/** reaction のケースの行動：能力を大胆に使う（目立つ行動。AIの読み替えを通さないよう選択肢から進める） */
+/** reaction のケースの行動：能力を大胆に使う（目立つ行動。AIの読み替えを通さないよう選択肢から進める）。
+ * 世界の出来事のプロンプトには intent.summary だけが届く（label は届かない）ので、summary に何をしたかを具体的に書く */
 export const reactionChoice: Choice = {
   id: "c-loud",
   label: "友人Aの目の前で、時間を止めてペンを消してみせる",
   kind: "unexpected",
-  intent: { kind: "use_ability", targetCharacterId: "npc-a", factId: null, approach: "bold", summary: "友人Aの前で能力を大胆に使う" },
+  intent: { kind: "use_ability", targetCharacterId: "npc-a", factId: null, approach: "bold", summary: "友人Aの目の前で時間を止め、ペンを消してみせる" },
 };
 
 /**

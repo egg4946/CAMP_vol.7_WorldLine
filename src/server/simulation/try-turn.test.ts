@@ -72,3 +72,21 @@ it("reaction のケースは、固定の乱数の種で、世界の出来事が�
   expect(seeds).toHaveLength(3);
   for (const seed of seeds) expect(seed).toMatchObject({ reactsToAction: true, withoutProtagonist: false, characterIds: ["npc-a"] });
 });
+
+it("reaction のケースは、何をしたか（ペンを消してみせた）が世界の出来事のプロンプトまで届く", async () => {
+  const { MockWorldLineAi } = await import("@/server/ai/mock");
+  const { baseState, firstChoices, turnInput } = await import("../../../scripts/try-turn-cases.mjs");
+  const { runTurn } = await import("./turn");
+  const { buildWorldEventPrompt } = await import("./prompts");
+  const ai = new MockWorldLineAi(0);
+  const prompts: string[] = [];
+  const proposeEvents = ai.proposeEvents.bind(ai);
+  ai.proposeEvents = async (input) => {
+    prompts.push(buildWorldEventPrompt(input).user);
+    return proposeEvents(input);
+  };
+  const gen = runTurn(turnInput("reaction", ai, baseState(), firstChoices, 1));
+  for (let next = await gen.next(); !next.done; next = await gen.next());
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toContain("ペンを消してみせる");
+});
