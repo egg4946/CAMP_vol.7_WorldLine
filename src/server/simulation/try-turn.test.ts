@@ -52,3 +52,23 @@ it("作り直しが429でも既知の使用量を残し、Retry-After の小数�
     console.warn = warn;
   }
 });
+
+it("reaction のケースは、固定の乱数の種で、世界の出来事が行動への反応のタネ（主人公のいる場面）になる", async () => {
+  const { MockWorldLineAi } = await import("@/server/ai/mock");
+  const { baseState, firstChoices, turnInput } = await import("../../../scripts/try-turn-cases.mjs");
+  const { runTurn } = await import("./turn");
+  const ai = new MockWorldLineAi(0);
+  const seeds: unknown[] = [];
+  const proposeEvents = ai.proposeEvents.bind(ai);
+  ai.proposeEvents = async (input) => {
+    seeds.push(input.seed);
+    return proposeEvents(input);
+  };
+  // 回数（種の引数）を変えても、同じタネになる
+  for (const run of [1, 2, 3]) {
+    const gen = runTurn(turnInput("reaction", ai, baseState(), firstChoices, run));
+    for (let next = await gen.next(); !next.done; next = await gen.next());
+  }
+  expect(seeds).toHaveLength(3);
+  for (const seed of seeds) expect(seed).toMatchObject({ reactsToAction: true, withoutProtagonist: false, characterIds: ["npc-a"] });
+});

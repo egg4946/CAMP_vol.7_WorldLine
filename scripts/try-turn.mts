@@ -8,25 +8,25 @@
  *   normal … 選択肢から進め、世界の出来事は起こさない（ふつうのターン）
  *   heavy  … 自由入力「友人Aに能力のことを打ち明ける」、世界の出来事を必ず起こす（いちばん重いターン）
  *   streak … normal と heavy を交互に、間をあけずに続け、何ターン遊べるかを測る。最初の429で終了し、やり直さない
+ *   reaction … 選択肢から目立つ行動（能力を大胆に使う）、1週間進め、世界の出来事を必ず起こす。固定の乱数の種で、出来事は行動への反応になる。
+ *              描写の全文・選択肢・採用された出来事を出す（描写の質を見るため。回数によらず毎回同じ最初の状態から始まる）
  *
  * normal・heavy で429になったら、結果を「失敗」として記録してから、Retry-After の秒数だけ待って同じターンを1回だけやり直す
  * （やり直しの結果は別に記録し、最初の失敗を隠さない）。待つ秒数が分からない429は、やり直さずに記録して終了する。
  * 出力には、例外をまるごと出さない（コードと自分のメッセージだけ。入力や生成文を含みうるため。設計書 8.1）。
  */
 import "dotenv/config";
-import { samplePersona, sampleState } from "@/lib/engine/fixtures";
-import { charactersFromPeople } from "@/lib/engine/relations";
 import type { Choice, WorldState } from "@/lib/engine/schema";
-import { seededRng } from "@/lib/engine/scoring";
+import type { WorldEventSeed } from "@/lib/engine/world-events";
 import { AiError } from "@/server/ai/errors";
 import type { WorldLineAi } from "@/server/ai/port";
 import { aiProvider, getWorldLineAi } from "@/server/ai/provider";
 import { runTurn, type TurnInput, type TurnResult } from "@/server/simulation/turn";
+import { baseState, firstChoices, turnInput as caseInput, type CaseName } from "./try-turn-cases.mjs";
 
-type CaseName = "normal" | "heavy";
 const caseArg = process.argv[2];
-if (caseArg !== "normal" && caseArg !== "heavy" && caseArg !== "streak") {
-  console.error("使い方: npm run try:turn -- <normal|heavy|streak> [回数] [ターンの間の秒数]");
+if (caseArg !== "normal" && caseArg !== "heavy" && caseArg !== "reaction" && caseArg !== "streak") {
+  console.error("使い方: npm run try:turn -- <normal|heavy|reaction|streak> [回数] [ターンの間の秒数]");
   process.exit(2);
 }
 const runs = Number(process.argv[3] ?? (caseArg === "streak" ? 20 : 1));
@@ -40,6 +40,8 @@ type CallRecord = { method: string; ms: number; usages: Usage[] };
 let currentCalls: CallRecord[] = [];
 let currentCall: CallRecord | null = null;
 let lastLimitLine: string | null = null;
+/** 世界の出来事のタネ（プログラムが決めたもの。描写の確認に出す） */
+let lastSeed: WorldEventSeed | null = null;
 
 const USAGE = /^AI使用量（.+・(\d+)\/(\d+)回目）: (?:入力 (\d+)（キャッシュ (\d+)） \/ 出力 (\d+) トークン|不明)/;
 const originalInfo = console.info.bind(console);
@@ -77,7 +79,10 @@ function recorded(ai: WorldLineAi): WorldLineAi {
     proposeWorldSetup: (i) => ai.proposeWorldSetup(i),
     createInitialWorld: (i) => ai.createInitialWorld(i),
     interpretAction: (i) => wrap("interpretAction", () => ai.interpretAction(i)),
-    proposeEvents: (i) => wrap("proposeEvents", () => ai.proposeEvents(i)),
+    proposeEvents: (i) => {
+      lastSeed = i.seed;
+      return wrap("proposeEvents", () => ai.proposeEvents(i));
+    },
     proposeChoices: (i) => wrap("proposeChoices", () => ai.proposeChoices(i)),
     narrateTurn: (i) => {
       const record: CallRecord = { method: "narrateTurn", ms: 0, usages: [] };
@@ -95,28 +100,10 @@ function recorded(ai: WorldLineAi): WorldLineAi {
   };
 }
 
-// ───────── ケース ─────────
-
-const persona = samplePersona();
-
-function baseState(): WorldState {
-  const s = sampleState();
-  s.characters.push(...charactersFromPeople(persona.people));
-  return s;
-}
-
-/** sampleState から作った最初の選択肢 */
-const firstChoices: Choice[] = [
-  { id: "c-talk", label: "友人Aに最近の様子を聞いてみる", kind: "persona_aligned", intent: { kind: "talk", targetCharacterId: "npc-a", factId: null, approach: "normal", summary: "友人Aと話す" } },
-  { id: "c-work", label: "チーム開発の課題を進める", kind: "persona_aligned", intent: { kind: "work", targetCharacterId: null, factId: null, approach: "careful", summary: "課題を進める" } },
-];
+// ───────── ケース（入力は try-turn-cases.mts） ─────────
 
 function turnInput(name: CaseName, state: WorldState, choices: Choice[], seed: number): TurnInput {
-  const ai = recorded(getWorldLineAi());
-  const common = { ai, persona, state, choices, rng: seededRng(seed) };
-  return name === "normal"
-    ? { ...common, action: { type: "choice", choiceId: choices[0].id }, timeSkip: "day", worldEvent: "never" }
-    : { ...common, action: { type: "free_text", text: "友人Aに能力のことを打ち明ける" }, timeSkip: "week", worldEvent: "always" };
+  return caseInput(name, recorded(getWorldLineAi()), state, choices, seed);
 }
 
 type TurnReport =
@@ -127,6 +114,7 @@ async function playTurn(input: TurnInput): Promise<TurnReport> {
   currentCalls = [];
   currentCall = null;
   lastLimitLine = null;
+  lastSeed = null;
   const started = Date.now();
   let worldEvent = false;
   try {
@@ -171,7 +159,26 @@ function formatTally(t: { known: number; unknown: number }): string {
   return t.unknown === 0 ? `${t.known}` : `分かっている分 ${t.known}（ほかに不明 ${t.unknown}件。完全な合計ではない）`;
 }
 
-function printReport(label: string, report: TurnReport) {
+/** 描写の質を見るための詳しい出力：描写の全文・次の選択肢・採用された出来事（reaction のケース） */
+function printDetails(start: WorldState, result: TurnResult) {
+  const event = result.state.eventHistory.find((e) => e.turn === start.turn + 1 && e.outcome === null);
+  console.log("  --- 採用された世界の出来事 ---");
+  if (!event) {
+    console.log("  なし（候補がすべて検証で落ちた）");
+  } else {
+    const hours = (Date.parse(event.at) - Date.parse(start.currentDate)) / 3_600_000;
+    console.log(`  タイトル：${event.title}`);
+    console.log(`  要約：${event.summary}`);
+    console.log(`  原因：${event.causeEventIds.join(", ") || "なし"} / 日時：${event.at}（開始から${hours}時間後）`);
+  }
+  console.log(`  タネ：反応 ${lastSeed?.reactsToAction ? "あり" : "なし"} / 主人公のいない場面 ${lastSeed?.withoutProtagonist ? "はい" : "いいえ"} / 人物 ${lastSeed?.characterIds.join(", ") || "なし"}`);
+  console.log(`  --- 描写（全文・${result.narrative.length}字） ---`);
+  console.log(result.narrative);
+  console.log("  --- 次の選択肢 ---");
+  for (const c of result.choices) console.log(`  ・${c.label}（${c.label.length}字 / ${c.kind} / ${c.intent.kind}・${c.intent.approach}）`);
+}
+
+function printReport(label: string, report: TurnReport, start?: WorldState) {
   console.log(`\n=== ${label}: ${report.ok ? "成功" : `失敗 ${report.code}: ${report.message}`} / ${(report.ms / 1000).toFixed(1)}秒 ===`);
   const firstAll: Usage[] = [];
   const all: Usage[] = [];
@@ -198,7 +205,8 @@ function printReport(label: string, report: TurnReport) {
   if (report.ok) {
     const { result } = report;
     console.log(`  成否 ${result.outcome} / 世界の出来事 ${report.worldEvent ? "あり" : "なし"} / 経過 ${result.elapsedDays}日`);
-    console.log(`  描写（先頭100文字）：${result.narrative.slice(0, 100).replace(/\n/g, " ")}`);
+    if (start) printDetails(start, result);
+    else console.log(`  描写（先頭100文字）：${result.narrative.slice(0, 100).replace(/\n/g, " ")}`);
   }
 }
 
@@ -229,8 +237,9 @@ if (caseArg === "streak") {
 let ok = 0;
 for (let i = 1; i <= runs; i++) {
   if (i > 1 && gapSeconds > 0) await sleep(gapSeconds);
-  const report = await playTurn(turnInput(caseArg, baseState(), firstChoices, i));
-  printReport(`試行 ${i}/${runs}`, report);
+  const start = baseState();
+  const report = await playTurn(turnInput(caseArg, start, firstChoices, i));
+  printReport(`試行 ${i}/${runs}`, report, caseArg === "reaction" ? start : undefined);
   if (report.ok) {
     ok++;
     continue;
@@ -242,8 +251,9 @@ for (let i = 1; i <= runs; i++) {
   }
   console.log(`→ ${report.retryAfter}秒待って、同じターンを1回だけやり直します（上の失敗はそのまま記録）`);
   await sleep(report.retryAfter);
-  const retry = await playTurn(turnInput(caseArg, baseState(), firstChoices, i));
-  printReport(`試行 ${i}/${runs}（やり直し）`, retry);
+  const retryStart = baseState();
+  const retry = await playTurn(turnInput(caseArg, retryStart, firstChoices, i));
+  printReport(`試行 ${i}/${runs}（やり直し）`, retry, caseArg === "reaction" ? retryStart : undefined);
 }
 console.log(`\n成功 ${ok}/${runs}（やり直しの成功は数えない）`);
 process.exit(ok === runs ? 0 : 1);
