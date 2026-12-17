@@ -175,25 +175,30 @@ describe("buildNarrationPrompt", () => {
     expect(world.elapsed).toBe("2日と6時間");
   });
 
-  it("数値の変化は既存の呼び方と増減の方向だけで、変化が0の項目は渡さない", () => {
+  it("数値の変化は、場面で使える短い手がかりにして渡し、数値の名前と「上がった／下がった」は渡さない。変化が0の項目は渡さない", () => {
     const before = sampleState();
     const after = sampleState();
     after.protagonist.stats.morale = before.protagonist.stats.morale + 10;
+    after.protagonist.stats.stamina = before.protagonist.stats.stamina - 10;
     after.characters[0].trust = before.characters[0].trust - 5;
     const p = buildNarrationPrompt(
       narration({ before, after, action: { intent: action.intent, outcome: { level: "success", chance: 0.6, effects: [] } } }),
     );
     const world = jsonOf(p.user) as Record<string, unknown>;
-    expect(world.statChanges).toEqual([{ name: "気力", direction: "上がった" }]);
-    expect(world.trustChanges).toEqual([{ name: after.characters[0].name, direction: "下がった" }]);
+    expect(world.protagonistCues).toEqual(["体が重く、疲れが残っている", "気持ちが前向きになっている"]);
+    expect(world.attitudeCues).toEqual([{ name: after.characters[0].name, cue: "あなたへの態度が少しよそよそしくなった" }]);
+    // 本文に書かせない語は、入力にも渡さない
+    for (const word of ["体力", "気力", "信用", "習熟", "信頼", "上がった", "下がった", "statChanges", "trustChanges"]) {
+      expect(p.user, word).not.toContain(word);
+    }
     expect(p.user).not.toContain("morale");
     expect(p.user).not.toContain("reputation");
   });
 
-  it("このターンで変化が無ければ、数値の変化は空", () => {
+  it("このターンで変化が無ければ、手がかりは空", () => {
     const world = jsonOf(buildNarrationPrompt(narration({ before: sampleState(), after: sampleState() })).user) as Record<string, unknown>;
-    expect(world.statChanges).toEqual([]);
-    expect(world.trustChanges).toEqual([]);
+    expect(world.protagonistCues).toEqual([]);
+    expect(world.attitudeCues).toEqual([]);
   });
 
   it("これまでの出来事は、ターン前の履歴の直近3件を古い順に。行動は成否つき、世界の出来事はタイトルと要約だけ（今回の行動・出来事は入れない）", () => {
@@ -458,10 +463,10 @@ describe("物語を場面にし、世界が行動に反応する（設計書 202
         worldEventScene: { at: after.currentDate, withoutProtagonist: false },
       }),
     );
-    const world = jsonOf(p.user) as { nearbyPeople: { id: string }[]; characters: { id: string }[]; trustChanges: { name: string }[] };
+    const world = jsonOf(p.user) as { nearbyPeople: { id: string }[]; characters: { id: string }[]; attitudeCues: { name: string }[] };
     expect(world.nearbyPeople.map((n) => n.id)).not.toContain(affected.id);
     expect(world.characters.map((c) => c.id)).toContain(affected.id);
-    expect(world.trustChanges.map((t) => t.name)).toContain(affected.name);
+    expect(world.attitudeCues.map((t) => t.name)).toContain(affected.name);
   });
 
   it("描写：場面は確定した日時の順、elapsed はターン全体の経過、記録に無い事実を作らない、数値の名前を書かない、の指示がある", () => {

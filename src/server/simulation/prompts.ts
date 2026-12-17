@@ -4,7 +4,6 @@
  * システム部分は状態によらず同じにする（キャッシュに乗せるため）。
  * 本人が否定した人物像（status: "rejected"）は、どのプロンプトにも入れない。
  */
-import { STAT_LABELS } from "@/lib/copy";
 import { RELATION_LABELS } from "@/lib/engine/relations";
 import { charactersFromPeople } from "@/lib/engine/relations";
 import type { Character, EventRecord, OutcomeLevel, Stat, UserPersona, WorldRule, WorldState } from "@/lib/engine/schema";
@@ -152,7 +151,7 @@ const NARRATION_SYSTEM = `あなたは「WorldLine」の語り手。プログラ
 - recentEvents の kind が world_event のものは、主人公が知っているか分からない。それを根拠に、主人公が思い出す・知っている描写にしない
 - premise の出来事は導入ですでに描いた。それが起きた瞬間を描き直さない
 - 能力は protagonist.abilities の呼び方のまま書く（言い換えない）
-- statChanges・trustChanges は、このターン全体（行動・時間の経過・出来事）での増減の向き。すべてを行動の結果として語らない。本文に数値の名前（体力・気力・信用・習熟・信頼）や「上がった・下がった」を書かず、表情・体調・態度でにじませる
+- protagonistCues（あなたの様子）・attitudeCues（人のあなたへの態度）は、このターン全体（行動・時間の経過・出来事）で変わったことの手がかり。すべてを行動の結果として語らない。言葉をそのまま写さず、表情・体調・しぐさ・周りの反応として場面に描く。数値やその増減は本文に書かない
 - 地の文は常体（だ・である）。主人公を指すときは必ず「あなた」（「私」「僕」にしない）。台詞の中の一人称や敬語は自由
 - 350〜500字（500字を超えない）。最後は登場人物のひとことか、気になる小さな引っかかりで終える。「次に何をすべきか考える」のような締めや選択肢は書かない
 - 日本語の地の文と台詞だけ（見出し・箇条書き・JSONなし）`;
@@ -161,8 +160,19 @@ const NARRATION_SYSTEM = `あなたは「WorldLine」の語り手。プログラ
 const NARRATION_DECISION_RULE = `
 - respondedDecision は前のターンの決断の問い。行動がそれへの応答なら応答として、関係なければ「見送った」として描く`;
 
-function direction(change: number): string {
-  return change > 0 ? "上がった" : "下がった";
+/**
+ * 数値の変化を、場面で使える短い手がかりにする（数値の名前や「上がった・下がった」を渡すと、本文にそのまま書かれるため。2026-12-18 レビュー）
+ */
+const STAT_CUES: Record<Stat, { up: string; down: string }> = {
+  stamina: { up: "体が軽く、よく動ける", down: "体が重く、疲れが残っている" },
+  morale: { up: "気持ちが前向きになっている", down: "気分が沈みがち" },
+  reputation: { up: "周りの人の見る目が少し好意的", down: "周りの人の視線が少し冷たい" },
+  mastery: { up: "手つきが慣れてきた", down: "勘が鈍った感じがする" },
+};
+const ATTITUDE_CUES = { up: "あなたへの態度が少しやわらいだ", down: "あなたへの態度が少しよそよそしくなった" };
+
+function cueOf(cues: { up: string; down: string }, change: number): string {
+  return change > 0 ? cues.up : cues.down;
 }
 
 /** 描写に渡す履歴の1件。行動の記録（outcome あり）は成否つき、世界の出来事はタイトルと要約だけ（行動の記録のタイトルは要約と同じ） */
@@ -210,16 +220,16 @@ export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): P
     // 日時は言葉で、どの場面の日時かを分けて渡す（ISO の日時を渡すと、AIが日付どうしで経過を計算し直すため）。
     // 世界の出来事の日時は worldEvent.time（決断の無い出来事のあとも時間は進むので、ターンの終わりとは違う）
     time: { action: describeGameTime(before.currentDate), end: describeGameTime(after.currentDate) },
-    // 数値は増減の向きだけ。変化が0の項目は渡さない（渡すと「〜への影響はまだない」と書かれるため）
-    statChanges: (Object.keys(after.protagonist.stats) as Stat[])
-      .map((stat) => ({ name: STAT_LABELS[stat], change: after.protagonist.stats[stat] - before.protagonist.stats[stat] }))
+    // 数値の変化は、場面で使える短い手がかりだけ（数値の名前と増減の語は渡さない）。変化が0の項目は渡さない（渡すと「〜への影響はまだない」と書かれるため）
+    protagonistCues: (Object.keys(after.protagonist.stats) as Stat[])
+      .map((stat) => ({ stat, change: after.protagonist.stats[stat] - before.protagonist.stats[stat] }))
       .filter((c) => c.change !== 0)
-      .map(({ name, change }) => ({ name, direction: direction(change) })),
-    trustChanges: after.characters
+      .map(({ stat, change }) => cueOf(STAT_CUES[stat], change)),
+    attitudeCues: after.characters
       .filter((c) => involved.has(c.id))
       .map((c) => ({ name: c.name, change: c.trust - (beforeTrust.get(c.id) ?? c.trust) }))
       .filter((c) => c.change !== 0)
-      .map(({ name, change }) => ({ name, direction: direction(change) })),
+      .map(({ name, change }) => ({ name, cue: cueOf(ATTITUDE_CUES, change) })),
     // これまでの出来事は、ターン前の履歴の公開済みの文だけ（after には今回の行動・出来事が混ざる）。
     // 行動は成否つきで渡す（行動の記録の文は成否に関わらず行動の要約なので、成否が無いと失敗した行動も起きたことになる）
     recentEvents: before.eventHistory.slice(-NARRATION_RECENT_EVENTS).map(narrationHistoryEntry),
