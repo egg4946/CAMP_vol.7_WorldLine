@@ -9,7 +9,8 @@
  *   heavy  … 自由入力「友人Aに能力のことを打ち明ける」、世界の出来事を必ず起こす（いちばん重いターン）
  *   streak … normal と heavy を交互に、間をあけずに続け、何ターン遊べるかを測る。最初の429で終了し、やり直さない
  *   reaction … 選択肢から目立つ行動（能力を大胆に使う）、1週間進め、世界の出来事を必ず起こす。固定の乱数の種で、出来事は行動への反応になる。
- *              描写の全文・選択肢・採用された出来事を出す（描写の質を見るため。回数によらず毎回同じ最初の状態から始まる）
+ *              描写の全文・選択肢・採用された出来事を出す（描写の質を見るため。回数によらず毎回同じ最初の状態から始まる）。
+ *              ターンの完走とは別に「反応の採用」を数え、反応の出来事が採用されなかった回があれば終了コードを 1 にする
  *
  * normal・heavy で429になったら、結果を「失敗」として記録してから、Retry-After の秒数だけ待って同じターンを1回だけやり直す
  * （やり直しの結果は別に記録し、最初の失敗を隠さない）。待つ秒数が分からない429は、やり直さずに記録して終了する。
@@ -159,9 +160,19 @@ function formatTally(t: { known: number; unknown: number }): string {
   return t.unknown === 0 ? `${t.known}` : `分かっている分 ${t.known}（ほかに不明 ${t.unknown}件。完全な合計ではない）`;
 }
 
+/** このターンに採用された世界の出来事（無ければ undefined。候補がすべて検証で落ちた） */
+function adoptedEvent(start: WorldState, result: TurnResult) {
+  return result.state.eventHistory.find((e) => e.turn === start.turn + 1 && e.outcome === null);
+}
+
+/** 行動への反応のタネで、出来事が採用されたか（ターンの完走とは別に数える。reaction のケース） */
+function reactionAdopted(start: WorldState, result: TurnResult): boolean {
+  return lastSeed?.reactsToAction === true && adoptedEvent(start, result) !== undefined;
+}
+
 /** 描写の質を見るための詳しい出力：描写の全文・次の選択肢・採用された出来事（reaction のケース） */
 function printDetails(start: WorldState, result: TurnResult) {
-  const event = result.state.eventHistory.find((e) => e.turn === start.turn + 1 && e.outcome === null);
+  const event = adoptedEvent(start, result);
   console.log("  --- 採用された世界の出来事 ---");
   if (!event) {
     console.log("  なし（候補がすべて検証で落ちた）");
@@ -235,6 +246,8 @@ if (caseArg === "streak") {
 }
 
 let ok = 0;
+// reaction のケースは、ターンの完走とは別に、反応の出来事が採用された回数を数える（完走しても、反応が落ちていれば失敗）
+let reacted = 0;
 for (let i = 1; i <= runs; i++) {
   if (i > 1 && gapSeconds > 0) await sleep(gapSeconds);
   const start = baseState();
@@ -242,6 +255,7 @@ for (let i = 1; i <= runs; i++) {
   printReport(`試行 ${i}/${runs}`, report, caseArg === "reaction" ? start : undefined);
   if (report.ok) {
     ok++;
+    if (caseArg === "reaction" && reactionAdopted(start, report.result)) reacted++;
     continue;
   }
   if (report.code !== "AI_BUSY") continue;
@@ -256,4 +270,5 @@ for (let i = 1; i <= runs; i++) {
   printReport(`試行 ${i}/${runs}（やり直し）`, retry, caseArg === "reaction" ? retryStart : undefined);
 }
 console.log(`\n成功 ${ok}/${runs}（やり直しの成功は数えない）`);
-process.exit(ok === runs ? 0 : 1);
+if (caseArg === "reaction") console.log(`反応の採用 ${reacted}/${runs}`);
+process.exit(ok === runs && (caseArg !== "reaction" || reacted === runs) ? 0 : 1);
