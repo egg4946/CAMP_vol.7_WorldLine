@@ -147,15 +147,18 @@ export const SCENE_EFFECT_LABELS: Record<SceneEffect, string> = {
   fog: "霧",
 };
 
-/** 言葉で選ぶ演出（上から順に探す。異変を天候より先にし、出すのは1つだけ）。outdoorOnly は屋外の背景だけに出す */
-const EFFECT_KEYWORDS: ReadonlyArray<{ effect: SceneEffect; words: readonly string[]; outdoorOnly: boolean }> = [
-  { effect: "time-stop", words: ["時間停止", "時間が止ま", "時間を止め", "時が止ま", "時を止め"], outdoorOnly: false },
-  { effect: "sky-rift", words: ["裂け目", "空が割れ", "空に亀裂"], outdoorOnly: false },
-  { effect: "floating-debris", words: ["宙に浮", "浮かび上が", "浮き上が"], outdoorOnly: false },
-  // 「雨上がり」のような、降っていない言い方に当たらないよう、降っている言い方だけにする
-  { effect: "snow", words: ["雪が", "雪の", "雪に", "吹雪", "粉雪", "雪景色"], outdoorOnly: true },
-  { effect: "rain", words: ["雨が", "雨の", "雨に", "雨粒", "雨音", "土砂降り", "小雨", "大雨", "にわか雨"], outdoorOnly: true },
-  { effect: "fog", words: ["霧"], outdoorOnly: true },
+/**
+ * 言葉で選ぶ演出（上から順に探す。異変を天候より先にし、出すのは1つだけ）。outdoorOnly は屋外の背景だけに出す。
+ * 時間停止は、実際に止まった言い方だけ（「時間を止められる」や能力の名前は、その世界では毎ターン出てくるため使わない）。
+ * 雨・雪は、降っている言い方だけ（「雨上がり」に当たらないように）
+ */
+const EFFECT_PATTERNS: ReadonlyArray<{ effect: SceneEffect; pattern: RegExp; outdoorOnly: boolean }> = [
+  { effect: "time-stop", pattern: /(時間|時)(を止め|が止ま)(?!られ)/, outdoorOnly: false },
+  { effect: "sky-rift", pattern: /裂け目|空が割れ|空に亀裂/, outdoorOnly: false },
+  { effect: "floating-debris", pattern: /宙に浮|浮かび上が|浮き上が/, outdoorOnly: false },
+  { effect: "snow", pattern: /雪[がのに]|吹雪|粉雪|雪景色/, outdoorOnly: true },
+  { effect: "rain", pattern: /雨[がのに粒音]|土砂降り|小雨|大雨|にわか雨/, outdoorOnly: true },
+  { effect: "fog", pattern: /霧/, outdoorOnly: true },
 ];
 
 /** 天候の演出を重ねる屋外の背景（屋内の絵に雨や雪を降らせない） */
@@ -166,7 +169,7 @@ export function pickEffect(input: { eventHistory: State["eventHistory"]; narrati
   const latest = input.eventHistory.at(-1);
   const text = [latest?.title ?? "", latest?.summary ?? "", input.narrative].join("\n");
   const outdoor = OUTDOOR.has(input.background);
-  const hit = EFFECT_KEYWORDS.find(({ words, outdoorOnly }) => (outdoor || !outdoorOnly) && words.some((w) => text.includes(w)));
+  const hit = EFFECT_PATTERNS.find(({ pattern, outdoorOnly }) => (outdoor || !outdoorOnly) && pattern.test(text));
   return hit?.effect ?? null;
 }
 

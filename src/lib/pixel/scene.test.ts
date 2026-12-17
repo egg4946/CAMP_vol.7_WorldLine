@@ -204,6 +204,12 @@ describe("pickEffect（天候・異変の演出）", () => {
     expect(pick("雨の中、病院に駆け込んだ", "hospital-waiting")).toBeNull();
   });
 
+  it("時間を止められる（できる、という言い方）や能力の名前だけでは、時間停止にしない（その世界では毎ターン出てしまう）", () => {
+    expect(pick("「明日から10秒間だけ時間を止められるようになる」――その言葉が頭に残る")).toBeNull();
+    expect(pick("時間停止の力のことを考えた")).toBeNull();
+    expect(pick("時間が止まった教室で、あなただけが動いていた", "classroom")).toBe("time-stop");
+  });
+
   it("雨上がりは雨にしない", () => {
     expect(pick("雨上がりの道を歩いた")).toBeNull();
   });
