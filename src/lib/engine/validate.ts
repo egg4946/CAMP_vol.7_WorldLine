@@ -191,7 +191,7 @@ export function validateCandidate(
 }
 
 /** 候補の中で参照している人物のID（関わる人物・知識の条件・効果の対象） */
-function referencedCharacterIds(candidate: EventCandidate): string[] {
+export function referencedCharacterIds(candidate: EventCandidate): string[] {
   const ids = [...candidate.involvedCharacterIds, ...candidate.requiredKnowledge.map((r) => r.characterId)];
   for (const effect of candidate.effects) {
     switch (effect.type) {

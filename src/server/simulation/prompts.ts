@@ -9,6 +9,7 @@ import { RELATION_LABELS } from "@/lib/engine/relations";
 import { charactersFromPeople } from "@/lib/engine/relations";
 import type { Character, EventRecord, OutcomeLevel, Stat, UserPersona, WorldRule, WorldState } from "@/lib/engine/schema";
 import { describeElapsed } from "@/lib/engine/time";
+import { referencedCharacterIds } from "@/lib/engine/validate";
 import { describeGameTime } from "@/lib/pixel/game-date";
 import type { Prompt } from "@/server/ai/gateway";
 import type { NarrateTurnInput, ProposeChoicesInput, ProposeEventsInput } from "@/server/ai/port";
@@ -168,7 +169,8 @@ export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): P
   const { persona, before, after, action, worldEvent, worldEventScene, elapsedDays, choiceTaken, respondedDecision } = input;
   const involved = new Set<string>([
     ...(action.intent.targetCharacterId ? [action.intent.targetCharacterId] : []),
-    ...(worldEvent?.involvedCharacterIds ?? []),
+    // 出来事に関わる人は、involvedCharacterIds だけでなく効果の対象（信頼の変化など）も含める（候補の検証と同じ集め方）
+    ...(worldEvent ? referencedCharacterIds(worldEvent) : []),
   ]);
   const beforeTrust = new Map(before.characters.map((c) => [c.id, c.trust]));
   // 打ち明けた事実は、打ち明けが成功した（エンジンが reveal_fact を適用した）ときだけ渡す。一部成功・失敗では相手に伝わっていない

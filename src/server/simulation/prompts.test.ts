@@ -445,6 +445,25 @@ describe("物語を場面にし、世界が行動に反応する（設計書 202
     expect((jsonOf(q.user) as { nearbyPeople: { id: string }[] }).nearbyPeople.map((n) => n.id)).not.toContain(target);
   });
 
+  it("描写：世界の出来事の効果の対象になった人は、involvedCharacterIds が空でも nearbyPeople に入れず、信頼の変化を渡す", () => {
+    const before = withPeople();
+    const after = withPeople();
+    const affected = after.characters.filter((c) => c.registeredPersonId !== null)[0];
+    after.characters.find((c) => c.id === affected.id)!.trust = affected.trust - 5;
+    const p = buildNarrationPrompt(
+      narration({
+        before,
+        after,
+        worldEvent: worldEvent({ involvedCharacterIds: [], effects: [{ type: "change_trust", characterId: affected.id, delta: -5 }] }),
+        worldEventScene: { at: after.currentDate, withoutProtagonist: false },
+      }),
+    );
+    const world = jsonOf(p.user) as { nearbyPeople: { id: string }[]; characters: { id: string }[]; trustChanges: { name: string }[] };
+    expect(world.nearbyPeople.map((n) => n.id)).not.toContain(affected.id);
+    expect(world.characters.map((c) => c.id)).toContain(affected.id);
+    expect(world.trustChanges.map((t) => t.name)).toContain(affected.name);
+  });
+
   it("描写：場面は確定した日時の順、elapsed はターン全体の経過、記録に無い事実を作らない、数値の名前を書かない、の指示がある", () => {
     const { system } = buildNarrationPrompt(narration());
     expect(system).toContain("確定した日時の順");
