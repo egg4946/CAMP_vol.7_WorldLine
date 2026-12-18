@@ -43,6 +43,8 @@ let currentCall: CallRecord | null = null;
 let lastLimitLine: string | null = null;
 /** 世界の出来事のタネ（プログラムが決めたもの。描写の確認に出す） */
 let lastSeed: WorldEventSeed | null = null;
+/** 描写が終わった時刻（描写の終わりから選択肢が出るまでの、プレイヤーが待つ時間を測るため） */
+let narrativeEndedAt: number | null = null;
 
 const USAGE = /^AI使用量（.+・(\d+)\/(\d+)回目）: (?:入力 (\d+)（キャッシュ (\d+)） \/ 出力 (\d+) トークン|不明)/;
 const originalInfo = console.info.bind(console);
@@ -85,6 +87,7 @@ function recorded(ai: WorldLineAi): WorldLineAi {
       return wrap("proposeEvents", () => ai.proposeEvents(i));
     },
     proposeChoices: (i) => wrap("proposeChoices", () => ai.proposeChoices(i)),
+    detectCastChanges: (i) => wrap("detectCastChanges", () => ai.detectCastChanges(i)),
     narrateTurn: (i) => {
       const record: CallRecord = { method: "narrateTurn", ms: 0, usages: [] };
       currentCalls.push(record);
@@ -95,6 +98,7 @@ function recorded(ai: WorldLineAi): WorldLineAi {
           yield* ai.narrateTurn(i);
         } finally {
           record.ms = Date.now() - started;
+          narrativeEndedAt = Date.now();
         }
       })();
     },
@@ -108,7 +112,7 @@ function turnInput(name: CaseName, state: WorldState, choices: Choice[], seed: n
 }
 
 type TurnReport =
-  | { ok: true; result: TurnResult; worldEvent: boolean; ms: number }
+  | { ok: true; result: TurnResult; worldEvent: boolean; ms: number; afterNarrativeMs: number | null }
   | { ok: false; code: string; message: string; retryAfter: number | null; ms: number };
 
 async function playTurn(input: TurnInput): Promise<TurnReport> {
@@ -116,13 +120,17 @@ async function playTurn(input: TurnInput): Promise<TurnReport> {
   currentCall = null;
   lastLimitLine = null;
   lastSeed = null;
+  narrativeEndedAt = null;
   const started = Date.now();
   let worldEvent = false;
   try {
     const gen = runTurn(input);
     for (;;) {
       const next = await gen.next();
-      if (next.done) return { ok: true, result: next.value, worldEvent, ms: Date.now() - started };
+      if (next.done) {
+        const ended = Date.now();
+        return { ok: true, result: next.value, worldEvent, ms: ended - started, afterNarrativeMs: narrativeEndedAt === null ? null : ended - narrativeEndedAt };
+      }
       if (next.value.type === "event_selected") worldEvent = true;
     }
   } catch (error) {
@@ -216,6 +224,14 @@ function printReport(label: string, report: TurnReport, start?: WorldState) {
   if (report.ok) {
     const { result } = report;
     console.log(`  成否 ${result.outcome} / 世界の出来事 ${report.worldEvent ? "あり" : "なし"} / 経過 ${result.elapsedDays}日`);
+    if (report.afterNarrativeMs !== null) console.log(`  描写の終わりから選択肢が出るまで：${(report.afterNarrativeMs / 1000).toFixed(1)}秒`);
+    if (start) {
+      const before = new Set(start.characters.map((c) => c.id));
+      const after = new Set(result.state.characters.map((c) => c.id));
+      const joined = result.state.characters.filter((c) => !before.has(c.id)).map((c) => `${c.name}（${c.role}）`);
+      const left = start.characters.filter((c) => !after.has(c.id)).map((c) => c.name);
+      console.log(`  顔ぶれ：加入 ${joined.join("、") || "なし"} / 退場 ${left.join("、") || "なし"}`);
+    }
     if (start) printDetails(start, result);
     else console.log(`  描写（先頭100文字）：${result.narrative.slice(0, 100).replace(/\n/g, " ")}`);
   }

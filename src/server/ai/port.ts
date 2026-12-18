@@ -7,7 +7,7 @@
  * どれを使うかは環境変数 AI_PROVIDER（groq | lmstudio | mock）で切り替える（src/server/ai/provider.ts）。
  * signal にはクライアントの切断（request.signal）を渡す。切断されたらAIの処理も止まる。
  */
-import type { ChoicesOutput, InitialWorldOutput, PersonaInferenceOutput, WorldSetupOutput } from "@/contracts/ai";
+import type { CastChangeOutput, ChoicesOutput, InitialWorldOutput, PersonaInferenceOutput, WorldSetupOutput } from "@/contracts/ai";
 import type { ChoiceTaken } from "@/contracts/schemas";
 import type {
   ActionIntent,
@@ -141,4 +141,10 @@ export interface WorldLineAi {
    * state.pendingDecision があれば、それに答える選択肢にする
    */
   proposeChoices(input: ProposeChoicesInput): Promise<ChoicesOutput>;
+
+  /**
+   * 描写のあとに、登場人物の顔ぶれの変化（主人公が会った新しい人・物語から去った人）を、本文の引用つきで答える。
+   * 退場のIDは leavableIds に絞る。照合と当てはめはプログラム（applyCastChanges）が行う
+   */
+  detectCastChanges(input: DetectCastChangesInput): Promise<CastChangeOutput>;
 }

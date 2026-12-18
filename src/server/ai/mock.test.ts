@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ChoicesOutput, InitialWorldOutput, PersonaInferenceOutput, WorldSetupOutput } from "@/contracts/ai";
+import { CastChangeOutput, ChoicesOutput, InitialWorldOutput, PersonaInferenceOutput, WorldSetupOutput } from "@/contracts/ai";
+import { buildCastChangeSchema } from "@/lib/engine/cast";
 import { AdvanceRequest, CreateWorldRequest, WorldSetupProposal } from "@/contracts/schemas";
 import { applyEvent } from "@/lib/engine/apply";
 import { samplePersona, sampleState } from "@/lib/engine/fixtures";
@@ -13,6 +14,7 @@ import { buildSimulationOutputSchema } from "@/lib/engine/simulation-schema";
 import { validateCandidate } from "@/lib/engine/validate";
 import { chooseWorldEventSeed } from "@/lib/engine/world-events";
 import { MockWorldLineAi } from "./mock";
+import type { WorldLineAi } from "./port";
 
 const ai = new MockWorldLineAi(0);
 const persona = samplePersona();
@@ -37,6 +39,13 @@ const maxPersona: UserPersona = {
 const maxPremise = "前".repeat(200);
 
 describe("MockWorldLineAi は AI出力の契約を満たす", () => {
+  it("detectCastChanges：顔ぶれを変えない（退場の候補で絞ったスキーマと契約を通る）", async () => {
+    const port: WorldLineAi = ai;
+    const output = await port.detectCastChanges({ state: sampleState(), narrative: "黒田と話した。", worldEvent: null, unknownToProtagonist: null, leavableIds: ["npc-a"] });
+    buildCastChangeSchema(["npc-a"]).parse(output);
+    expect(CastChangeOutput.parse(output)).toEqual({ joined: [], left: [] });
+  });
+
   it("inferPersonaFacts（上限いっぱいの入力でも）", async () => {
     PersonaInferenceOutput.parse(await ai.inferPersonaFacts({ persona }));
     PersonaInferenceOutput.parse(await ai.inferPersonaFacts({ persona: maxPersona }));

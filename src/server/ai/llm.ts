@@ -3,13 +3,15 @@
  */
 import "server-only";
 import { z } from "zod";
-import { ChoicesOutput, InitialWorldOutput, PersonaInferenceOutput, WorldSetupOutput } from "@/contracts/ai";
+import { CastChangeOutput, ChoicesOutput, InitialWorldOutput, PersonaInferenceOutput, WorldSetupOutput } from "@/contracts/ai";
 import { CreateWorldRequest, SetupAnswer, WorldRuleDraft } from "@/contracts/schemas";
 import { buildChoicesOutputSchema, buildInterpretationSchema } from "@/lib/engine/action-schema";
+import { buildCastChangeSchema } from "@/lib/engine/cast";
 import { ActionInterpretation, SimulationOutput } from "@/lib/engine/schema";
 import { buildInitialWorldSchema, sanitizeInitialWorld } from "@/lib/engine/initial-world-schema";
 import { buildSimulationOutputSchema } from "@/lib/engine/simulation-schema";
 import {
+  buildCastChangePrompt,
   buildChoicesPrompt,
   buildInitialWorldPrompt,
   buildInterpretActionPrompt,
@@ -90,5 +92,10 @@ export class LlmWorldLineAi implements WorldLineAi {
   async proposeChoices({ signal, ...input }: Parameters<WorldLineAi["proposeChoices"]>[0]): Promise<ChoicesOutput> {
     const output = await this.gateway.generateStructured(buildChoicesPrompt(input), buildChoicesOutputSchema(input.state), { signal });
     return ChoicesOutput.parse(output);
+  }
+
+  async detectCastChanges({ signal, ...input }: Parameters<WorldLineAi["detectCastChanges"]>[0]): Promise<CastChangeOutput> {
+    const output = await this.gateway.generateStructured(buildCastChangePrompt(input), buildCastChangeSchema(input.leavableIds), { signal });
+    return CastChangeOutput.parse(output);
   }
 }
