@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { ChatHttpError, type ChatBackend, type ChatRequest, type ChatResult, type FinishReason } from "./chat-completions";
-import type { AiConfig } from "./config";
+import { REQUEST_PROFILES, type AiConfig } from "./config";
 import { AiError } from "./errors";
 import { AiGateway } from "./gateway";
 
@@ -32,6 +32,7 @@ function slow(ms: number) {
 function config(overrides: Partial<AiConfig["structured"]> = {}): AiConfig {
   return {
     endpoint: { provider: "groq", baseUrl: "https://api.groq.com/openai/v1", apiKey: KEY, modelId: "test-model" },
+    request: REQUEST_PROFILES.groq,
     strictSchema: false,
     reasoningEffort: null,
     maxConcurrency: 1,

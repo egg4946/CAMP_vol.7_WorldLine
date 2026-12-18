@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GROQ_BASE_URL, aiProvider, loadAiConfig } from "./config";
+import { GEMINI_BASE_URL, GROQ_BASE_URL, OPENAI_BASE_URL, aiProvider, loadAiConfig } from "./config";
 
 const KEY = "gsk_test_secret_value";
 
@@ -89,15 +89,128 @@ describe("loadAiConfig: lmstudio", () => {
   });
 });
 
+describe("loadAiConfig: gemini", () => {
+  function geminiEnv(overrides: Record<string, string | undefined> = {}) {
+    vi.stubEnv("GEMINI_API_KEY", KEY);
+    vi.stubEnv("GEMINI_MODEL_ID", "gemini-3.8-flash");
+    for (const [name, value] of Object.entries(overrides)) vi.stubEnv(name, value);
+  }
+
+  it("接続先は常に GEMINI_BASE_URL", () => {
+    geminiEnv({ GEMINI_BASE_URL: "https://evil.example.com" });
+    expect(loadAiConfig("gemini").endpoint).toEqual({ provider: "gemini", baseUrl: GEMINI_BASE_URL, apiKey: KEY, modelId: "gemini-3.8-flash" });
+    expect(GEMINI_BASE_URL).toBe("https://generativelanguage.googleapis.com/v1beta/openai");
+  });
+
+  it("GEMINI_API_KEY・GEMINI_MODEL_ID が無いと失敗する", () => {
+    geminiEnv({ GEMINI_API_KEY: "" });
+    expect(() => loadAiConfig("gemini")).toThrow("GEMINI_API_KEYが設定されていません。");
+    geminiEnv({ GEMINI_MODEL_ID: "" });
+    expect(() => loadAiConfig("gemini")).toThrow("GEMINI_MODEL_IDが設定されていません。");
+  });
+
+  it("送り方：null を含む列挙は anyOf のまま、temperature を送らない、max_tokens、使用量は stream_options、store は送らない", () => {
+    geminiEnv();
+    const config = loadAiConfig("gemini");
+    expect(config.request).toEqual({
+      nullableEnum: "anyOf",
+      sendTemperature: false,
+      maxTokensField: "max_tokens",
+      streamUsage: "stream_options",
+      storeFalse: false,
+    });
+    expect(config.strictSchema).toBe(true);
+  });
+
+  it("推論の量は GEMINI_REASONING_EFFORT だけを使う（AI_REASONING_EFFORT は使わない）", () => {
+    geminiEnv({ AI_REASONING_EFFORT: "high" });
+    expect(loadAiConfig("gemini").reasoningEffort).toBeNull();
+    vi.stubEnv("GEMINI_REASONING_EFFORT", "low");
+    expect(loadAiConfig("gemini").reasoningEffort).toBe("low");
+  });
+});
+
+describe("loadAiConfig: openai", () => {
+  function openaiEnv(overrides: Record<string, string | undefined> = {}) {
+    vi.stubEnv("OPENAI_API_KEY", KEY);
+    vi.stubEnv("OPENAI_MODEL_ID", "gpt-6-luna");
+    for (const [name, value] of Object.entries(overrides)) vi.stubEnv(name, value);
+  }
+
+  it("接続先は常に OPENAI_BASE_URL", () => {
+    openaiEnv({ OPENAI_BASE_URL: "https://evil.example.com" });
+    expect(loadAiConfig("openai").endpoint).toEqual({ provider: "openai", baseUrl: OPENAI_BASE_URL, apiKey: KEY, modelId: "gpt-6-luna" });
+    expect(OPENAI_BASE_URL).toBe("https://api.openai.com/v1");
+  });
+
+  it("OPENAI_API_KEY・OPENAI_MODEL_ID が無いと失敗する", () => {
+    openaiEnv({ OPENAI_API_KEY: "" });
+    expect(() => loadAiConfig("openai")).toThrow("OPENAI_API_KEYが設定されていません。");
+    openaiEnv({ OPENAI_MODEL_ID: "" });
+    expect(() => loadAiConfig("openai")).toThrow("OPENAI_MODEL_IDが設定されていません。");
+  });
+
+  it("送り方：temperature を送らない、max_completion_tokens、使用量は stream_options、store: false を送る", () => {
+    openaiEnv();
+    const config = loadAiConfig("openai");
+    expect(config.request).toEqual({
+      nullableEnum: "anyOf",
+      sendTemperature: false,
+      maxTokensField: "max_completion_tokens",
+      streamUsage: "stream_options",
+      storeFalse: true,
+    });
+    expect(config.strictSchema).toBe(true);
+  });
+
+  it("推論の量は OPENAI_REASONING_EFFORT だけを使う", () => {
+    openaiEnv({ AI_REASONING_EFFORT: "high" });
+    expect(loadAiConfig("openai").reasoningEffort).toBeNull();
+    vi.stubEnv("OPENAI_REASONING_EFFORT", "low");
+    expect(loadAiConfig("openai").reasoningEffort).toBe("low");
+  });
+});
+
+describe("loadAiConfig: groq と lmstudio の送り方は今のまま", () => {
+  it("groq", () => {
+    groqEnv();
+    expect(loadAiConfig("groq").request).toEqual({
+      nullableEnum: "typeArray",
+      sendTemperature: true,
+      maxTokensField: "max_tokens",
+      streamUsage: "x_groq",
+      storeFalse: false,
+    });
+  });
+
+  it("lmstudio", () => {
+    vi.stubEnv("LM_STUDIO_MODEL_ID", "qwen");
+    expect(loadAiConfig("lmstudio").request).toEqual({
+      nullableEnum: "typeArray",
+      sendTemperature: true,
+      maxTokensField: "max_tokens",
+      streamUsage: "none",
+      storeFalse: false,
+    });
+  });
+});
+
 describe("aiProvider", () => {
   it("未設定なら groq", () => {
     vi.stubEnv("AI_PROVIDER", "");
     expect(aiProvider()).toBe("groq");
   });
 
-  it("groq・lmstudio・mock 以外は失敗する", () => {
+  it("groq・gemini・openai・lmstudio・mock 以外は失敗する", () => {
     vi.stubEnv("AI_PROVIDER", "foo");
-    expect(() => aiProvider()).toThrow("AI_PROVIDERには groq・lmstudio・mock のどれかを設定してください");
+    expect(() => aiProvider()).toThrow("AI_PROVIDERには groq・gemini・openai・lmstudio・mock のどれかを設定してください");
+  });
+
+  it("gemini と openai を受け付ける", () => {
+    vi.stubEnv("AI_PROVIDER", "gemini");
+    expect(aiProvider()).toBe("gemini");
+    vi.stubEnv("AI_PROVIDER", "openai");
+    expect(aiProvider()).toBe("openai");
   });
 });
 

@@ -39,7 +39,7 @@ export const DateTime = z.iso.datetime({ offset: true }).meta({ description: "IS
 
 export const HealthResponse = z
   .object({
-    aiProvider: z.enum(["groq", "lmstudio", "mock"]).meta({ description: "AI_PROVIDERの設定値" }),
+    aiProvider: z.enum(["groq", "gemini", "openai", "lmstudio", "mock"]).meta({ description: "AI_PROVIDERの設定値" }),
     llm: z
       .enum([
         "READY",
@@ -55,12 +55,12 @@ export const HealthResponse = z
         description: [
           "LLMの状態（接続とモデルを使えるかだけを見る。実際に生成できることは保証しない）",
           "READY: 設定したモデルを使える / MODEL_NOT_LOADED: モデルはあるが未ロード（lmstudioのみ） / MODEL_NOT_FOUND: モデルが無い",
-          "UNAUTHORIZED: APIキーが無効（groqのみ） / UNREACHABLE: 接続できない / INVALID_RESPONSE: 応答の形が想定外",
+          "UNAUTHORIZED: APIキーが無効（groq・gemini・openai） / UNREACHABLE: 接続できない / INVALID_RESPONSE: 応答の形が想定外",
           "INVALID_CONFIGURATION: 接続先・APIキー・モデルの設定が不正 / NOT_USED: aiProviderがmock",
         ].join("\n"),
       }),
     configuredModel: z.string().nullable(),
-    availableModels: z.array(z.string()).meta({ description: "使えるモデルID（groqはモデル一覧、lmstudioはロード済みのモデル）" }),
+    availableModels: z.array(z.string()).meta({ description: "使えるモデルID（groq・gemini・openaiはモデル一覧、lmstudioはロード済みのモデル）" }),
   })
   .meta({ id: "HealthResponse" });
 

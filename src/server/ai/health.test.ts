@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GROQ_BASE_URL } from "./config";
+import { GEMINI_BASE_URL, GROQ_BASE_URL, OPENAI_BASE_URL } from "./config";
 import { checkLlm } from "./health";
 
 const KEY = "gsk_test_secret_value";
@@ -92,5 +92,54 @@ describe("checkLlm: groq", () => {
     const fetchMock = models([]);
     expect(await checkLlm("groq", fetchMock)).toEqual({ llm: "INVALID_CONFIGURATION", configuredModel: "openai/gpt-oss-120b", availableModels: [] });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("checkLlm: gemini", () => {
+  beforeEach(() => {
+    vi.stubEnv("GEMINI_API_KEY", KEY);
+    vi.stubEnv("GEMINI_MODEL_ID", "gemini-3.8-flash");
+  });
+
+  it("一覧のIDが models/ 付きでも、設定のモデルと一致すれば READY（一覧は models/ を外して返す）", async () => {
+    const fetchMock = models([{ id: "models/gemini-3.8-flash" }, { id: "models/gemini-3.6-flash" }]);
+    expect(await checkLlm("gemini", fetchMock)).toEqual({
+      llm: "READY",
+      configuredModel: "gemini-3.8-flash",
+      availableModels: ["gemini-3.8-flash", "gemini-3.6-flash"],
+    });
+    expect(fetchMock.mock.calls[0][0]).toBe(`${GEMINI_BASE_URL}/models`);
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("authorization")).toBe(`Bearer ${KEY}`);
+  });
+
+  it("一覧に無ければ MODEL_NOT_FOUND、401 なら UNAUTHORIZED", async () => {
+    expect((await checkLlm("gemini", models([{ id: "models/other" }]))).llm).toBe("MODEL_NOT_FOUND");
+    expect((await checkLlm("gemini", fakeFetch(async () => new Response("", { status: 401 })))).llm).toBe("UNAUTHORIZED");
+  });
+
+  it("APIキーが未設定なら INVALID_CONFIGURATION（接続しない）", async () => {
+    vi.stubEnv("GEMINI_API_KEY", "");
+    const fetchMock = models([]);
+    expect((await checkLlm("gemini", fetchMock)).llm).toBe("INVALID_CONFIGURATION");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("checkLlm: openai", () => {
+  beforeEach(() => {
+    vi.stubEnv("OPENAI_API_KEY", KEY);
+    vi.stubEnv("OPENAI_MODEL_ID", "gpt-6-luna");
+  });
+
+  it("OPENAI_BASE_URL/models にモデルがあれば READY", async () => {
+    const fetchMock = models([{ id: "gpt-6-luna" }]);
+    expect((await checkLlm("openai", fetchMock)).llm).toBe("READY");
+    expect(fetchMock.mock.calls[0][0]).toBe(`${OPENAI_BASE_URL}/models`);
+  });
+
+  it("一覧に無ければ MODEL_NOT_FOUND、403 なら UNAUTHORIZED、接続できなければ UNREACHABLE", async () => {
+    expect((await checkLlm("openai", models([{ id: "gpt-5.4-nano" }]))).llm).toBe("MODEL_NOT_FOUND");
+    expect((await checkLlm("openai", fakeFetch(async () => new Response("", { status: 403 })))).llm).toBe("UNAUTHORIZED");
+    expect((await checkLlm("openai", fakeFetch(async () => Promise.reject(new TypeError("fetch failed"))))).llm).toBe("UNREACHABLE");
   });
 });

@@ -3553,6 +3553,8 @@
             "type": "string",
             "enum": [
               "groq",
+              "gemini",
+              "openai",
               "lmstudio",
               "mock"
             ],
@@ -3570,7 +3572,7 @@
               "INVALID_CONFIGURATION",
               "NOT_USED"
             ],
-            "description": "LLMの状態（接続とモデルを使えるかだけを見る。実際に生成できることは保証しない）\nREADY: 設定したモデルを使える / MODEL_NOT_LOADED: モデルはあるが未ロード（lmstudioのみ） / MODEL_NOT_FOUND: モデルが無い\nUNAUTHORIZED: APIキーが無効（groqのみ） / UNREACHABLE: 接続できない / INVALID_RESPONSE: 応答の形が想定外\nINVALID_CONFIGURATION: 接続先・APIキー・モデルの設定が不正 / NOT_USED: aiProviderがmock"
+            "description": "LLMの状態（接続とモデルを使えるかだけを見る。実際に生成できることは保証しない）\nREADY: 設定したモデルを使える / MODEL_NOT_LOADED: モデルはあるが未ロード（lmstudioのみ） / MODEL_NOT_FOUND: モデルが無い\nUNAUTHORIZED: APIキーが無効（groq・gemini・openai） / UNREACHABLE: 接続できない / INVALID_RESPONSE: 応答の形が想定外\nINVALID_CONFIGURATION: 接続先・APIキー・モデルの設定が不正 / NOT_USED: aiProviderがmock"
           },
           "configuredModel": {
             "type": [
@@ -3583,7 +3585,7 @@
             "items": {
               "type": "string"
             },
-            "description": "使えるモデルID（groqはモデル一覧、lmstudioはロード済みのモデル）"
+            "description": "使えるモデルID（groq・gemini・openaiはモデル一覧、lmstudioはロード済みのモデル）"
           }
         },
         "required": [
