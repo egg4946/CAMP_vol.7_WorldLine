@@ -156,6 +156,14 @@ describe("buildWorldEventPrompt", () => {
     expect(system).toContain("思わぬ形");
   });
 
+  it("能力の結果への反応を書くのは、seed.reactsToAction が true のときだけ。成否ごとに前提を分ける", () => {
+    const s = sampleState();
+    const { system } = buildWorldEventPrompt({ state: s, persona: samplePersona(), seed, at: s.currentDate, action });
+    expect(system).toContain("seed.reactsToAction が true で thisTurnAction.kind が use_ability");
+    expect(system).toContain("seed.reactsToAction が false なら、このターンの行動への反応は書かない");
+    expect(system).not.toContain("thisTurnAction.kind が use_ability で ruleViolation が false なら、失敗・一部成功でも能力は働いた");
+  });
+
   it("システム部分に「タイトルと要約は、その場面で描写される内容だけを書き、まだ明かさない秘密は add_fact と open_thread にだけ書く」が入っている", () => {
     const p = buildWorldEventPrompt({ state: sampleState(), persona: samplePersona(), seed, at: sampleState().currentDate, action });
     expect(p.system).toContain("タイトルと要約は、その場面で描写される内容だけを書き、まだ明かさない秘密は add_fact と open_thread にだけ書く");
@@ -196,9 +204,12 @@ describe("buildNarrationPrompt", () => {
     expect(buildNarrationPrompt(narration()).system).toContain("previousScene のうち、あなたがいない場面からは続けない。あなたが最後にいた場所から始める");
   });
 
-  it("能力を使う行動の一部成功は、目的を一部だけ果たす（失敗と同じに描かない）", () => {
+  it("能力を使う行動の描き方は、成否ごとに分けて指示する（成功は思いどおり・一部成功は一部だけ・失敗は思わぬ形）", () => {
     const { system } = buildNarrationPrompt(narration());
-    expect(system).toContain("失敗なら目的は果たせない（成功にしない）。一部成功なら目的を一部だけ果たす");
+    expect(system).toContain("success なら能力は思いどおりに働き、目的を果たす");
+    expect(system).toContain("partial なら能力は働くが一部だけ思いどおりで、目的を一部だけ果たす");
+    expect(system).toContain("failure なら能力は働くが、思わぬ形・代償・副作用で働き、目的は果たせない");
+    expect(system).not.toContain("能力は働くが、思いどおりの形にならない（思わぬ形・代償・副作用で働く）として描く");
   });
 
   it("能力を使う行動の失敗・一部成功は「思わぬ形で働く」。ルールに反した行動は能力も発動しない、の指示がある", () => {

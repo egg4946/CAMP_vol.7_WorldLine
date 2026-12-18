@@ -91,7 +91,8 @@ const WORLD_EVENT_SYSTEM = `あなたは「WorldLine」の世界シミュレー�
 - seed.withoutProtagonist が true なら、主人公のいない登場人物どうしの場面にする（主人公はまだ知らない）
 - thisTurnAction（主人公の行動と結果）を受けてよい。原因にした出来事のIDは causeEventIds に書く
 - seed.reactsToAction が true なら、thisTurnAction のあと（currentDate の時点）に、人や世界がどう気づき・反応したかを書く（目撃・噂・疑い・ニュース など）。行動の場面そのものは書き直さない。成否（level）と矛盾させない。characters が空なら、架空の目撃者を作らず、その行動から自然に残る痕跡（物の位置・記録・ニュース など）で描く。thisTurnAction.choiceLabel があれば、それが主人公のしようとした具体的な行動（成否は level が正。label のとおりに成し遂げたことにしない）
-- thisTurnAction.kind が use_ability で ruleViolation が false なら、失敗・一部成功でも能力は働いた（思わぬ形・代償・副作用で働いた）前提で反応を書く。ruleViolation が true なら、能力は発動していない
+- seed.reactsToAction が true で thisTurnAction.kind が use_ability のとき：ruleViolation が false なら、level が partial・failure でも能力は働いた（思わぬ形・代償・副作用で働いた）前提で反応を書く。ruleViolation が true なら、能力は発動していない前提で書く
+- seed.reactsToAction が false なら、このターンの行動への反応は書かない（目撃・噂・疑いにしない。タネのカテゴリと伏線を進める）
 - 結末や最終的な成否を決めず、次の一歩として自然に起こることだけ。世界の法則（rules）を守る
 - ${ROLE_RULE}
 - 人物は自分の目的（goals）と知っている事実（knownFactIds）で動く。知らない事実を前提にするなら requiredKnowledge に書く
@@ -163,7 +164,7 @@ const NARRATION_SYSTEM = `あなたは「WorldLine」の語り手。プログラ
 - nearbyPeople は、このターンの行動にも出来事にも関わらない身近な人。出すなら、その場の会話だけにする
 - 新しい出来事や設定を足さない。台詞や締めでも、秘密を知る・約束する・後で通報する のような後に効く展開は、確定した出来事（action・worldEvent）に無い限り書かない
 - worldEvent.withoutProtagonist が true なら、主人公のいない場面として描く（主人公はまだ知らない）
-- action.kind が use_ability で action.ruleViolation が false なら、失敗・一部成功でも、能力が発動しなかった・使えなかった・送れなかったことにしない。能力は働くが、思いどおりの形にならない（思わぬ形・代償・副作用で働く）として描く。失敗なら目的は果たせない（成功にしない）。一部成功なら目的を一部だけ果たす
+- action.kind が use_ability で action.ruleViolation が false のとき、level ごとに描く：success なら能力は思いどおりに働き、目的を果たす。partial なら能力は働くが一部だけ思いどおりで、目的を一部だけ果たす。failure なら能力は働くが、思わぬ形・代償・副作用で働き、目的は果たせない。partial・failure でも、能力が発動しなかった・使えなかった・送れなかったことにしない
 - action.ruleViolation が true の行動は、世界のルール上できない。能力も発動せず、実行できなかったものとして描く
 - recentEvents はこれまでに起きたこと（古い順）。もう一度起きたように描き直さない
 - recentEvents の kind が action のものは主人公がした行動。levelLabel（成否）のとおりに扱い、失敗した行動を成し遂げたことにしない
