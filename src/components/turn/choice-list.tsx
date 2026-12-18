@@ -114,7 +114,7 @@ export function ChoiceList({
               value={text}
               maxLength={200}
               aria-label="自分で書く行動"
-              placeholder="例：思い切って白石さんに話しかける"
+              placeholder="例：思い切って隣の席の人に話しかける"
               onChange={(e) => setText(e.target.value)}
             />
             <div className="flex items-center justify-between gap-2">
