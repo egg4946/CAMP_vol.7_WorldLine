@@ -3,12 +3,13 @@ import { InitialWorldOutput, WorldSetupOutput } from "@/contracts/ai";
 import { CreateWorldRequest } from "@/contracts/schemas";
 import { samplePersona } from "@/lib/engine/fixtures";
 import { createChatBackend } from "./chat-completions";
-import type { AiConfig } from "./config";
+import { REQUEST_PROFILES, type AiConfig } from "./config";
 import { AiGateway } from "./gateway";
 import { LlmWorldLineAi } from "./llm";
 
 const config: AiConfig = {
   endpoint: { provider: "lmstudio", baseUrl: "http://127.0.0.1:1234/v1", apiKey: null, modelId: "test-model" },
+  request: REQUEST_PROFILES.lmstudio,
   strictSchema: false,
   reasoningEffort: null,
   maxConcurrency: 1,

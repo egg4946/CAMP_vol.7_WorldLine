@@ -1,10 +1,11 @@
 /**
- * OpenAI互換のChat Completions APIとの通信（GroqとLM Studioの両方がこの形式を話す）。
+ * OpenAI互換のChat Completions APIとの通信（Groq・Gemini・OpenAI・LM Studio がこの形式を話す）。
+ * サービスごとの違い（temperature・出力の上限の名前・ストリーミングの使用量・store）は RequestProfile に従う。
  * ここは「1回の要求を送って結果を読む」ことだけを受け持つ。
  * 待ち行列・制限時間・作り直し・エラーコードへの変換は gateway.ts が受け持つ。
  */
 import { z } from "zod";
-import type { LlmEndpoint } from "./config";
+import { REQUEST_PROFILES, type LlmEndpoint, type RequestProfile } from "./config";
 
 export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
 export type ChatRequest = {
@@ -80,19 +81,28 @@ const STREAM_ERROR_STATUS = 502;
 
 const ErrorBody = z.object({ error: z.object({ message: z.string(), code: z.string().nullable().optional() }) });
 
-export function createChatBackend(endpoint: LlmEndpoint, fetchImpl: typeof fetch = fetch): ChatBackend {
+export function createChatBackend(
+  endpoint: LlmEndpoint,
+  fetchImpl: typeof fetch = fetch,
+  profile: RequestProfile = REQUEST_PROFILES[endpoint.provider],
+): ChatBackend {
   async function send(req: ChatRequest, stream: boolean): Promise<Response> {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (endpoint.apiKey) headers.Authorization = `Bearer ${endpoint.apiKey}`;
     const body: Record<string, unknown> = {
       model: endpoint.modelId,
       messages: req.messages,
-      temperature: req.temperature,
-      max_tokens: req.maxTokens,
+      [profile.maxTokensField]: req.maxTokens,
     };
+    if (profile.sendTemperature) body.temperature = req.temperature;
+    if (profile.storeFalse) body.store = false;
     if (req.jsonSchema) body.response_format = { type: "json_schema", json_schema: req.jsonSchema };
     if (req.reasoningEffort) body.reasoning_effort = req.reasoningEffort;
-    if (stream) body.stream = true;
+    if (stream) {
+      body.stream = true;
+      // 使用量は、最後に choices が空のチャンクで届く
+      if (profile.streamUsage === "stream_options") body.stream_options = { include_usage: true };
+    }
 
     const response = await fetchImpl(`${endpoint.baseUrl}/chat/completions`, {
       method: "POST",

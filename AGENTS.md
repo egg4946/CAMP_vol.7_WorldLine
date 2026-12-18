@@ -6,7 +6,7 @@
 ## プロジェクト
 
 WorldLine：現実の自分を主人公に、ありえない出来事が起きたあとの人生をAIがシミュレーションするWebゲーム。
-Next.js 16（App Router）/ TypeScript / Tailwind CSS 4 + shadcn/ui / PostgreSQL 16 + Prisma 7 / Groq（クラウドLLM。展示当日はLM Studioに切り替える可能性あり）/ Vitest。
+Next.js 16（App Router）/ TypeScript / Tailwind CSS 4 + shadcn/ui / PostgreSQL 16 + Prisma 7 / クラウドLLM（Groq・Gemini・OpenAI。展示は Gemini 3.8 Flash か GPT-6 Luna を実測で選ぶ）/ Vitest。
 企画と原則：`docs/product.md`。構成：`docs/architecture.md`。
 
 ## 絶対に守ること
@@ -45,8 +45,8 @@ Next.js 16（App Router）/ TypeScript / Tailwind CSS 4 + shadcn/ui / PostgreSQL
 - イベント候補は `buildSimulationOutputSchema()` で ID欄を実在IDに絞ったスキーマを使う
 - **何が起きたかを決めるのはプログラム**（`src/lib/engine` の validate / select / apply）。AIに状態を直接書き換えさせない
 - `AI_PROVIDER=mock` で動く状態を保つ。`WorldLineAi` にメソッドを足したら `mock.ts` にも実装し、`mock.test.ts` で契約を満たすことを確認する
-- LLMの接続先は `config.ts` が決める：Groqは `GROQ_BASE_URL`（コードに固定）、LM Studioは `127.0.0.1` だけ。環境変数で別の接続先を指定できるような変更をしない
-- `AI_PROVIDER=groq` と `AI_PROVIDER=lmstudio` の両方で動く状態を保つ（展示当日にLM Studioへ切り替えるため）。片方のサービスにしか無い機能に依存しない
+- LLMの接続先は `config.ts` が決める：Groqは `GROQ_BASE_URL`、Geminiは `GEMINI_BASE_URL`、OpenAIは `OPENAI_BASE_URL`（どれもコードに固定）、LM Studioは `127.0.0.1` だけ。環境変数で別の接続先を指定できるような変更をしない
+- `AI_PROVIDER` が groq・gemini・openai・lmstudio のどれでも動く状態を保つ。サービスごとの違い（スキーマの書き方・temperature・出力の上限の名前・使用量の受け取り方・store）は `config.ts` の `RequestProfile` だけで吸収し、APIの実装や `llm.ts` に漏らさない
 - AIの制限時間・中断・作り直しの扱いは `gateway.ts` が持つ。呼び出し側で独自にリトライやタイムアウトを足さない
 
 ### 5. ドメイン（`src/lib/engine`）
@@ -61,7 +61,8 @@ Next.js 16（App Router）/ TypeScript / Tailwind CSS 4 + shadcn/ui / PostgreSQL
 
 - `.env`、秘密鍵、VPSのIPアドレスをコミットしない。ログやテストにも書かない
 - APIはプレイヤーに内部の状態（`WorldState`）をそのまま返さない。公開用の `PublicWorldState` を返す（伏線・事実の一覧・登場人物の知識・目的・記憶を含めない）
-- ユーザーの入力を送ってよい外部サービスは **Groqだけ**（接続先は `config.ts` に固定）。ほかのサービスを足す・接続先を変えるときは、先に人間に確認する
+- ユーザーの入力を送ってよい外部サービスは **Groq・Google（Gemini API）・OpenAI だけ**（接続先は `config.ts` に固定）。ほかのサービスを足す・接続先を変えるときは、先に人間に確認する
+- 送り先を足す・同意文を変えるときは、`src/lib/copy.ts` の同意文（送り先ごと）と `docs/product.md` を一緒に直し、`src/lib/consent.ts` の版を上げる（同意を取り直してもらう）
 - APIキーは `.env` にだけ書く。ログ・エラーメッセージ・テストに出さない。LLMに送る内容やトークン数以外の使用状況をログに出さない
 - VPSやSSHトンネルの設定（`scripts/ssh-tunnel.mts`、`docs/vps-setup.md`）を、人間の指示なしに変えない。`TUNNEL_VPS_VERIFIED` を勝手に `yes` にしない
 

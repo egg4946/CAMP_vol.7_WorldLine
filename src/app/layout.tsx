@@ -24,7 +24,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="ja" className={`${dotGothic.variable} ${notoSansJp.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col">
-        <ConsentProvider>{children}</ConsentProvider>
+        <ConsentProvider>
+          {children}
+        </ConsentProvider>
       </body>
     </html>
   );

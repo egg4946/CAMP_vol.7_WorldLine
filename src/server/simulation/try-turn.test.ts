@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { createChatBackend } from "@/server/ai/chat-completions";
-import type { AiConfig } from "@/server/ai/config";
+import { REQUEST_PROFILES, type AiConfig } from "@/server/ai/config";
 import { AiGateway } from "@/server/ai/gateway";
 import { LlmWorldLineAi } from "@/server/ai/llm";
 import { getWorldLineAi } from "@/server/ai/provider";
@@ -11,6 +11,7 @@ vi.mock("@/server/ai/provider", () => ({ aiProvider: () => "lmstudio", getWorldL
 it("作り直しが429でも既知の使用量を残し、Retry-After の小数秒を待って1回だけ再試行する", async () => {
   const config: AiConfig = {
     endpoint: { provider: "lmstudio", baseUrl: "http://127.0.0.1:1234/v1", apiKey: null, modelId: "test-model" },
+    request: REQUEST_PROFILES.lmstudio,
     strictSchema: false,
     reasoningEffort: null,
     maxConcurrency: 1,

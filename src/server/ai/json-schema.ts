@@ -18,17 +18,18 @@ const STRICT_DROPPED = new Set(["minLength", "pattern", "format", "minItems", "m
  *   - 空配列しか許さない欄（z.never の配列）→ 文字列の配列（空以外は生成後の zod が拒否する）
  *   - null も取れる列挙（anyOf: [{ enum }, { type: "null" }]）→ type: ["string", "null"] と null を含む enum
  *     （Groqのstrictは、列挙が1件の anyOf の形を正しく検証できず、列挙の値を出しても json_validate_failed にするため。2026-12-05に実機で確認）
+ *     nullableEnum: "anyOf"（Gemini・OpenAI）ではこの変換をしない（Gemini の enum は文字列と数値しか取らず、null を入れられないため）
  *
  * どちらでも、生成した出力は必ず zod で検証し、違反していれば作り直す。
  */
-export function toGenerationJsonSchema(schema: z.ZodType, options: { strict: boolean }): Node {
-  const root = convert(z.toJSONSchema(schema), options.strict) as Node;
+export function toGenerationJsonSchema(schema: z.ZodType, options: { strict: boolean; nullableEnum?: "typeArray" | "anyOf" }): Node {
+  const root = convert(z.toJSONSchema(schema), options.strict, options.nullableEnum ?? "typeArray") as Node;
   delete root.$schema;
   return root;
 }
 
-function convert(node: unknown, strict: boolean): unknown {
-  if (Array.isArray(node)) return node.map((item) => convert(item, strict));
+function convert(node: unknown, strict: boolean, nullableEnum: "typeArray" | "anyOf"): unknown {
+  if (Array.isArray(node)) return node.map((item) => convert(item, strict, nullableEnum));
   if (node === null || typeof node !== "object") return node;
 
   const out: Node = {};
@@ -36,21 +37,21 @@ function convert(node: unknown, strict: boolean): unknown {
     if (key === "maxLength") continue;
     if (strict && STRICT_DROPPED.has(key)) continue;
     if (strict && key === "oneOf") {
-      out.anyOf = convert(value, strict);
+      out.anyOf = convert(value, strict, nullableEnum);
     } else if (strict && key === "const") {
       out.enum = [value];
     } else if (strict && key === "items" && isNever(value)) {
       out.items = { type: "string", enum: [""] };
     } else {
-      out[key] = convert(value, strict);
+      out[key] = convert(value, strict, nullableEnum);
     }
   }
-  if (strict) {
-    const nullableEnum = asNullableStringEnum(out.anyOf);
-    if (nullableEnum) {
+  if (strict && nullableEnum === "typeArray") {
+    const values = asNullableStringEnum(out.anyOf);
+    if (values) {
       delete out.anyOf;
       out.type = ["string", "null"];
-      out.enum = [...nullableEnum, null];
+      out.enum = [...values, null];
     }
   }
   if (strict && out.type === "object" && out.properties && typeof out.properties === "object") {
