@@ -13,6 +13,8 @@ export const MAX_CHARACTERS_TO_ADD = 8;
 export const MAX_EVIDENCE_CHARS = 60;
 /** 1ターンに加える人の上限 */
 const MAX_JOINED = 2;
+/** 名前として加えない代名詞（一覧に「相手」のような名前が並ばないように） */
+const PRONOUNS: ReadonlySet<string> = new Set(["相手", "その人", "この人", "あの人", "彼", "彼女", "誰か", "あなた"]);
 
 const Evidence = z.string().min(1).max(MAX_EVIDENCE_CHARS).describe("根拠になる本文の一節を、そのまま短く引用する（60字まで）");
 
@@ -81,7 +83,7 @@ export function applyCastChanges(
   for (const j of output.joined) {
     if (next.characters.length >= MAX_CHARACTERS_TO_ADD) break;
     const name = j.name.trim();
-    if (!name || !j.evidence.includes(name) || !quotes(context.narrative, j.evidence)) continue;
+    if (!name || PRONOUNS.has(name) || !j.evidence.includes(name) || !quotes(context.narrative, j.evidence)) continue;
     if (next.characters.some((c) => c.name.trim() === name)) continue;
     while (usedIds.has(`n-t${context.turn}-${n}`)) n++;
     const id = `n-t${context.turn}-${n}`;

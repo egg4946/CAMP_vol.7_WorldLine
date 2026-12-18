@@ -652,7 +652,8 @@ describe("buildCastChangePrompt（顔ぶれの変化）", () => {
     expect(system).toContain("噂や話題に出ただけの人、名前だけ出た人、電話やSNSの向こうにいて会っていない人は joined に入れない");
     expect(system).toContain("unknownToProtagonist（主人公のいない場面）にだけ出た人は joined に入れない");
     expect(system).toContain("name は本文での呼び名そのまま。名前が無ければ本文での呼び方（例：隣の席の学生）");
-    expect(system).toContain("evidence は、その人とあなたが会っている本文の一節を、そのまま短く引用する（name を含む一節。60字まで）");
+    expect(system).toContain("「相手」「その人」「彼」「彼女」のような代名詞は name にしない");
+    expect(system).toContain("evidence は、その人とあなたが会っている本文の一節を、そのまま短く引用する（60字まで）。evidence には name の文字をそのまま含める（name の入らない台詞だけの引用にしない）");
   });
 
   it("退場は、もう物語に戻らない退場がはっきり書かれた人だけ（その場を離れただけの人は入れない）", () => {

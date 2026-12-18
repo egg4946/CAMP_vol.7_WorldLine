@@ -57,6 +57,13 @@ describe("applyCastChanges：加入", () => {
     expect(apply({ joined: [joined({ evidence: "あなたは隣の席の学生に声をかけた" })] }).characters).toHaveLength(2);
   });
 
+  it("「相手」「その人」「彼」のような代名詞は、名前として加えない", () => {
+    const narrative = "あなたは隣の席の学生に声をかけた。相手は目を丸くした。その人は笑い、彼女はノートを閉じた。";
+    for (const name of ["相手", "その人", "彼女"]) {
+      expect(apply({ joined: [joined({ name, evidence: narrative.slice(0, 40) })] }, { narrative }).characters).toHaveLength(2);
+    }
+  });
+
   it("今の登場人物と同じ名前は加えない（同じ応答の中の重複も1人にする）", () => {
     expect(apply({ joined: [joined({ name: "友人A", evidence: "友人Aは来月" })] }).characters).toHaveLength(2);
     expect(apply({ joined: [joined(), joined()] }).characters).toHaveLength(3);
