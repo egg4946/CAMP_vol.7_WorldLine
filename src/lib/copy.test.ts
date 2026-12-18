@@ -8,13 +8,15 @@ import {
   OCCUPATION_OPTIONS,
   PEOPLE_NOTICE,
   PREMISE_EXAMPLES,
+  PREMISE_SHOWN_COUNT,
   PRIVACY_NOTICE,
   VALUE_OPTIONS,
 } from "./copy";
 
 describe("PREMISE_EXAMPLES と候補チップは、契約の長さに収まる", () => {
-  it("「もしも」の例は6つで、どれも Premise を通る", () => {
-    expect(PREMISE_EXAMPLES).toHaveLength(6);
+  it("「もしも」の候補は一度に出す数以上あり、重ならず、どれも Premise を通る", () => {
+    expect(PREMISE_EXAMPLES.length).toBeGreaterThanOrEqual(PREMISE_SHOWN_COUNT);
+    expect(new Set(PREMISE_EXAMPLES).size).toBe(PREMISE_EXAMPLES.length);
     for (const premise of PREMISE_EXAMPLES) {
       expect(Premise.safeParse(premise).success).toBe(true);
     }
