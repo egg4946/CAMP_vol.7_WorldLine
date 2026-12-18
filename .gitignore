@@ -43,3 +43,7 @@ next-env.d.ts
 
 # Prisma Client (generated)
 /src/generated/
+
+# 測定の予算の記録・読み比べの出力（コミットしない）
+.measure/
+scratch/

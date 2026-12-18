@@ -6,7 +6,7 @@ import { z } from "zod";
 import { ChatHttpError, type ChatBackend, type ChatRequest, type ChatResult, type FinishReason } from "./chat-completions";
 import { REQUEST_PROFILES, type AiConfig } from "./config";
 import { AiError } from "./errors";
-import { AiGateway } from "./gateway";
+import { AiGateway, onAiCall, type AiCallRecord } from "./gateway";
 
 const KEY = "gsk_test_secret_value";
 
@@ -450,5 +450,54 @@ describe("AiGateway.streamText", () => {
     };
     const { gateway } = gatewayWith(async () => ok(""), cfg, stream);
     await expect(read(gateway.streamText(prompt))).rejects.toMatchObject({ code: "AI_TIMEOUT" });
+  });
+});
+
+describe("onAiCall（測定用の記録）", () => {
+  function collect() {
+    const records: AiCallRecord[] = [];
+    const off = onAiCall((r) => records.push(r));
+    return { records, off };
+  }
+
+  it("構造化出力の試行ごとに、使用量と zod の検証を通ったかを届ける（作り直しも1件ずつ）", async () => {
+    const q = quiet();
+    const { records, off } = collect();
+    const replies = [ok("not json"), ok('{"answer":1}')];
+    const { gateway } = gatewayWith(async () => replies.shift()!);
+    await gateway.generateStructured(prompt, Schema);
+    off();
+    q.restore();
+    expect(records.map((r) => ({ kind: r.kind, attempt: r.attempt, maxAttempts: r.maxAttempts, valid: r.valid, modelId: r.modelId }))).toEqual([
+      { kind: "structured", attempt: 1, maxAttempts: 2, valid: false, modelId: "test-model" },
+      { kind: "structured", attempt: 2, maxAttempts: 2, valid: true, modelId: "test-model" },
+    ]);
+    expect(records[1].usage).toEqual({ promptTokens: 10, cachedPromptTokens: 4, completionTokens: 5 });
+    expect(records.every((r) => r.ms >= 0)).toBe(true);
+  });
+
+  it("上流が失敗した試行は、使用量 null・検証は null で届ける", async () => {
+    const q = quiet();
+    const { records, off } = collect();
+    const { gateway } = gatewayWith(async () => {
+      throw new ChatHttpError(429, 3, "rate limit");
+    });
+    await expect(gateway.generateStructured(prompt, Schema)).rejects.toBeInstanceOf(AiError);
+    off();
+    q.restore();
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ kind: "structured", usage: null, valid: null });
+  });
+
+  it("物語の描写は kind: narrative、検証は null で届け、解除したあとは届かない", async () => {
+    const q = quiet();
+    const { records, off } = collect();
+    const { gateway } = gatewayWith(async () => ok("{}"), config(), streamOf(["本文"], ok("")));
+    for await (const _ of gateway.streamText(prompt)) void _;
+    off();
+    for await (const _ of gateway.streamText(prompt)) void _;
+    q.restore();
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ kind: "narrative", valid: null, attempt: 1, maxAttempts: 1 });
   });
 });

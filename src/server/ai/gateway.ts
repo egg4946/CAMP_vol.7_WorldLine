@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import { ChatHttpError, createChatBackend, type ChatBackend, type ChatMessage, type ChatResult } from "./chat-completions";
+import { ChatHttpError, createChatBackend, type ChatBackend, type ChatMessage, type ChatResult, type ChatUsage } from "./chat-completions";
 import { loadAiConfig, type AiConfig, type LlmProvider } from "./config";
 import { AiError } from "./errors";
 import { toGenerationJsonSchema } from "./json-schema";
@@ -9,6 +9,35 @@ import { ConcurrencyQueue, QueueFullError } from "./queue";
 export { AiError, type AiErrorCode } from "./errors";
 
 export type Prompt = { system: string; user: string };
+
+/**
+ * 測定用の、AI呼び出し1回（試行1回）の記録。本文は含めない（トークン数・時間・検証の結果だけ）。
+ * 測定スクリプトが onAiCall で受け取り、費用と「1回目で zod を通った割合」を数える。
+ */
+export type AiCallRecord = {
+  kind: "structured" | "narrative";
+  modelId: string;
+  attempt: number;
+  maxAttempts: number;
+  /** 返らなかった（429・切断など）なら null。0として数えない */
+  usage: ChatUsage | null;
+  /** その試行の所要時間（待ち行列の待ちは含めない） */
+  ms: number;
+  /** 構造化出力が zod の検証を通ったか。上流の失敗や物語の描写では null */
+  valid: boolean | null;
+};
+
+const callListeners = new Set<(record: AiCallRecord) => void>();
+
+/** AI呼び出しの記録を受け取る（測定スクリプト用）。戻り値の関数で解除する */
+export function onAiCall(listener: (record: AiCallRecord) => void): () => void {
+  callListeners.add(listener);
+  return () => callListeners.delete(listener);
+}
+
+function emitCall(record: AiCallRecord) {
+  for (const listener of callListeners) listener(record);
+}
 
 /** 出力の形が不正だった（もう一度生成し直せば直る可能性がある） */
 class InvalidOutputError extends Error {}
@@ -51,6 +80,7 @@ export class AiGateway {
     const signal = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
     const backend = this.#backend;
     const reasoningEffort = this.config.reasoningEffort;
+    const modelId = this.config.endpoint.modelId;
 
     try {
       return await this.#queue.run(async () => {
@@ -63,6 +93,9 @@ export class AiGateway {
             ...(attempt === 0 ? [] : [{ role: "user" as const, content: REPAIR_INSTRUCTION }]),
           ];
           signal.throwIfAborted();
+          const started = Date.now();
+          const emit = (usage: ChatUsage | null, valid: boolean | null) =>
+            emitCall({ kind: "structured", modelId, attempt: attempt + 1, maxAttempts: repairAttempts + 1, usage, ms: Date.now() - started, valid });
           let result: ChatResult;
           try {
             result = await backend.complete({ messages, temperature, maxTokens, signal, jsonSchema, reasoningEffort });
@@ -72,11 +105,13 @@ export class AiGateway {
               // 説明（detail）には生成文が含まれうるので、ログにはコードだけを出す
               console.warn(`AI構造化出力の検証に失敗しました（${attempt + 1}/${repairAttempts + 1}）: json_validate_failed`);
               logUsage("構造化出力", { index: attempt + 1, max: repairAttempts + 1 }, null);
+              emit(null, false);
               lastInvalid = error;
               continue;
             }
             // 上流を呼んで失敗した試行も、集計から抜けないよう「不明」として1行出す
             logUsage("構造化出力", { index: attempt + 1, max: repairAttempts + 1 }, null);
+            emit(null, null);
             if (signal.aborted || error instanceof ChatHttpError) throw error;
             throw new AiError("AI_UNAVAILABLE", "AIの生成に失敗しました。", { cause: error });
           }
@@ -84,8 +119,11 @@ export class AiGateway {
           signal.throwIfAborted();
           logUsage("構造化出力", { index: attempt + 1, max: repairAttempts + 1 }, result.usage);
           try {
-            return parseStructured(result, schema);
+            const parsed = parseStructured(result, schema);
+            emit(result.usage, true);
+            return parsed;
           } catch (error) {
+            emit(result.usage, error instanceof InvalidOutputError ? false : null);
             if (!(error instanceof InvalidOutputError)) throw error;
             console.warn(`AI構造化出力の検証に失敗しました（${attempt + 1}/${repairAttempts + 1}）: ${error.message}`);
             lastInvalid = error;
@@ -105,6 +143,7 @@ export class AiGateway {
     const signal = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
     const backend = this.#backend;
     const reasoningEffort = this.config.reasoningEffort;
+    const modelId = this.config.endpoint.modelId;
     const messages: ChatMessage[] = [
       { role: "system", content: prompt.system },
       { role: "user", content: prompt.user },
@@ -113,6 +152,9 @@ export class AiGateway {
     try {
       yield* this.#queue.runStream(async function* () {
         signal.throwIfAborted();
+        const started = Date.now();
+        const emit = (usage: ChatUsage | null) =>
+          emitCall({ kind: "narrative", modelId, attempt: 1, maxAttempts: 1, usage, ms: Date.now() - started, valid: null });
         let result: ChatResult;
         let hasVisibleText = false;
         try {
@@ -135,10 +177,12 @@ export class AiGateway {
         } catch (error) {
           // 上流を呼んで失敗した試行も、集計から抜けないよう「不明」として1行出す
           logUsage("物語の描写", { index: 1, max: 1 }, null);
+          emit(null);
           throw error;
         }
         signal.throwIfAborted();
         logUsage("物語の描写", { index: 1, max: 1 }, result.usage);
+        emit(result.usage);
         if (result.finishReason === "other") throw new AiError("AI_UNAVAILABLE", "AIの生成が途中で止まりました。");
         if (result.finishReason === "length") console.warn("物語の描写が出力上限で切れました。");
         // 思考だけで出力上限を使い切ると、本文が空のまま終わる。空の描写を成功として保存しない
