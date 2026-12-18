@@ -36,6 +36,25 @@ const NOON = "2026-12-08T12:00:00+09:00";
 const NIGHT = "2026-12-08T21:30:00+09:00";
 const SPRING_NOON = "2027-04-02T12:00:00+09:00";
 
+describe("pickBackground：ターンの終わりの場所（設計書 2026-12-19 試遊の修正 5）", () => {
+  it("本文の最後の段落にある場所を先に使う", () => {
+    const narrative = "自分の部屋で目を覚ました。\n\nそれから学生ラウンジのカウンターで、黒田がカップを置いた。";
+    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative })).toBe("campus");
+  });
+
+  it("最後の段落に場所の言葉が無ければ、今までどおり全体から探す", () => {
+    const narrative = "自分の部屋で目を覚ました。\n\n「おはよう」と小さくつぶやいた。";
+    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative })).toBe("room");
+  });
+
+  it("学生ラウンジ・図書館・キャンパス・研究室・学食は campus、講義は classroom", () => {
+    for (const w of ["学生ラウンジ", "図書館", "キャンパス", "研究室", "学食"]) {
+      expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative: `${w}で待った` }), w).toBe("campus");
+    }
+    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative: "講義が始まった" })).toBe("classroom");
+  });
+});
+
 describe("pickBackground", () => {
   it("「家族」は部屋の言葉として扱わない", () => {
     expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative: "家族と話した" })).toBe("town");
@@ -171,8 +190,8 @@ describe("pickCast", () => {
     expect(cast.map((c) => c.id)).toEqual(["a", "b", "c"]);
   });
 
-  it("出てこなければ信頼の高い順に2人", () => {
-    expect(pickCast(people, "ひとりで考えた").map((c) => c.id)).toEqual(["b", "c"]);
+  it("出てこなければ誰も並べない（主人公だけ。その場にいない人を描かない。設計書 2026-12-19 試遊の修正 5）", () => {
+    expect(pickCast(people, "ひとりで考えた")).toEqual([]);
   });
 
   it("0人なら空", () => {

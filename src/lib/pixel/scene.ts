@@ -80,10 +80,10 @@ export function footYFor(background: SceneBackground): number {
 const KEYWORDS: ReadonlyArray<readonly [Exclude<SceneBackground, "room_night" | "park_night" | "town" | "night" | "unreal">, readonly string[]]> = [
   ["bank-atm", ["銀行", "ATM", "ＡＴＭ"]],
   ["hospital-waiting", ["病院", "診察", "待合室", "クリニック"]],
-  ["classroom", ["教室", "黒板", "授業", "放課後"]],
+  ["classroom", ["教室", "黒板", "授業", "放課後", "講義"]],
   ["station-concourse", ["改札", "駅の中", "駅構内", "券売機"]],
   ["room", ["部屋", "自宅", "実家", "家に", "家で"]],
-  ["campus", ["大学", "学校", "会社", "職場", "オフィス"]],
+  ["campus", ["大学", "学校", "会社", "職場", "オフィス", "ラウンジ", "図書館", "キャンパス", "研究室", "学食"]],
   ["indoor", ["店", "カフェ", "レストラン"]],
   ["station", ["駅", "電車", "改札", "線路"]],
   // 「川」だけだと人の名前（小川さんなど）に当たるので、場所を表す言い方だけにする
@@ -124,12 +124,16 @@ export function pickBackground(input: {
   const latest = input.eventHistory.at(-1);
   if (latest?.category === "world_change") return "unreal";
 
-  const text = [latest?.title ?? "", latest?.summary ?? "", input.narrative].join("\n");
   const night = isNight(input.currentDate);
-  for (const [background, words] of KEYWORDS) {
-    if (!words.some((w) => text.includes(w))) continue;
-    if (night) return AT_NIGHT[background] ?? background;
-    return fitsSeason(background, input.currentDate) ? background : "town";
+  // ターンの終わりの場所を描くため、最新の出来事と本文の最後の段落を先に探し、無ければ全体から探す（設計書 2026-12-19 試遊の修正 5）
+  const lastParagraph = input.narrative.split(/\n+/).filter((p) => p.trim() !== "").at(-1) ?? "";
+  const event = [latest?.title ?? "", latest?.summary ?? ""];
+  for (const text of [[...event, lastParagraph].join("\n"), [...event, input.narrative].join("\n")]) {
+    for (const [background, words] of KEYWORDS) {
+      if (!words.some((w) => text.includes(w))) continue;
+      if (night) return AT_NIGHT[background] ?? background;
+      return fitsSeason(background, input.currentDate) ? background : "town";
+    }
   }
   return night ? "night" : "town";
 }
@@ -242,9 +246,7 @@ export function placeProp(input: { prop: SceneProp; footY: number; peopleRight: 
   return { x: Math.min(input.peopleRight + PROP_GAP, 320 - width), y: input.footY - height, width, height };
 }
 
-/** 場面に並べる人物：物語に名前が出てくる人を最大3人、出てこなければ信頼の高い順に2人 */
+/** 場面に並べる人物：物語に名前が出てくる人を最大3人。出てこなければ誰も並べない（その場にいない人を描かない。設計書 2026-12-19 試遊の修正 5） */
 export function pickCast(characters: State["characters"], narrative: string): State["characters"] {
-  const named = characters.filter((c) => c.name !== "" && narrative.includes(c.name));
-  if (named.length > 0) return named.slice(0, 3);
-  return [...characters].sort((a, b) => b.trust - a.trust).slice(0, 2);
+  return characters.filter((c) => c.name !== "" && narrative.includes(c.name)).slice(0, 3);
 }
