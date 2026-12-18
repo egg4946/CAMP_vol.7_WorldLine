@@ -70,14 +70,21 @@ describe("buildTreeLayout", () => {
     expect(at(layout, "x").y).not.toBe(at(layout, "a").y);
   });
 
-  it("説明は eventTitle、無ければ選んだ行動の文言、どちらも無ければ「はじまり」。日付は日付の部分", () => {
+  it("説明は選んだ行動の文言・自分で書いた文、無ければ eventTitle、どちらも無ければ「はじまり」。日付は日付の部分（設計書 2026-12-19 試遊の修正 6）", () => {
     const layout = buildTreeLayout([
       node("a", null, 0),
       node("b", "a", 1, { eventTitle: "見知らぬ着信" }),
+      node("e", "a", 1, { eventTitle: "黒田は協力を断る", choiceTaken: { type: "choice", choiceId: "y", label: "黒田に頼む" } }),
       node("c", "b", 2, { choiceTaken: { type: "choice", choiceId: "x", label: "話しかける" } }),
       node("d", "c", 3, { choiceTaken: { type: "free_text", text: "走る" } }),
     ]);
-    expect(layout.points.map((p) => p.label)).toEqual(["はじまり", "見知らぬ着信", "話しかける", "走る"]);
+    expect(Object.fromEntries(layout.points.map((p) => [p.id, p.label]))).toEqual({
+      a: "はじまり",
+      b: "見知らぬ着信",
+      e: "黒田に頼む",
+      c: "話しかける",
+      d: "走る",
+    });
     expect(at(layout, "a").date).toBe("2026年12月8日（火）");
   });
 });

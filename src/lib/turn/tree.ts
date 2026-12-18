@@ -16,10 +16,11 @@ export function latestNodeIdOf(nodes: WorldNodeSummary[]): string {
   return latest.id;
 }
 
+/** 木の説明：自分の行動（選択肢の文・自分で書いた文）を先に。行動が無ければ出来事のタイトル、どちらも無ければ「はじまり」（設計書 2026-12-19 試遊の修正 6） */
 export function labelOf(node: WorldNodeSummary): string {
-  if (node.eventTitle) return node.eventTitle;
   if (node.choiceTaken?.type === "choice") return node.choiceTaken.label;
   if (node.choiceTaken?.type === "free_text") return node.choiceTaken.text;
+  if (node.eventTitle) return node.eventTitle;
   return "はじまり";
 }
 
