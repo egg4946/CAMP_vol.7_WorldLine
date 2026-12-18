@@ -17,7 +17,10 @@ type Action = z.infer<typeof AdvanceRequest>["action"];
 
 /** 呼び出しを数え、必要なら proposeEvents を差し替えられる mock */
 class SpyAi extends MockWorldLineAi {
-  calls = { interpretAction: 0, proposeEvents: 0, narrateTurn: 0, proposeChoices: 0 };
+  calls = { interpretAction: 0, proposeEvents: 0, narrateTurn: 0, proposeChoices: 0, detectCastChanges: 0 };
+  /** 呼ばれた順（描写・顔ぶれの判定・選択肢） */
+  order: string[] = [];
+  castInputs: Parameters<WorldLineAi["detectCastChanges"]>[0][] = [];
   eventInputs: ProposeEventsInput[] = [];
   narrateInputs: Parameters<WorldLineAi["narrateTurn"]>[0][] = [];
   choiceInputs: Parameters<WorldLineAi["proposeChoices"]>[0][] = [];
@@ -37,10 +40,18 @@ class SpyAi extends MockWorldLineAi {
     this.calls.narrateTurn++;
     this.narrateInputs.push(input);
     yield* super.narrateTurn(input);
+    this.order.push("narrateTurn");
+  }
+  override async detectCastChanges(input?: Parameters<WorldLineAi["detectCastChanges"]>[0]) {
+    this.calls.detectCastChanges++;
+    if (input) this.castInputs.push(input);
+    this.order.push("detectCastChanges");
+    return super.detectCastChanges();
   }
   override async proposeChoices(input: Parameters<WorldLineAi["proposeChoices"]>[0]) {
     this.calls.proposeChoices++;
     this.choiceInputs.push(input);
+    this.order.push("proposeChoices");
     return super.proposeChoices(input);
   }
 }
@@ -343,6 +354,61 @@ describe("runTurn", () => {
     const ai = new TaggedAi();
     const { result } = await run(input({ ai }));
     expect(result.choices.map((c) => c.label)).toEqual(ai.originals);
+  });
+
+  it("描写のあと、選択肢の前に、顔ぶれの変化を signal つきで判定する", async () => {
+    const ai = new SpyAi();
+    const controller = new AbortController();
+    await run(input({ ai, signal: controller.signal }));
+    expect(ai.order).toEqual(["narrateTurn", "detectCastChanges", "proposeChoices"]);
+    expect(ai.castInputs[0].signal).toBe(controller.signal);
+    expect(ai.castInputs[0].narrative).toBe(ai.choiceInputs[0].narrative);
+  });
+
+  it("加わった人物は、選択肢に渡す状態と結果の状態に入る", async () => {
+    class MeetAi extends SpyAi {
+      override async *narrateTurn() {
+        yield "あなたは隣の席の黒田に声をかけた。「よろしく」と黒田は笑った。";
+      }
+      override async detectCastChanges(i: Parameters<WorldLineAi["detectCastChanges"]>[0]) {
+        await super.detectCastChanges(i);
+        return { joined: [{ name: "黒田", role: "同じ講義の学生", relationship: "講義で知り合った", goals: [], evidence: "「よろしく」と黒田は笑った" }], left: [] };
+      }
+    }
+    const ai = new MeetAi();
+    const { result } = await run(input({ ai }));
+    const added = result.state.characters.find((c) => c.name === "黒田");
+    expect(added?.id).toBe(`n-t${result.state.turn}-1`);
+    expect(ai.choiceInputs[0].state.characters.some((c) => c.name === "黒田")).toBe(true);
+    WorldState.parse(result.state);
+  });
+
+  it("保留中の決断を生んだ出来事の関係者は、退場の候補に入れない", async () => {
+    const ai = new SpyAi(async (i) => ({
+      candidates: [
+        eventCandidate({ category: i.seed.category, involvedCharacterIds: i.seed.characterIds, requiresPlayerDecision: true, decisionQuestion: "相談に乗る？" }),
+      ],
+    }));
+    const { result } = await run(input({ ai, state: sampleState(), worldEvent: "always" }));
+    expect(result.state.pendingDecision).not.toBeNull();
+    const involved = ai.eventInputs[0].seed.characterIds;
+    expect(involved.length).toBeGreaterThan(0);
+    expect(ai.castInputs[0].leavableIds).toEqual(sampleState().characters.map((c) => c.id).filter((id) => !involved.includes(id)));
+  });
+
+  it("登録した人は退場の候補に入れない", async () => {
+    const ai = new SpyAi();
+    await run(input({ ai }));
+    expect(ai.castInputs[0].leavableIds).toEqual(["npc-a", "npc-prof"]);
+  });
+
+  it("顔ぶれの判定が AI_BUSY を投げたら、変化なしにせず、runTurn も失敗する", async () => {
+    class BusyAi extends SpyAi {
+      override async detectCastChanges(): Promise<never> {
+        throw new AiError("AI_BUSY", "混雑しています");
+      }
+    }
+    await expect(run(input({ ai: new BusyAi() }))).rejects.toMatchObject({ name: "AiError", code: "AI_BUSY" });
   });
 
   it("proposeEvents が AI_BUSY を投げたら、runTurn も AiError(AI_BUSY) で失敗する", async () => {
