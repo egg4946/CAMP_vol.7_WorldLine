@@ -70,6 +70,11 @@ describe("buildTreeLayout", () => {
     expect(at(layout, "x").y).not.toBe(at(layout, "a").y);
   });
 
+  it("子が2つ以上ある点（分かれ目）だけ fork（設計書 2026-12-19 試遊の修正 7）", () => {
+    const layout = buildTreeLayout([node("a", null, 0), node("b", "a", 1), node("c", "b", 2), node("x", "a", 1)]);
+    expect(Object.fromEntries(layout.points.map((p) => [p.id, p.fork]))).toEqual({ a: true, b: false, c: false, x: false });
+  });
+
   it("説明は選んだ行動の文言・自分で書いた文、無ければ eventTitle、どちらも無ければ「はじまり」。日付は日付の部分（設計書 2026-12-19 試遊の修正 6）", () => {
     const layout = buildTreeLayout([
       node("a", null, 0),
