@@ -78,6 +78,8 @@ export type NarrateTurnInput = {
   choiceTaken: ChoiceTakenValue;
   /** 前のターンで保留になっていた決断（行動がそれへの応答か、見送りかを描写する） */
   respondedDecision: PendingDecision | null;
+  /** 進める元のターンの本文（場所と状況を前のターンから続けるため）。無ければ省略 */
+  previousNarrative?: string;
   signal?: AbortSignal;
 };
 

@@ -30,6 +30,8 @@ export type TurnInput = {
   choices: Choice[];
   timeSkip: TimeSkip;
   rng: Rng;
+  /** 進める元のターンの本文（描写で、場所と状況をその続きから始めるため） */
+  previousNarrative?: string;
   /** 確認用：世界の出来事を必ず起こす／起こさない。既定は "auto"（プログラムが抽選する） */
   worldEvent?: "auto" | "always" | "never";
   signal?: AbortSignal;
@@ -176,6 +178,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
     elapsedDays,
     choiceTaken,
     respondedDecision,
+    previousNarrative: input.previousNarrative,
     signal,
   })) {
     if (!text) continue;

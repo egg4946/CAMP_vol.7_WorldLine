@@ -210,6 +210,12 @@ describe("runTurn", () => {
     expect(never.narrateInputs[0].worldEventScene).toBeNull();
   });
 
+  it("narrateTurn には、進める元のターンの本文を previousNarrative として渡す（場所と状況を前のターンから続けるため）", async () => {
+    const ai = new SpyAi();
+    await run(input({ ai, previousNarrative: "ラウンジのカウンターで、黒田がカップを置いた。" }));
+    expect(ai.narrateInputs[0].previousNarrative).toBe("ラウンジのカウンターで、黒田がカップを置いた。");
+  });
+
   it("proposeEvents に渡す状態の日付と at は、開始日ではなく出来事の日", async () => {
     let checked = 0;
     for (let seed = 0; seed < 10; seed++) {

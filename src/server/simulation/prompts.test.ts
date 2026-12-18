@@ -170,6 +170,30 @@ describe("buildNarrationPrompt", () => {
     expect(p.user).not.toContain(after.currentDate);
   });
 
+  it("前のターンの本文の終わり（場所と状況）を previousScene として渡し、行動の場面をその続きから始めさせる", () => {
+    const previous = "2026年12月19日、午前九時。あなたは講義棟に着いた。\n\n花のそばで、あなたは画面を見つめる。";
+    const p = buildNarrationPrompt(narration({ previousNarrative: previous }));
+    const world = jsonOf(p.user) as Record<string, unknown>;
+    expect(world.previousScene).toBe(previous);
+    expect(p.system).toContain("previousScene");
+  });
+
+  it("前のターンの本文が長ければ、終わりの段落だけを渡す（300字まで）", () => {
+    const opening = "講義棟の朝。".repeat(60);
+    const ending = "ラウンジのカウンターで、黒田がカップを置いた。";
+    const world = jsonOf(buildNarrationPrompt(narration({ previousNarrative: `${opening}\n\n${ending}` })).user) as { previousScene: string };
+    expect(world.previousScene).toBe(ending);
+    const long = jsonOf(buildNarrationPrompt(narration({ previousNarrative: "あ".repeat(500) })).user) as { previousScene: string };
+    expect(long.previousScene).toHaveLength(300);
+  });
+
+  it("前のターンの本文が無ければ previousScene は null", () => {
+    for (const previousNarrative of [undefined, "", "  \n "]) {
+      const world = jsonOf(buildNarrationPrompt(narration({ previousNarrative })).user) as Record<string, unknown>;
+      expect(world.previousScene).toBeNull();
+    }
+  });
+
   it("経過は選んだ期間ではなく、実際に進んだ日数から作る（決断で途中で止まった場合）", () => {
     const world = jsonOf(buildNarrationPrompt(narration({ elapsedDays: 2.25 })).user) as Record<string, unknown>;
     expect(world.elapsed).toBe("2日と6時間");

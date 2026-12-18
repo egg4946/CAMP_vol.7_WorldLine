@@ -23,6 +23,8 @@ const RECENT_NOTES = 3;
 const NEARBY_PEOPLE = 2;
 /** 選択肢に渡す、主人公の最近の行動の数 */
 const RECENT_ACTIONS = 3;
+/** 描写に渡す、前のターンの本文の終わりの最大の字数 */
+const PREVIOUS_SCENE_CHARS = 300;
 
 const LEVEL_LABELS: Record<OutcomeLevel, string> = { success: "成功", partial: "一部成功", failure: "失敗" };
 
@@ -137,6 +139,7 @@ function relationLabel(c: Character, persona: UserPersona): string | null {
 
 const NARRATION_SYSTEM = `あなたは「WorldLine」の語り手。プログラムが確定した1ターンを、主人公を「あなた」とする二人称の物語の場面にする。報告書や要約にしない。
 - 場面は確定した日時の順に描く：行動とその結果（time.action。action.level のとおり。書き換えない）→ 世界の出来事（worldEvent があれば worldEvent.time）→ 残りの時間 → このターンの終わり（time.end）
+- previousScene は前のターンの終わりの場面（もう描いた）。行動の場面は、その場所・その場にいる人・その状況の続きから始める。行動に別の場所が要るなら、最初にそこへ移ったこと（どこから、どう移ったか）を1文で書いてから行動を描く。previousScene の文を繰り返さない
 - elapsed はこのターン全体の経過（出来事までの時間ではない）。elapsed の言葉のまま書き、日数や時間を計算し直さない。世界の出来事を、elapsed が過ぎたあとのことのように描かない
 - 行動と世界の出来事の日時が違えば、別の場面として描き、間に時間がたったことが分かるようにする
 - 季節や時間帯は、その場面の日時に合わせ、別の場面の日時を当てはめない。日付どうしで経過を計算しない
@@ -182,8 +185,30 @@ function narrationHistoryEntry(e: EventRecord) {
     : { kind: "action" as const, summary: e.summary, level: e.outcome, levelLabel: LEVEL_LABELS[e.outcome] };
 }
 
+/**
+ * 前のターンの本文の終わり（最後の段落から、合わせて PREVIOUS_SCENE_CHARS 字まで）。無ければ null。
+ * 本文の全部は渡さない（トークンを使い、同じ文を書き直させやすいため）。最後の段落だけで長すぎれば、その末尾だけ
+ */
+function sceneEnding(narrative: string | undefined): string | null {
+  const paragraphs = (narrative ?? "")
+    .split(/\n+/)
+    .map((p) => p.trim())
+    .filter((p) => p !== "");
+  const last = paragraphs.at(-1);
+  if (last === undefined) return null;
+  if (last.length >= PREVIOUS_SCENE_CHARS) return last.slice(-PREVIOUS_SCENE_CHARS);
+  const picked = [last];
+  let length = last.length;
+  for (let i = paragraphs.length - 2; i >= 0; i--) {
+    length += paragraphs[i].length + 2;
+    if (length > PREVIOUS_SCENE_CHARS) break;
+    picked.unshift(paragraphs[i]);
+  }
+  return picked.join("\n\n");
+}
+
 export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): Prompt {
-  const { persona, before, after, action, worldEvent, worldEventScene, elapsedDays, choiceTaken, respondedDecision } = input;
+  const { persona, before, after, action, worldEvent, worldEventScene, elapsedDays, choiceTaken, respondedDecision, previousNarrative } = input;
   const involved = new Set<string>([
     ...(action.intent.targetCharacterId ? [action.intent.targetCharacterId] : []),
     // 出来事に関わる人は、involvedCharacterIds だけでなく効果の対象（信頼の変化など）も含める（候補の検証と同じ集め方）
@@ -220,6 +245,8 @@ export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): P
     // 日時は言葉で、どの場面の日時かを分けて渡す（ISO の日時を渡すと、AIが日付どうしで経過を計算し直すため）。
     // 世界の出来事の日時は worldEvent.time（決断の無い出来事のあとも時間は進むので、ターンの終わりとは違う）
     time: { action: describeGameTime(before.currentDate), end: describeGameTime(after.currentDate) },
+    // 前のターンの終わりの場面。状態に場所を持たないため、これが無いとAIが毎ターン場所を決め直す（2026-12-19 試遊）
+    previousScene: sceneEnding(previousNarrative),
     // 数値の変化は、場面で使える短い手がかりだけ（数値の名前と増減の語は渡さない）。変化が0の項目は渡さない（渡すと「〜への影響はまだない」と書かれるため）
     protagonistCues: (Object.keys(after.protagonist.stats) as Stat[])
       .map((stat) => ({ stat, change: after.protagonist.stats[stat] - before.protagonist.stats[stat] }))
