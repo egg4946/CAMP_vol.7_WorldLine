@@ -42,6 +42,12 @@ describe("pickBackground：ターンの終わりの場所（設計書 2026-12-19
     expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative })).toBe("campus");
   });
 
+  it("最後の段落の場所は、最新の記録（行動の要約など）にある別の場所より先に使う", () => {
+    const narrative = "講義のあと、隣の席の人に声をかけた。\n\nそれから学生ラウンジのカウンターで、黒田がカップを置いた。";
+    const latest = event({ title: "講義のあと隣の席の人に話しかける", summary: "講義のあと隣の席の人に話しかける", outcome: "success", category: "relationship" });
+    expect(pickBackground({ eventHistory: [latest], currentDate: NOON, narrative })).toBe("campus");
+  });
+
   it("最後の段落に場所の言葉が無ければ、今までどおり全体から探す", () => {
     const narrative = "自分の部屋で目を覚ました。\n\n「おはよう」と小さくつぶやいた。";
     expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative })).toBe("room");

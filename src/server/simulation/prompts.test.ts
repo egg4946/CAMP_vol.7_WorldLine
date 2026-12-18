@@ -192,6 +192,15 @@ describe("buildNarrationPrompt", () => {
     expect(of(true)).toBe(true);
   });
 
+  it("前のターンが主人公のいない場面で終わっていても、そこからは続けない（あなたが最後にいた場所から始める）", () => {
+    expect(buildNarrationPrompt(narration()).system).toContain("previousScene のうち、あなたがいない場面からは続けない。あなたが最後にいた場所から始める");
+  });
+
+  it("能力を使う行動の一部成功は、目的を一部だけ果たす（失敗と同じに描かない）", () => {
+    const { system } = buildNarrationPrompt(narration());
+    expect(system).toContain("失敗なら目的は果たせない（成功にしない）。一部成功なら目的を一部だけ果たす");
+  });
+
   it("能力を使う行動の失敗・一部成功は「思わぬ形で働く」。ルールに反した行動は能力も発動しない、の指示がある", () => {
     const { system } = buildNarrationPrompt(narration());
     expect(system).toContain("use_ability");

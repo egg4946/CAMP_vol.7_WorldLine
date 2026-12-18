@@ -125,10 +125,10 @@ export function pickBackground(input: {
   if (latest?.category === "world_change") return "unreal";
 
   const night = isNight(input.currentDate);
-  // ターンの終わりの場所を描くため、最新の出来事と本文の最後の段落を先に探し、無ければ全体から探す（設計書 2026-12-19 試遊の修正 5）
+  // ターンの終わりの場所を描くため、本文の最後の段落を先に探し、次に最新の記録（出来事・行動の要約）、無ければ全体から探す（設計書 2026-12-19 試遊の修正 5）
   const lastParagraph = input.narrative.split(/\n+/).filter((p) => p.trim() !== "").at(-1) ?? "";
-  const event = [latest?.title ?? "", latest?.summary ?? ""];
-  for (const text of [[...event, lastParagraph].join("\n"), [...event, input.narrative].join("\n")]) {
+  const event = [latest?.title ?? "", latest?.summary ?? ""].join("\n");
+  for (const text of [lastParagraph, event, [event, input.narrative].join("\n")]) {
     for (const [background, words] of KEYWORDS) {
       if (!words.some((w) => text.includes(w))) continue;
       if (night) return AT_NIGHT[background] ?? background;
