@@ -73,7 +73,27 @@ export function actionCategory(kind: ActionKind): EventCategory {
   }
 }
 
-/** 成功確率（rest は必ず成功。それ以外は 0.05〜0.95） */
+/** 失敗が続いたとき、1回につき足す成功確率 */
+const FAILURE_STREAK_BONUS = 0.15;
+/** 失敗の連続を数える上限 */
+const MAX_FAILURE_STREAK = 3;
+
+/**
+ * 直近に続いた行動の失敗の数（0〜3）。この状態の履歴（分岐元までの世界線）だけを見る。
+ * 世界の出来事（outcome が null）は飛ばし、成功・一部成功で途切れる（設計書 2026-12-19 試遊の修正 3）
+ */
+export function failureStreak(state: WorldState): number {
+  let streak = 0;
+  for (let i = state.eventHistory.length - 1; i >= 0 && streak < MAX_FAILURE_STREAK; i--) {
+    const { outcome } = state.eventHistory[i];
+    if (outcome === null) continue;
+    if (outcome !== "failure") break;
+    streak++;
+  }
+  return streak;
+}
+
+/** 成功確率（rest は必ず成功。それ以外は 0.05〜0.95）。失敗が続いていれば、その分だけ上げる（上限は同じ） */
 export function successChance(intent: ActionIntent, state: WorldState): number {
   if (intent.kind === "rest") return 1;
   const stat = state.protagonist.stats[STAT_BY_KIND[intent.kind]];
@@ -81,6 +101,7 @@ export function successChance(intent: ActionIntent, state: WorldState): number {
   const target = state.characters.find((c) => c.id === intent.targetCharacterId);
   if (target) chance += ((target.trust - 50) / 100) * 0.3;
   chance += APPROACH[intent.approach].chance;
+  chance += FAILURE_STREAK_BONUS * failureStreak(state);
   return Math.min(MAX_CHANCE, Math.max(MIN_CHANCE, Math.round(chance * 1000) / 1000));
 }
 
