@@ -217,7 +217,7 @@ function NodeButton({
       <span className="w-14 shrink-0 font-dot">ターン{turn}</span>
       <span className="shrink-0 text-xs text-muted-foreground">{point?.date}</span>
       <span className="basis-full" aria-hidden />
-      <span className="min-w-0 flex-1 truncate pl-16">{point?.label}</span>
+      <span className="min-w-0 flex-1 break-words pl-16">{point?.label}</span>
       {current && <span className="shrink-0 font-dot text-xs text-primary">いま</span>}
       {latest && <span className="shrink-0 font-dot text-xs text-accent">最新</span>}
       {note && <span className="basis-full pl-16 text-[11px] text-muted-foreground">{note}</span>}
