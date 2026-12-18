@@ -6,12 +6,12 @@ import type { WorldNodeSummary } from "@/lib/screen-api";
 import { branchView, buildTreeLayout, latestNodeIdOf, type TreePoint } from "@/lib/turn/tree";
 import { cn } from "@/lib/utils";
 
-// 点と間隔は大きめにし、点の下にターン番号を出す（設計書 2026-12-19 試遊の修正 7）
+// 点と間隔は大きめにし、点の上にターン番号を出す（設計書 2026-12-19 試遊の修正 7）
 const CELL_X = 48;
 const CELL_Y = 34;
 const PAD = 16;
 const DOT = 10;
-/** 点の下のターン番号の分だけ、下に足す余白 */
+/** 点の上のターン番号の分だけ、上に足す余白（線は点から下と右にしか伸びないので、上なら線と重ならない） */
 const LABEL_SPACE = 12;
 
 /** マウスが使えるか（画面幅ではなく hover で分ける。設計書 7.3） */
@@ -43,7 +43,7 @@ export function BranchTree({
 
   const layout = buildTreeLayout(nodes);
   const latestId = latestNodeIdOf(nodes);
-  const pos = new Map(layout.points.map((p) => [p.id, { cx: PAD + p.x * CELL_X, cy: PAD + p.y * CELL_Y }]));
+  const pos = new Map(layout.points.map((p) => [p.id, { cx: PAD + p.x * CELL_X, cy: PAD + LABEL_SPACE + p.y * CELL_Y }]));
   const width = PAD * 2 + (layout.width - 1) * CELL_X;
   const height = PAD * 2 + (layout.height - 1) * CELL_Y + LABEL_SPACE;
   const focused = layout.points.find((p) => p.id === focusId) ?? null;
@@ -116,7 +116,7 @@ export function BranchTree({
                 />
                 <text
                   x={c.cx}
-                  y={c.cy + DOT + 9}
+                  y={c.cy - DOT - 2}
                   textAnchor="middle"
                   fontSize={9}
                   className="font-dot"
