@@ -144,6 +144,18 @@ describe("buildWorldEventPrompt", () => {
     expect(p.user).not.toContain("ev-26");
   });
 
+  it("このターンの行動が世界のルールに反した（抽選しなかった）かを thisTurnAction.ruleViolation で渡す。省略は false（設計書 2026-12-19 試遊の修正 2）", () => {
+    const of = (a: typeof action & { ruleViolation?: boolean }) =>
+      (jsonOf(buildWorldEventPrompt({ state: sampleState(), persona: samplePersona(), seed, at: sampleState().currentDate, action: a }).user) as {
+        thisTurnAction: { ruleViolation: boolean };
+      }).thisTurnAction.ruleViolation;
+    expect(of(action)).toBe(false);
+    expect(of({ ...action, ruleViolation: true })).toBe(true);
+    const { system } = buildWorldEventPrompt({ state: sampleState(), persona: samplePersona(), seed, at: sampleState().currentDate, action });
+    expect(system).toContain("ruleViolation");
+    expect(system).toContain("思わぬ形");
+  });
+
   it("システム部分に「タイトルと要約は、その場面で描写される内容だけを書き、まだ明かさない秘密は add_fact と open_thread にだけ書く」が入っている", () => {
     const p = buildWorldEventPrompt({ state: sampleState(), persona: samplePersona(), seed, at: sampleState().currentDate, action });
     expect(p.system).toContain("タイトルと要約は、その場面で描写される内容だけを書き、まだ明かさない秘密は add_fact と open_thread にだけ書く");
@@ -168,6 +180,23 @@ describe("buildNarrationPrompt", () => {
     expect(world.time).toEqual({ action: "12月5日の朝", end: "12月12日の夕方" });
     expect(p.user).not.toContain(before.currentDate);
     expect(p.user).not.toContain(after.currentDate);
+  });
+
+  it("行動が世界のルールに反した（抽選しなかった）かを action.ruleViolation で渡す。省略は false（設計書 2026-12-19 試遊の修正 2）", () => {
+    const outcome = { level: "failure" as const, chance: 0.5, effects: [] };
+    const of = (ruleViolation?: boolean) =>
+      (jsonOf(buildNarrationPrompt(narration({ action: { intent: action.intent, outcome, ...(ruleViolation === undefined ? {} : { ruleViolation }) } })).user) as {
+        action: { ruleViolation: boolean };
+      }).action.ruleViolation;
+    expect(of()).toBe(false);
+    expect(of(true)).toBe(true);
+  });
+
+  it("能力を使う行動の失敗・一部成功は「思わぬ形で働く」。ルールに反した行動は能力も発動しない、の指示がある", () => {
+    const { system } = buildNarrationPrompt(narration());
+    expect(system).toContain("use_ability");
+    expect(system).toContain("ruleViolation");
+    expect(system).toContain("思わぬ形");
   });
 
   it("前のターンの本文の終わり（場所と状況）を previousScene として渡し、行動の場面をその続きから始めさせる", () => {

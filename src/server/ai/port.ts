@@ -38,9 +38,10 @@ export type ProposeEventsInput = {
   /**
    * このターンの行動と結果（行動の記録のID）。
    * choiceLabel は、反応のタネで選択肢を選んだときだけ、そのラベル（intent.summary は抽象的なことがあるので、何をしたかの具体的な中身として添える）。
-   * それ以外は null。成否は level が正
+   * それ以外は null。成否は level が正。
+   * ruleViolation は、自由入力が世界のルールに反した（抽選せずに失敗にした）か。省略は false（能力も発動していない）
    */
-  action: { intent: ActionIntent; level: OutcomeLevel; eventId: string; choiceLabel?: string | null };
+  action: { intent: ActionIntent; level: OutcomeLevel; eventId: string; choiceLabel?: string | null; ruleViolation?: boolean };
   signal?: AbortSignal;
 };
 
@@ -63,8 +64,11 @@ export type NarrateTurnInput = {
   before: WorldState;
   /** 行動・時間の経過・世界の出来事をすべて適用した後の状態 */
   after: WorldState;
-  /** 行動の形と、プログラムが決めた結果 */
-  action: { intent: ActionIntent; outcome: ActionOutcome };
+  /**
+   * 行動の形と、プログラムが決めた結果。
+   * ruleViolation は、自由入力が世界のルールに反した（抽選せずに失敗にした）か。省略は false（設計書 2026-12-19 試遊の修正 2）
+   */
+  action: { intent: ActionIntent; outcome: ActionOutcome; ruleViolation?: boolean };
   /** このターンに起きた世界の出来事（無ければ null） */
   worldEvent: EventCandidate | null;
   /**

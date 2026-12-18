@@ -210,6 +210,23 @@ describe("runTurn", () => {
     expect(never.narrateInputs[0].worldEventScene).toBeNull();
   });
 
+  it("自由入力が世界のルールに反した（feasible=false）ときだけ、描写と世界の出来事に ruleViolation: true を渡す（設計書 2026-12-19 試遊の修正 2）", async () => {
+    class InfeasibleAi extends SpyAi {
+      override async interpretAction(i: Parameters<WorldLineAi["interpretAction"]>[0]) {
+        return { ...(await super.interpretAction(i)), feasible: false };
+      }
+    }
+    const blocked = new InfeasibleAi(oneEvent());
+    await run(input({ ai: blocked, action: { type: "free_text", text: "時間を1時間止める" }, worldEvent: "always" }));
+    expect(blocked.narrateInputs[0].action.ruleViolation).toBe(true);
+    expect(blocked.eventInputs[0].action.ruleViolation).toBe(true);
+
+    const chosen = new SpyAi(oneEvent());
+    await run(input({ ai: chosen, worldEvent: "always" }));
+    expect(chosen.narrateInputs[0].action.ruleViolation).toBe(false);
+    expect(chosen.eventInputs[0].action.ruleViolation).toBe(false);
+  });
+
   it("narrateTurn には、進める元のターンの本文を previousNarrative として渡す（場所と状況を前のターンから続けるため）", async () => {
     const ai = new SpyAi();
     await run(input({ ai, previousNarrative: "ラウンジのカウンターで、黒田がカップを置いた。" }));
