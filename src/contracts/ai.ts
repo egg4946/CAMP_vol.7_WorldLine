@@ -7,6 +7,7 @@
  * 実際にLLMへ渡すときは buildSimulationOutputSchema() でID欄を実在IDに絞ったものを使う。
  */
 import { z } from "zod";
+import { CastChange } from "@/lib/engine/cast";
 import { ActionInterpretation, Character, ChoiceList, PersonaFactCategory, Protagonist, WorldFact } from "@/lib/engine/schema";
 
 /** 人物像の推測（「AIが理解したあなた」）。新しく推測できることが無ければ空でよい */
@@ -60,3 +61,10 @@ export type ChoicesOutput = z.infer<typeof ChoicesOutput>;
 /** 自由入力の読み替え（行動の形と、世界のルールに反するか）。実際に生成するときは、ID欄を実在IDに絞ったスキーマを使う */
 export const ActionInterpretationOutput = ActionInterpretation;
 export type ActionInterpretationOutput = z.infer<typeof ActionInterpretationOutput>;
+
+/**
+ * 描写のあとの、登場人物の顔ぶれの変化（主人公が会った新しい人・物語から去った人。根拠の引用つき）。
+ * 実際に生成するときは、退場のIDを候補に絞ったスキーマ（buildCastChangeSchema）を使い、当てはめは applyCastChanges が確かめてから行う
+ */
+export const CastChangeOutput = CastChange;
+export type CastChangeOutput = z.infer<typeof CastChangeOutput>;

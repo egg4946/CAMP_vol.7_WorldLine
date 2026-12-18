@@ -1,6 +1,6 @@
 /**
  * 1ターンの組み立て（設計書 5章・6.6・6.7）。
- * 行動 → 結果の抽選 → 出来事の日まで時間 → 世界の出来事（ときどき）→（決断が要らなければ）残りの時間 → 描写 → 次の選択肢。
+ * 行動 → 結果の抽選 → 出来事の日まで時間 → 世界の出来事（ときどき）→（決断が要らなければ）残りの時間 → 描写 → 顔ぶれの変化 → 次の選択肢。
  * 何が起きたかはプログラムが決め、AIは読み替え・出来事を書く・描写・選択肢だけを担う。
  */
 import "server-only";
@@ -8,11 +8,12 @@ import type { z } from "zod";
 import type { AdvanceRequest, TurnStreamEvent } from "@/contracts/schemas";
 import { applyAction, resolveAction, validateIntent } from "@/lib/engine/action";
 import { appendEvent, applyEffects } from "@/lib/engine/apply";
+import { applyCastChanges, leavableCharacterIds } from "@/lib/engine/cast";
 import type { ActionIntent, ActionInterpretation, Choice, EventCandidate, OutcomeLevel, TimeSkip, UserPersona, WorldState } from "@/lib/engine/schema";
 import { selectEvent, type Rng } from "@/lib/engine/scoring";
 import { tidyChoiceLabels, tidyEventCandidates } from "@/lib/engine/tidy";
 import { addDays, advanceTime, skipDays } from "@/lib/engine/time";
-import { validateCandidate } from "@/lib/engine/validate";
+import { referencedCharacterIds, validateCandidate } from "@/lib/engine/validate";
 import { chooseWorldEventSeed, pickCandidatesDay, pinCandidatesToSeed, shouldTriggerWorldEvent } from "@/lib/engine/world-events";
 import type { ChoiceTakenValue, WorldLineAi } from "@/server/ai/port";
 
@@ -105,6 +106,8 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
   let elapsedDays = days;
   let worldEvent: EventCandidate | null = null;
   let worldEventScene: { at: string; withoutProtagonist: boolean } | null = null;
+  /** 採用した世界の出来事のタネの人物（決断が残るとき、出来事が人物IDを省いても退場させないため） */
+  let worldEventSeedIds: string[] = [];
   const mode = input.worldEvent ?? "auto";
   const trigger =
     mode === "always" ||
@@ -142,6 +145,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
     } else {
       worldEvent = picked.candidate;
       worldEventScene = { at, withoutProtagonist: seed.withoutProtagonist };
+      worldEventSeedIds = seed.characterIds;
       state = appendEvent(applyEffects(atEvent, worldEvent.effects, worldEvent.id), {
         id: worldEvent.id,
         turn: start.turn + 1,
@@ -189,12 +193,32 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
     yield { type: "narrative_delta", text };
   }
 
-  // 9. 次の選択肢（保留中の決断があれば、それに答えるもの）
-  // 文言の末尾の「（talk）」などは、プログラムで取り除く
-  // 前のターンの選択肢（選ばれなかったものも）を渡して、同じ案の繰り返しを避ける。
-  // 主人公のいない場面の出来事は「主人公は知らない」と渡し、それを前提にした案を作らせない（設計書 2026-12-17 A-3・A-4）
+  // 主人公のいない場面の出来事は「主人公は知らない」と渡し、それを前提にした人物の加入・選択肢を作らせない（設計書 2026-12-17 A-3・A-4）
   const unknownToProtagonist =
     worldEvent && worldEventScene?.withoutProtagonist ? { title: worldEvent.title, summary: worldEvent.description } : null;
+
+  // 9. 顔ぶれの変化（主人公が会った新しい人・物語から去った人）。AIは引用つきで答えるだけで、照合と当てはめはプログラムが行う。
+  // 保留中の決断を生んだ出来事の関係者（出来事が参照した人と、その出来事のタネの人物）は退場させない（次のターンの決断が壊れるため）。
+  // 失敗（429・タイムアウト・中断）は「変化なし」にせず、ほかの呼び出しと同じくターンを失敗にする（設計書 2026-12-20 登場人物の顔ぶれの変化）
+  const protectedIds = state.pendingDecision && worldEvent ? [...new Set([...referencedCharacterIds(worldEvent), ...worldEventSeedIds])] : [];
+  const castChanges = await ai.detectCastChanges({
+    state,
+    narrative,
+    worldEvent: worldEvent ? { title: worldEvent.title, summary: worldEvent.description } : null,
+    unknownToProtagonist,
+    leavableIds: leavableCharacterIds(state, protectedIds),
+    signal,
+  });
+  state = applyCastChanges(state, castChanges, {
+    narrative,
+    worldEventText: worldEvent ? `${worldEvent.title}\n${worldEvent.description}` : null,
+    turn: state.turn,
+    protectedIds,
+  });
+
+  // 10. 次の選択肢（保留中の決断があれば、それに答えるもの）。顔ぶれを当てはめた後の状態で作る（加わった人を相手にできる）
+  // 文言の末尾の「（talk）」などは、プログラムで取り除く
+  // 前のターンの選択肢（選ばれなかったものも）を渡して、同じ案の繰り返しを避ける。
   const previousChoiceLabels = input.choices.slice(0, 3).map((c) => c.label);
   const choices = tidyChoiceLabels(
     (await ai.proposeChoices({ persona, state, narrative, previousChoiceLabels, unknownToProtagonist, signal })).choices,

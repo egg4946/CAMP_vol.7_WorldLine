@@ -12,7 +12,7 @@ import { splitParagraphs } from "@/lib/engine/tidy";
 import { referencedCharacterIds } from "@/lib/engine/validate";
 import { describeGameTime } from "@/lib/pixel/game-date";
 import type { Prompt } from "@/server/ai/gateway";
-import type { NarrateTurnInput, ProposeChoicesInput, ProposeEventsInput } from "@/server/ai/port";
+import type { DetectCastChangesInput, NarrateTurnInput, ProposeChoicesInput, ProposeEventsInput } from "@/server/ai/port";
 
 /** 直近何件のイベントをプロンプトに含めるか */
 const RECENT_EVENTS = 4;
@@ -164,6 +164,7 @@ const NARRATION_SYSTEM = `あなたは「WorldLine」の語り手。プログラ
 - 主人公の行動に、その場の人がどう反応したか（驚く・笑う・怪しむ など）を描く
 - nearbyPeople は、このターンの行動にも出来事にも関わらない身近な人。出すなら、その場の会話だけにする
 - 新しい出来事や設定を足さない。台詞や締めでも、秘密を知る・約束する・後で通報する のような後に効く展開は、確定した出来事（action・worldEvent）に無い限り書かない
+- action.targetIsCharacter が false で、行動に相手がいる（知らない人に話しかける など）なら、確定した行動の自然な結果として、その人に初めて会う場面は描いてよい（新しい出来事や設定を足さない、の例外）
 - worldEvent.withoutProtagonist が true なら、主人公のいない場面として描く（主人公はまだ知らない）
 - worldEvent.withoutProtagonist が true なら、そのあとの残りの時間とターンの終わりは、あなたのいる場所に戻して描く（最後の段落は、あなたがどこにいるか分かる、あなたのいる場面にする）
 - action.kind が use_ability で action.ruleViolation が false のとき、level ごとに描く：success なら能力は思いどおりに働き、目的を果たす。partial なら能力は働くが一部だけ思いどおりで、目的を一部だけ果たす。failure なら能力は働くが、思わぬ形・代償・副作用で働き、目的は果たせない。partial・failure でも、能力が発動しなかった・使えなかった・送れなかったことにしない
@@ -272,6 +273,8 @@ export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): P
       level: action.outcome.level,
       levelLabel: LEVEL_LABELS[action.outcome.level],
       ruleViolation: action.ruleViolation ?? false,
+      // 行動の相手が登場人物か（false なら、相手がいても初めて会う人。設計書 2026-12-20 登場人物の顔ぶれの変化）
+      targetIsCharacter: action.intent.targetCharacterId !== null,
       revealedFact: revealed?.content ?? null,
     },
     ...(respondedDecision ? { respondedDecision: { question: respondedDecision.question } } : {}),
@@ -354,6 +357,34 @@ export function buildChoicesPrompt(
     narrative,
   });
   return { system: CHOICES_SYSTEM, user: `# 今の状況\n${user}\n\n次の行動の選択肢をJSONで出力してください。` };
+}
+
+// ───────── 顔ぶれの変化（detectCastChanges） ─────────
+
+const CAST_CHANGE_SYSTEM = `あなたは「WorldLine」の登場人物の記録係。このターンの描写（narrative）を読み、登場人物の顔ぶれの変化を答える。何も無ければ joined も left も空にする。
+- joined：characters にいない人のうち、このターンにあなた（主人公）が実際に会って、話した・やり取りした人だけ。最大2人
+- 噂や話題に出ただけの人、名前だけ出た人、電話やSNSの向こうにいて会っていない人は joined に入れない
+- unknownToProtagonist（主人公のいない場面）にだけ出た人は joined に入れない
+- name は本文での呼び名そのまま。名前が無ければ本文での呼び方（例：隣の席の学生）。「相手」「その人」「彼」「彼女」のような代名詞は name にしない。characters にいる人を、別の呼び方で入れ直さない
+- role・relationship・goals は、本文から無理なく言えることだけ。relationship は、どこで・どう知り合ったか
+- evidence は、その人とあなたが会っている本文の一節を、そのまま短く引用する（60字まで）。evidence には name の文字をそのまま含める（name の入らない台詞だけの引用にしない）
+- left：leavableCharacters のうち、もう物語に戻らない退場（引っ越し・転校・転職・関係を断つ など）が narrative か worldEvent にはっきり書かれた人だけ
+- 「帰っていった」「席を立った」のように、その場を離れただけの人は left に入れない
+- left の evidence は、その人の退場が書かれた一節を、そのまま短く引用する（60字まで）。evidence にはその人の name の文字をそのまま含める
+- left に入れた人は、同じターンの joined に入れない
+- 日本語`;
+
+/** 顔ぶれの変化の判定。退場の候補だけを渡す。引用の照合と当てはめはプログラム（applyCastChanges）が行う */
+export function buildCastChangePrompt(input: Omit<DetectCastChangesInput, "signal">): Prompt {
+  const { state, narrative, worldEvent, unknownToProtagonist, leavableIds } = input;
+  const user = JSON.stringify({
+    characters: state.characters.map(({ name, role }) => ({ name, role })),
+    leavableCharacters: state.characters.filter((c) => leavableIds.includes(c.id)).map(({ id, name, role }) => ({ id, name, role })),
+    worldEvent,
+    unknownToProtagonist,
+    narrative,
+  });
+  return { system: CAST_CHANGE_SYSTEM, user: `# このターン\n${user}\n\n顔ぶれの変化をJSONで出力してください。` };
 }
 
 // ───────── 人物像の推測（inferPersonaFacts） ─────────

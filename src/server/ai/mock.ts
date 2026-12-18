@@ -3,7 +3,7 @@
  * 入力に応じた「それらしい」固定データを返す。出力は必ず AI出力の契約（src/contracts/ai.ts）を満たし、
  * イベント候補は validateCandidate() を通る（mock.test.ts で検査している）。
  */
-import type { ChoicesOutput, InitialWorldOutput, PersonaInferenceOutput, WorldSetupOutput } from "@/contracts/ai";
+import type { CastChangeOutput, ChoicesOutput, InitialWorldOutput, PersonaInferenceOutput, WorldSetupOutput } from "@/contracts/ai";
 import type { ActionApproach, ActionInterpretation, ActionKind, EventCandidate, OutcomeLevel, SimulationOutput } from "@/lib/engine/schema";
 import type { WorldLineAi } from "./port";
 
@@ -219,6 +219,12 @@ export class MockWorldLineAi implements WorldLineAi {
       await sleep(this.delayMs / 10);
       yield text.slice(i, i + 8);
     }
+  }
+
+  /** 顔ぶれは変えない（mock の描写には新しい人物も退場も出ないため） */
+  async detectCastChanges(): Promise<CastChangeOutput> {
+    await sleep(this.delayMs);
+    return { joined: [], left: [] };
   }
 
   async proposeChoices({ state }: Parameters<WorldLineAi["proposeChoices"]>[0]): Promise<ChoicesOutput> {
