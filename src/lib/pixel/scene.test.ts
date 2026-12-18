@@ -36,15 +36,65 @@ const NOON = "2026-12-08T12:00:00+09:00";
 const NIGHT = "2026-12-08T21:30:00+09:00";
 const SPRING_NOON = "2027-04-02T12:00:00+09:00";
 
+describe("pickBackground：ターンの終わりの場所（設計書 2026-12-19 試遊の修正 5）", () => {
+  it("本文の最後の段落にある場所を先に使う", () => {
+    const narrative = "自分の部屋で目を覚ました。\n\nそれから学生ラウンジのカウンターで、黒田がカップを置いた。";
+    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative })).toBe("campus");
+  });
+
+  it("最後の段落の場所は、最新の記録（行動の要約など）にある別の場所より先に使う", () => {
+    const narrative = "講義のあと、隣の席の人に声をかけた。\n\nそれから学生ラウンジのカウンターで、黒田がカップを置いた。";
+    const latest = event({ title: "講義のあと隣の席の人に話しかける", summary: "講義のあと隣の席の人に話しかける", outcome: "success", category: "relationship" });
+    expect(pickBackground({ eventHistory: [latest], currentDate: NOON, narrative })).toBe("campus");
+  });
+
+  it("最後の段落に場所が無ければ、主人公の行動の記録を、そのあとの世界の出来事（主人公のいない場面のことがある）より先に使う", () => {
+    const narrative = "あなたは図書館で課題を進めた。\n\nそのころカフェでは、黒田と白石が声をひそめていた。\n\nあなたはノートを閉じた。";
+    const action = event({ id: "action-t2", title: "課題を進める", summary: "図書館で課題を進める", outcome: "success", category: "daily" });
+    const world = event({ id: "e-2", title: "ふたりの密談", summary: "カフェで黒田と白石が密かに話す", outcome: null, category: "relationship" });
+    expect(pickBackground({ eventHistory: [action, world], currentDate: NOON, narrative })).toBe("campus");
+  });
+
+  it("段落は空行で分ける（改行1つで続く台詞だけを最後の段落にしない）", () => {
+    const narrative = "あなたは大学から部屋に戻った。\n「また明日な」";
+    const latest = event({ title: "講義に出る", summary: "大学で講義を受ける", outcome: "success" });
+    expect(pickBackground({ eventHistory: [latest], currentDate: NOON, narrative })).toBe("room");
+  });
+
+  it("「講義」「授業」のような活動の言葉より、はっきり書かれた場所を先に使う", () => {
+    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative: "あなたは自宅でオンライン講義を受けた。" })).toBe("room");
+    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative: "あなたは講義を受けた。" })).toBe("classroom");
+  });
+
+  it("最後の段落に場所の言葉が無ければ、今までどおり全体から探す", () => {
+    const narrative = "自分の部屋で目を覚ました。\n\n「おはよう」と小さくつぶやいた。";
+    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative })).toBe("room");
+  });
+
+  it("学生ラウンジ・図書館・キャンパス・研究室・学食は campus、講義は classroom", () => {
+    for (const w of ["学生ラウンジ", "図書館", "キャンパス", "研究室", "学食"]) {
+      expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative: `${w}で待った` }), w).toBe("campus");
+    }
+    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative: "講義が始まった" })).toBe("classroom");
+  });
+});
+
 describe("pickBackground", () => {
   it("「家族」は部屋の言葉として扱わない", () => {
     expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative: "家族と話した" })).toBe("town");
   });
 
-  it("最新の出来事が world_change なら unreal（夜の時刻でも）", () => {
-    expect(pickBackground({ eventHistory: [event({ category: "world_change" })], currentDate: NIGHT, narrative: "部屋で" })).toBe(
-      "unreal",
-    );
+  it("最新の出来事が world_change で、最後の段落に場所が書かれていなければ unreal（夜の時刻でも、前の段落に場所があっても）", () => {
+    const narrative = "部屋で目を覚ました。\n\n空に大きな裂け目が走った。";
+    expect(pickBackground({ eventHistory: [event({ category: "world_change" })], currentDate: NIGHT, narrative })).toBe("unreal");
+  });
+
+  it("最新の出来事が world_change でも、最後の段落にはっきり書かれた場所があれば、その場所にする", () => {
+    const narrative = "空に大きな裂け目が走った。\n\nあなたは自室に戻った。\n「何だったんだ」";
+    expect(pickBackground({ eventHistory: [event({ category: "world_change" })], currentDate: NOON, narrative })).toBe("room");
+    // 活動の言葉（講義など）は、はっきりした場所として扱わない
+    const lecture = "空に大きな裂け目が走った。\n\nあなたは講義のことを考えた。";
+    expect(pickBackground({ eventHistory: [event({ category: "world_change" })], currentDate: NOON, narrative: lecture })).toBe("unreal");
   });
 
   it("19:00〜翌4:59 で屋外なら night、部屋の言葉があれば夜は room_night", () => {
@@ -171,8 +221,8 @@ describe("pickCast", () => {
     expect(cast.map((c) => c.id)).toEqual(["a", "b", "c"]);
   });
 
-  it("出てこなければ信頼の高い順に2人", () => {
-    expect(pickCast(people, "ひとりで考えた").map((c) => c.id)).toEqual(["b", "c"]);
+  it("出てこなければ誰も並べない（主人公だけ。その場にいない人を描かない。設計書 2026-12-19 試遊の修正 5）", () => {
+    expect(pickCast(people, "ひとりで考えた")).toEqual([]);
   });
 
   it("0人なら空", () => {

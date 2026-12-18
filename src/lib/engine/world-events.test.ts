@@ -22,11 +22,19 @@ function rate(state: WorldState, input: Parameters<typeof shouldTriggerWorldEven
 describe("shouldTriggerWorldEvent", () => {
   const base = { actionLevel: "partial" as const, actionKind: "talk" as const };
 
-  it("2000回抽選すると、1日進めたときの割合は0.2〜0.45、1年進めたときはそれより高い", () => {
+  it("基本の起きやすさは1/2（伏線なし・期間0・目立たない行動。設計書 2026-12-19 試遊の修正 11）", () => {
+    const s = sampleState();
+    s.threads = [];
+    const r = rate(s, { ...base, days: 0 });
+    expect(r).toBeGreaterThanOrEqual(0.45);
+    expect(r).toBeLessThanOrEqual(0.55);
+  });
+
+  it("2000回抽選すると、1日進めたときの割合は0.45〜0.65、1年進めたときはそれより高い", () => {
     const s = sampleState();
     const day = rate(s, { ...base, days: 1 });
-    expect(day).toBeGreaterThanOrEqual(0.2);
-    expect(day).toBeLessThanOrEqual(0.45);
+    expect(day).toBeGreaterThanOrEqual(0.45);
+    expect(day).toBeLessThanOrEqual(0.65);
     expect(rate(s, { ...base, days: 365 })).toBeGreaterThan(day);
   });
 
@@ -70,7 +78,7 @@ describe("shouldTriggerWorldEvent（目立つ行動）", () => {
 
   it("対立に成功したターンの −0.15 は残り、+0.3 と合わせてから上限 0.9 で丸める", () => {
     const s = sampleState();
-    // 対立は目立つ：基本 1/3 ＋ 1日分 ＋ 0.3 − 0.15
+    // 対立は目立つ：基本 1/2 ＋ 1日分 ＋ 0.3 − 0.15
     const success = rate(s, { days: 1, actionKind: "confront", actionLevel: "success", actionApproach: "normal" });
     const failure = rate(s, { days: 1, actionKind: "confront", actionLevel: "failure", actionApproach: "normal" });
     expect(success).toBeLessThan(failure);

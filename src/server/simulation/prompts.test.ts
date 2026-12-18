@@ -144,6 +144,26 @@ describe("buildWorldEventPrompt", () => {
     expect(p.user).not.toContain("ev-26");
   });
 
+  it("このターンの行動が世界のルールに反した（抽選しなかった）かを thisTurnAction.ruleViolation で渡す。省略は false（設計書 2026-12-19 試遊の修正 2）", () => {
+    const of = (a: typeof action & { ruleViolation?: boolean }) =>
+      (jsonOf(buildWorldEventPrompt({ state: sampleState(), persona: samplePersona(), seed, at: sampleState().currentDate, action: a }).user) as {
+        thisTurnAction: { ruleViolation: boolean };
+      }).thisTurnAction.ruleViolation;
+    expect(of(action)).toBe(false);
+    expect(of({ ...action, ruleViolation: true })).toBe(true);
+    const { system } = buildWorldEventPrompt({ state: sampleState(), persona: samplePersona(), seed, at: sampleState().currentDate, action });
+    expect(system).toContain("ruleViolation");
+    expect(system).toContain("思わぬ形");
+  });
+
+  it("能力の結果への反応を書くのは、seed.reactsToAction が true のときだけ。成否ごとに前提を分ける", () => {
+    const s = sampleState();
+    const { system } = buildWorldEventPrompt({ state: s, persona: samplePersona(), seed, at: s.currentDate, action });
+    expect(system).toContain("seed.reactsToAction が true で thisTurnAction.kind が use_ability");
+    expect(system).toContain("seed.reactsToAction が false なら、このターンの行動への反応は書かない");
+    expect(system).not.toContain("thisTurnAction.kind が use_ability で ruleViolation が false なら、失敗・一部成功でも能力は働いた");
+  });
+
   it("システム部分に「タイトルと要約は、その場面で描写される内容だけを書き、まだ明かさない秘密は add_fact と open_thread にだけ書く」が入っている", () => {
     const p = buildWorldEventPrompt({ state: sampleState(), persona: samplePersona(), seed, at: sampleState().currentDate, action });
     expect(p.system).toContain("タイトルと要約は、その場面で描写される内容だけを書き、まだ明かさない秘密は add_fact と open_thread にだけ書く");
@@ -165,9 +185,82 @@ describe("buildNarrationPrompt", () => {
     after.currentDate = "2026-12-12T18:30:00+09:00";
     const p = buildNarrationPrompt(narration({ before, after }));
     const world = jsonOf(p.user) as Record<string, unknown>;
-    expect(world.time).toEqual({ action: "12月5日の朝", end: "12月12日の夕方" });
+    expect(world.time).toEqual({ action: "12月5日（土）の朝", end: "12月12日（土）の夕方" });
     expect(p.user).not.toContain(before.currentDate);
     expect(p.user).not.toContain(after.currentDate);
+  });
+
+  it("行動が世界のルールに反した（抽選しなかった）かを action.ruleViolation で渡す。省略は false（設計書 2026-12-19 試遊の修正 2）", () => {
+    const outcome = { level: "failure" as const, chance: 0.5, effects: [] };
+    const of = (ruleViolation?: boolean) =>
+      (jsonOf(buildNarrationPrompt(narration({ action: { intent: action.intent, outcome, ...(ruleViolation === undefined ? {} : { ruleViolation }) } })).user) as {
+        action: { ruleViolation: boolean };
+      }).action.ruleViolation;
+    expect(of()).toBe(false);
+    expect(of(true)).toBe(true);
+  });
+
+  it("主人公のいない出来事のあとは、ターンの終わりをあなたのいる場所に戻して描く（最後の段落はあなたのいる場面）", () => {
+    expect(buildNarrationPrompt(narration()).system).toContain(
+      "worldEvent.withoutProtagonist が true なら、そのあとの残りの時間とターンの終わりは、あなたのいる場所に戻して描く（最後の段落は、あなたがどこにいるか分かる、あなたのいる場面にする）",
+    );
+  });
+
+  it("前のターンが主人公のいない場面で終わっていても、そこからは続けない（あなたが最後にいた場所から始める）", () => {
+    expect(buildNarrationPrompt(narration()).system).toContain("previousScene のうち、あなたがいない場面からは続けない。あなたが最後にいた場所から始める");
+  });
+
+  it("能力を使う行動の描き方は、成否ごとに分けて指示する（成功は思いどおり・一部成功は一部だけ・失敗は思わぬ形）", () => {
+    const { system } = buildNarrationPrompt(narration());
+    expect(system).toContain("success なら能力は思いどおりに働き、目的を果たす");
+    expect(system).toContain("partial なら能力は働くが一部だけ思いどおりで、目的を一部だけ果たす");
+    expect(system).toContain("failure なら能力は働くが、思わぬ形・代償・副作用で働き、目的は果たせない");
+    expect(system).not.toContain("能力は働くが、思いどおりの形にならない（思わぬ形・代償・副作用で働く）として描く");
+  });
+
+  it("能力を使う行動の失敗・一部成功は「思わぬ形で働く」。ルールに反した行動は能力も発動しない、の指示がある", () => {
+    const { system } = buildNarrationPrompt(narration());
+    expect(system).toContain("use_ability");
+    expect(system).toContain("ruleViolation");
+    expect(system).toContain("思わぬ形");
+  });
+
+  it("前のターンの本文の終わり（場所と状況）を previousScene として渡し、行動の場面をその続きから始めさせる", () => {
+    const previous = "2026年12月19日、午前九時。あなたは講義棟に着いた。\n\n花のそばで、あなたは画面を見つめる。";
+    const p = buildNarrationPrompt(narration({ previousNarrative: previous }));
+    const world = jsonOf(p.user) as Record<string, unknown>;
+    expect(world.previousScene).toBe(previous);
+    expect(p.system).toContain("previousScene");
+  });
+
+  it("前のターンの本文が長ければ、終わりの段落だけを渡す（300字まで）", () => {
+    const opening = "講義棟の朝。".repeat(60);
+    const ending = "ラウンジのカウンターで、黒田がカップを置いた。";
+    const world = jsonOf(buildNarrationPrompt(narration({ previousNarrative: `${opening}\n\n${ending}` })).user) as { previousScene: string };
+    expect(world.previousScene).toBe(ending);
+    const long = jsonOf(buildNarrationPrompt(narration({ previousNarrative: "あ".repeat(500) })).user) as { previousScene: string };
+    expect(long.previousScene).toHaveLength(300);
+  });
+
+  it("previousScene の段落は空行で分ける（段落の中の改行で、場所の書かれた行を落とさない）", () => {
+    const ending = "あなたは自室に戻った。机の上に鞄を置く。\n「また明日な」";
+    const world = jsonOf(buildNarrationPrompt(narration({ previousNarrative: `${"い".repeat(290)}\n\n${ending}` })).user) as { previousScene: string };
+    expect(world.previousScene).toBe(ending);
+  });
+
+  it("最後の段落だけで長すぎても、段落の最初の文（場所の手がかり）と末尾を残す", () => {
+    const paragraph = `あなたは自室に戻った。${"い".repeat(400)}\n「また明日な」`;
+    const world = jsonOf(buildNarrationPrompt(narration({ previousNarrative: paragraph })).user) as { previousScene: string };
+    expect(world.previousScene.length).toBeLessThanOrEqual(300);
+    expect(world.previousScene.startsWith("あなたは自室に戻った。")).toBe(true);
+    expect(world.previousScene.endsWith("「また明日な」")).toBe(true);
+  });
+
+  it("前のターンの本文が無ければ previousScene は null", () => {
+    for (const previousNarrative of [undefined, "", "  \n "]) {
+      const world = jsonOf(buildNarrationPrompt(narration({ previousNarrative })).user) as Record<string, unknown>;
+      expect(world.previousScene).toBeNull();
+    }
   });
 
   it("経過は選んだ期間ではなく、実際に進んだ日数から作る（決断で途中で止まった場合）", () => {
@@ -265,8 +358,8 @@ describe("buildNarrationPrompt", () => {
       narration({ before, after, elapsedDays: 365, worldEvent: worldEvent(), worldEventScene: { at, withoutProtagonist: false } }),
     );
     const world = jsonOf(p.user) as { time: unknown; worldEvent: Record<string, unknown> };
-    expect(world.worldEvent.time).toBe("1月10日の昼");
-    expect(world.time).toEqual({ action: "12月5日の朝", end: "12月5日の朝" });
+    expect(world.worldEvent.time).toBe("1月10日（日）の昼");
+    expect(world.time).toEqual({ action: "12月5日（土）の朝", end: "12月5日（日）の朝" });
     expect(p.user).not.toContain(at);
     expect(p.system).toContain("worldEvent.time");
   });
@@ -323,6 +416,37 @@ describe("buildNarrationPrompt", () => {
     expect(p.system).not.toContain("見送った");
     expect(p.system).not.toContain("respondedDecision");
     expect(p.user).not.toContain("respondedDecision");
+  });
+});
+
+describe("人物の役目（設計書 2026-12-19 試遊の修正 12）", () => {
+  it("描写と世界の出来事の指示に、人物は role の立場・仕事のまま話し、動く、が入っている", () => {
+    const rule = "人物は role の立場・仕事のまま話し、動く（ほかの職場・役目の用事を持ち出さない）";
+    const s = sampleState();
+    expect(buildNarrationPrompt(narration()).system).toContain(rule);
+    expect(buildWorldEventPrompt({ state: s, persona: samplePersona(), seed, at: s.currentDate, action }).system).toContain(rule);
+  });
+});
+
+describe("曜日（設計書 2026-12-19 試遊の修正 10）", () => {
+  it("初期の世界には、始まりの日を曜日つきの言葉（startDay）で渡す", () => {
+    const p = buildInitialWorldPrompt({ persona: samplePersona(), title: "t", premise: "p", rules: [], startDate: "2026-12-19T09:00:00+09:00" });
+    expect((jsonOf(p.user) as Record<string, unknown>).startDay).toBe("12月19日（土）の朝");
+  });
+
+  it("描写と初期の世界の指示に、曜日に合わせる（土日に授業・通常の仕事がある前提にしない）が入っている", () => {
+    const rule = "日付の曜日に合わせる。土日に授業・通常の仕事がある前提にしない（祝日は考えない）";
+    expect(buildNarrationPrompt(narration()).system).toContain(rule);
+    expect(buildInitialWorldPrompt({ persona: samplePersona(), title: "t", premise: "p", rules: [], startDate: "2026-12-19T09:00:00+09:00" }).system).toContain(rule);
+  });
+});
+
+describe("能力を使う選択肢の具体化（設計書 2026-12-19 試遊の修正 4）", () => {
+  it("ターン後の選択肢と、初期の世界（最初の選択肢）の両方の指示に、同じ1行が入っている", () => {
+    const rule = "use_ability の選択肢は、何に・どう使うかを label に具体的に書く。能力が言葉・文・投稿などで働くなら、その文面を「」で入れる";
+    const initial = buildInitialWorldPrompt({ persona: samplePersona(), title: "t", premise: "p", rules: [], startDate: "2026-12-05T09:00:00+09:00" });
+    expect(buildChoicesPrompt({ state: sampleState(), persona: samplePersona(), narrative: "物語" }).system).toContain(rule);
+    expect(initial.system).toContain(rule);
   });
 });
 

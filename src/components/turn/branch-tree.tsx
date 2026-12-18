@@ -6,10 +6,13 @@ import type { WorldNodeSummary } from "@/lib/screen-api";
 import { branchView, buildTreeLayout, latestNodeIdOf, type TreePoint } from "@/lib/turn/tree";
 import { cn } from "@/lib/utils";
 
-const CELL_X = 40;
-const CELL_Y = 28;
-const PAD = 14;
-const DOT = 8;
+// 点と間隔は大きめにし、点の上にターン番号を出す（設計書 2026-12-19 試遊の修正 7）
+const CELL_X = 48;
+const CELL_Y = 34;
+const PAD = 16;
+const DOT = 10;
+/** 点の上のターン番号の分だけ、上に足す余白（線は点から下と右にしか伸びないので、上なら線と重ならない） */
+const LABEL_SPACE = 12;
 
 /** マウスが使えるか（画面幅ではなく hover で分ける。設計書 7.3） */
 function useCanHover(): boolean {
@@ -40,9 +43,9 @@ export function BranchTree({
 
   const layout = buildTreeLayout(nodes);
   const latestId = latestNodeIdOf(nodes);
-  const pos = new Map(layout.points.map((p) => [p.id, { cx: PAD + p.x * CELL_X, cy: PAD + p.y * CELL_Y }]));
+  const pos = new Map(layout.points.map((p) => [p.id, { cx: PAD + p.x * CELL_X, cy: PAD + LABEL_SPACE + p.y * CELL_Y }]));
   const width = PAD * 2 + (layout.width - 1) * CELL_X;
-  const height = PAD * 2 + (layout.height - 1) * CELL_Y;
+  const height = PAD * 2 + (layout.height - 1) * CELL_Y + LABEL_SPACE;
   const focused = layout.points.find((p) => p.id === focusId) ?? null;
   const turnOf = new Map(nodes.map((n) => [n.id, n.turn]));
   const view = branchView(currentId, nodes);
@@ -80,7 +83,7 @@ export function BranchTree({
                 key={p.id}
                 role="button"
                 tabIndex={0}
-                aria-label={`ターン${turnOf.get(p.id)}：${p.label}（${p.date}）`}
+                aria-label={`ターン${turnOf.get(p.id)}：${p.label}（${p.date}）${p.fork ? "・ここで分かれた" : ""}`}
                 className="cursor-pointer outline-none"
                 onMouseEnter={() => canHover && setFocusId(p.id)}
                 onMouseLeave={() => canHover && setFocusId(null)}
@@ -98,6 +101,10 @@ export function BranchTree({
                 {isCurrent && (
                   <rect x={c.cx - DOT} y={c.cy - DOT} width={DOT * 2} height={DOT * 2} fill="var(--primary)" opacity={0.3} />
                 )}
+                {/* 分かれ目は外枠の四角で囲む */}
+                {p.fork && (
+                  <rect x={c.cx - DOT + 1} y={c.cy - DOT + 1} width={DOT * 2 - 2} height={DOT * 2 - 2} fill="none" stroke="var(--accent)" strokeWidth={2} />
+                )}
                 <rect
                   x={c.cx - DOT / 2}
                   y={c.cy - DOT / 2}
@@ -107,11 +114,28 @@ export function BranchTree({
                   stroke={isFocused ? "var(--accent)" : "none"}
                   strokeWidth={2}
                 />
+                <text
+                  x={c.cx}
+                  y={c.cy - DOT - 2}
+                  textAnchor="middle"
+                  fontSize={9}
+                  className="font-dot"
+                  fill={isCurrent ? "var(--primary)" : "var(--muted-foreground)"}
+                  aria-hidden
+                >
+                  {turnOf.get(p.id)}
+                </text>
               </g>
             );
           })}
         </svg>
       </div>
+
+      {layout.points.some((p) => p.fork) && (
+        <p className="text-[11px] text-muted-foreground">
+          <span className="text-accent">□</span> で囲んだ点から、世界線が分かれています
+        </p>
+      )}
 
       {focused && (
         <div className="flex flex-wrap items-center gap-2 rounded-md bg-muted/40 px-3 py-2 text-sm" aria-live="polite">
@@ -193,7 +217,7 @@ function NodeButton({
       <span className="w-14 shrink-0 font-dot">ターン{turn}</span>
       <span className="shrink-0 text-xs text-muted-foreground">{point?.date}</span>
       <span className="basis-full" aria-hidden />
-      <span className="min-w-0 flex-1 truncate pl-16">{point?.label}</span>
+      <span className="min-w-0 flex-1 break-words pl-16">{point?.label}</span>
       {current && <span className="shrink-0 font-dot text-xs text-primary">いま</span>}
       {latest && <span className="shrink-0 font-dot text-xs text-accent">最新</span>}
       {note && <span className="basis-full pl-16 text-[11px] text-muted-foreground">{note}</span>}

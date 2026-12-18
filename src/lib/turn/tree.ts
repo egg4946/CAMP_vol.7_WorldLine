@@ -4,7 +4,8 @@
 import type { WorldNodeSummary } from "@/lib/screen-api";
 import { formatGameDay } from "@/lib/pixel/game-date";
 
-export type TreePoint = { id: string; x: number; y: number; label: string; date: string };
+/** fork は、子が2つ以上ある点（そこから世界線が分かれた） */
+export type TreePoint = { id: string; x: number; y: number; label: string; date: string; fork: boolean };
 export type TreeLayout = { points: TreePoint[]; edges: { from: string; to: string }[]; width: number; height: number };
 
 /** 世界線全体で最後に作られたターン（createdAt が最大。同じなら配列の後ろ） */
@@ -16,10 +17,11 @@ export function latestNodeIdOf(nodes: WorldNodeSummary[]): string {
   return latest.id;
 }
 
+/** 木の説明：自分の行動（選択肢の文・自分で書いた文）を先に。行動が無ければ出来事のタイトル、どちらも無ければ「はじまり」（設計書 2026-12-19 試遊の修正 6） */
 export function labelOf(node: WorldNodeSummary): string {
-  if (node.eventTitle) return node.eventTitle;
   if (node.choiceTaken?.type === "choice") return node.choiceTaken.label;
   if (node.choiceTaken?.type === "free_text") return node.choiceTaken.text;
+  if (node.eventTitle) return node.eventTitle;
   return "はじまり";
 }
 
@@ -45,7 +47,14 @@ export function buildTreeLayout(nodes: WorldNodeSummary[]): TreeLayout {
   let nextRow = 0;
   // 最初の子は親と同じ段、2番目以降は新しい段（下の段は前の枝と重ならない）
   const place = (node: WorldNodeSummary, row: number) => {
-    points.push({ id: node.id, x: node.turn, y: row, label: labelOf(node), date: formatGameDay(node.currentDate) });
+    points.push({
+      id: node.id,
+      x: node.turn,
+      y: row,
+      label: labelOf(node),
+      date: formatGameDay(node.currentDate),
+      fork: (children.get(node.id)?.length ?? 0) >= 2,
+    });
     (children.get(node.id) ?? []).forEach((child, i) => {
       edges.push({ from: node.id, to: child.id });
       place(child, i === 0 ? row : nextRow++);

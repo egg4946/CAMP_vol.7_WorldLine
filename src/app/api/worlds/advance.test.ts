@@ -211,6 +211,16 @@ describe("advanceWorldNode：進める", () => {
     expect(input.action.intent).toEqual(storedChoices.find((c) => c.id === root.choices[0].id)?.intent);
     expect(input.signal).toBeInstanceOf(AbortSignal);
   });
+
+  it("描写には、進める元のターンの本文を渡す（場所と状況をその続きから始めるため）", async () => {
+    const { world, root } = await newWorld();
+    const spy = vi.spyOn(ai, "narrateTurn");
+    const first = doneNode((await advance(world.id, root.id, { requestId: randomUUID(), action: { type: "choice", choiceId: root.choices[0].id } })).events);
+    await advance(world.id, first.id, { requestId: randomUUID(), action: { type: "choice", choiceId: first.choices[0].id } });
+    const narratives = await Promise.all([root.id, first.id].map(async (id) => (await prisma.worldNode.findUniqueOrThrow({ where: { id } })).narrative));
+    expect(narratives[0]).not.toBe("");
+    expect(spy.mock.calls.map((c) => c[0].previousNarrative)).toEqual(narratives);
+  });
 });
 
 describe("advanceWorldNode：再送と分岐（設計書 11章）", () => {

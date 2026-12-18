@@ -8,6 +8,7 @@ import { RELATION_LABELS } from "@/lib/engine/relations";
 import { charactersFromPeople } from "@/lib/engine/relations";
 import type { Character, EventRecord, OutcomeLevel, Stat, UserPersona, WorldRule, WorldState } from "@/lib/engine/schema";
 import { describeElapsed } from "@/lib/engine/time";
+import { splitParagraphs } from "@/lib/engine/tidy";
 import { referencedCharacterIds } from "@/lib/engine/validate";
 import { describeGameTime } from "@/lib/pixel/game-date";
 import type { Prompt } from "@/server/ai/gateway";
@@ -23,6 +24,8 @@ const RECENT_NOTES = 3;
 const NEARBY_PEOPLE = 2;
 /** 選択肢に渡す、主人公の最近の行動の数 */
 const RECENT_ACTIONS = 3;
+/** 描写に渡す、前のターンの本文の終わりの最大の字数 */
+const PREVIOUS_SCENE_CHARS = 300;
 
 const LEVEL_LABELS: Record<OutcomeLevel, string> = { success: "成功", partial: "一部成功", failure: "失敗" };
 
@@ -50,6 +53,15 @@ function knownFacts(state: WorldState) {
 
 const ACTION_KINDS = `行動の種類（kind）：talk（話す）/ reveal（打ち明ける）/ help（助ける）/ confront（対立する）/ use_ability（能力を使う）/ work（学ぶ・働く）/ rest（休む）/ other（その他）
 やり方（approach）：careful（慎重に）/ normal（ふつう）/ bold（大胆に）`;
+
+/** 人物の役目を守らせる指示（描写と世界の出来事で同じ。設計書 2026-12-19 試遊の修正 12） */
+const ROLE_RULE = "人物は role の立場・仕事のまま話し、動く（ほかの職場・役目の用事を持ち出さない）";
+
+/** 曜日に合わせる指示（描写と導入文で同じ。設計書 2026-12-19 試遊の修正 10） */
+const WEEKDAY_RULE = "日付の曜日に合わせる。土日に授業・通常の仕事がある前提にしない（祝日は考えない）";
+
+/** 能力を使う選択肢を具体的にする指示（ターン後の選択肢と最初の選択肢で同じ。設計書 2026-12-19 試遊の修正 4） */
+const ABILITY_CHOICE_RULE = "use_ability の選択肢は、何に・どう使うかを label に具体的に書く。能力が言葉・文・投稿などで働くなら、その文面を「」で入れる";
 
 // ───────── 自由入力の読み替え（interpretAction） ─────────
 
@@ -80,7 +92,10 @@ const WORLD_EVENT_SYSTEM = `あなたは「WorldLine」の世界シミュレー�
 - seed.withoutProtagonist が true なら、主人公のいない登場人物どうしの場面にする（主人公はまだ知らない）
 - thisTurnAction（主人公の行動と結果）を受けてよい。原因にした出来事のIDは causeEventIds に書く
 - seed.reactsToAction が true なら、thisTurnAction のあと（currentDate の時点）に、人や世界がどう気づき・反応したかを書く（目撃・噂・疑い・ニュース など）。行動の場面そのものは書き直さない。成否（level）と矛盾させない。characters が空なら、架空の目撃者を作らず、その行動から自然に残る痕跡（物の位置・記録・ニュース など）で描く。thisTurnAction.choiceLabel があれば、それが主人公のしようとした具体的な行動（成否は level が正。label のとおりに成し遂げたことにしない）
+- seed.reactsToAction が true で thisTurnAction.kind が use_ability のとき：ruleViolation が false なら、level が partial・failure でも能力は働いた（思わぬ形・代償・副作用で働いた）前提で反応を書く。ruleViolation が true なら、能力は発動していない前提で書く
+- seed.reactsToAction が false なら、このターンの行動への反応は書かない（目撃・噂・疑いにしない。タネのカテゴリと伏線を進める）
 - 結末や最終的な成否を決めず、次の一歩として自然に起こることだけ。世界の法則（rules）を守る
+- ${ROLE_RULE}
 - 人物は自分の目的（goals）と知っている事実（knownFactIds）で動く。知らない事実を前提にするなら requiredKnowledge に書く
 - 人物像（personaFacts）が関係するなら relatedPersonaFactIds にIDを書く
 - 主人公の重要な決断は決めない。必要なら requiresPlayerDecision=true と decisionQuestion（ひとことの問い）。不要なら false と null
@@ -121,6 +136,7 @@ export function buildWorldEventPrompt(input: Omit<ProposeEventsInput, "signal">)
       kind: action.intent.kind,
       approach: action.intent.approach,
       level: action.level,
+      ruleViolation: action.ruleViolation ?? false,
     },
     recentEvents: state.eventHistory.slice(-RECENT_EVENTS).map(({ id, title, summary }) => ({ id, title, summary })),
   });
@@ -137,15 +153,21 @@ function relationLabel(c: Character, persona: UserPersona): string | null {
 
 const NARRATION_SYSTEM = `あなたは「WorldLine」の語り手。プログラムが確定した1ターンを、主人公を「あなた」とする二人称の物語の場面にする。報告書や要約にしない。
 - 場面は確定した日時の順に描く：行動とその結果（time.action。action.level のとおり。書き換えない）→ 世界の出来事（worldEvent があれば worldEvent.time）→ 残りの時間 → このターンの終わり（time.end）
+- previousScene は前のターンの終わりの場面（もう描いた）。行動の場面は、その場所・その場にいる人・その状況の続きから始める。行動に別の場所が要るなら、最初にそこへ移ったこと（どこから、どう移ったか）を1文で書いてから行動を描く。previousScene の文を繰り返さない。previousScene のうち、あなたがいない場面からは続けない。あなたが最後にいた場所から始める
 - elapsed はこのターン全体の経過（出来事までの時間ではない）。elapsed の言葉のまま書き、日数や時間を計算し直さない。世界の出来事を、elapsed が過ぎたあとのことのように描かない
 - 行動と世界の出来事の日時が違えば、別の場面として描き、間に時間がたったことが分かるようにする
 - 季節や時間帯は、その場面の日時に合わせ、別の場面の日時を当てはめない。日付どうしで経過を計算しない
+- ${WEEKDAY_RULE}
 - 場所・音・手ざわり・表情など、具体的な場面で描く
+- ${ROLE_RULE}
 - 登場人物の台詞を「」で2回以上入れる（人物どうしのかけ合いでもよい）。話し方は role・relationship に合わせる。話し相手がいなければ、あなたの独り言でよい
 - 主人公の行動に、その場の人がどう反応したか（驚く・笑う・怪しむ など）を描く
 - nearbyPeople は、このターンの行動にも出来事にも関わらない身近な人。出すなら、その場の会話だけにする
 - 新しい出来事や設定を足さない。台詞や締めでも、秘密を知る・約束する・後で通報する のような後に効く展開は、確定した出来事（action・worldEvent）に無い限り書かない
 - worldEvent.withoutProtagonist が true なら、主人公のいない場面として描く（主人公はまだ知らない）
+- worldEvent.withoutProtagonist が true なら、そのあとの残りの時間とターンの終わりは、あなたのいる場所に戻して描く（最後の段落は、あなたがどこにいるか分かる、あなたのいる場面にする）
+- action.kind が use_ability で action.ruleViolation が false のとき、level ごとに描く：success なら能力は思いどおりに働き、目的を果たす。partial なら能力は働くが一部だけ思いどおりで、目的を一部だけ果たす。failure なら能力は働くが、思わぬ形・代償・副作用で働き、目的は果たせない。partial・failure でも、能力が発動しなかった・使えなかった・送れなかったことにしない
+- action.ruleViolation が true の行動は、世界のルール上できない。能力も発動せず、実行できなかったものとして描く
 - recentEvents はこれまでに起きたこと（古い順）。もう一度起きたように描き直さない
 - recentEvents の kind が action のものは主人公がした行動。levelLabel（成否）のとおりに扱い、失敗した行動を成し遂げたことにしない
 - recentEvents の kind が world_event のものは、主人公が知っているか分からない。それを根拠に、主人公が思い出す・知っている描写にしない
@@ -182,8 +204,45 @@ function narrationHistoryEntry(e: EventRecord) {
     : { kind: "action" as const, summary: e.summary, level: e.outcome, levelLabel: LEVEL_LABELS[e.outcome] };
 }
 
+/** 長すぎる最後の段落から残す、段落の頭（最初の文）の上限。場面の場所は段落の頭に書かれやすいため */
+const SCENE_HEAD_CHARS = 100;
+const SCENE_GAP = "……";
+
+/** 段落の最初の文（「。」まで。先に改行があればその前まで）。SCENE_HEAD_CHARS 字まで */
+function paragraphHead(paragraph: string): string {
+  const end = paragraph.search(/[。\n]/);
+  const head = end === -1 ? paragraph : paragraph.slice(0, paragraph[end] === "。" ? end + 1 : end);
+  return head.slice(0, SCENE_HEAD_CHARS);
+}
+
+/**
+ * 前のターンの本文の終わり（最後の段落から、合わせて PREVIOUS_SCENE_CHARS 字まで）。無ければ null。
+ * 本文の全部は渡さない（トークンを使い、同じ文を書き直させやすいため）。
+ * 段落は本文の表示・挿絵と同じ splitParagraphs（空行）で分ける。
+ * 最後の段落だけで長すぎれば、場所の手がかりが落ちないよう、段落の最初の文と末尾を「……」でつなぐ
+ */
+function sceneEnding(narrative: string | undefined): string | null {
+  const paragraphs = splitParagraphs(narrative ?? "")
+    .map((p) => p.trim())
+    .filter((p) => p !== "");
+  const last = paragraphs.at(-1);
+  if (last === undefined) return null;
+  if (last.length > PREVIOUS_SCENE_CHARS) {
+    const head = paragraphHead(last);
+    return head + SCENE_GAP + last.slice(-(PREVIOUS_SCENE_CHARS - head.length - SCENE_GAP.length));
+  }
+  const picked = [last];
+  let length = last.length;
+  for (let i = paragraphs.length - 2; i >= 0; i--) {
+    length += paragraphs[i].length + 2;
+    if (length > PREVIOUS_SCENE_CHARS) break;
+    picked.unshift(paragraphs[i]);
+  }
+  return picked.join("\n\n");
+}
+
 export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): Prompt {
-  const { persona, before, after, action, worldEvent, worldEventScene, elapsedDays, choiceTaken, respondedDecision } = input;
+  const { persona, before, after, action, worldEvent, worldEventScene, elapsedDays, choiceTaken, respondedDecision, previousNarrative } = input;
   const involved = new Set<string>([
     ...(action.intent.targetCharacterId ? [action.intent.targetCharacterId] : []),
     // 出来事に関わる人は、involvedCharacterIds だけでなく効果の対象（信頼の変化など）も含める（候補の検証と同じ集め方）
@@ -212,6 +271,7 @@ export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): P
       approach: action.intent.approach,
       level: action.outcome.level,
       levelLabel: LEVEL_LABELS[action.outcome.level],
+      ruleViolation: action.ruleViolation ?? false,
       revealedFact: revealed?.content ?? null,
     },
     ...(respondedDecision ? { respondedDecision: { question: respondedDecision.question } } : {}),
@@ -220,6 +280,8 @@ export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): P
     // 日時は言葉で、どの場面の日時かを分けて渡す（ISO の日時を渡すと、AIが日付どうしで経過を計算し直すため）。
     // 世界の出来事の日時は worldEvent.time（決断の無い出来事のあとも時間は進むので、ターンの終わりとは違う）
     time: { action: describeGameTime(before.currentDate), end: describeGameTime(after.currentDate) },
+    // 前のターンの終わりの場面。状態に場所を持たないため、これが無いとAIが毎ターン場所を決め直す（2026-12-19 試遊）
+    previousScene: sceneEnding(previousNarrative),
     // 数値の変化は、場面で使える短い手がかりだけ（数値の名前と増減の語は渡さない）。変化が0の項目は渡さない（渡すと「〜への影響はまだない」と書かれるため）
     protagonistCues: (Object.keys(after.protagonist.stats) as Stat[])
       .map((stat) => ({ stat, change: after.protagonist.stats[stat] - before.protagonist.stats[stat] }))
@@ -255,6 +317,7 @@ ${ACTION_KINDS}
 - pendingDecision があれば、すべての選択肢をその問いへの答えにする（応じる・断る・別の形で応える など）。この規則を、下の作り方より優先する
 - persona_aligned（人物像に沿う）と unexpected（普段しないが、ありえる）を両方混ぜる
 - label は具体的に（誰に・どこで・何を）、25字以内を目安に。結果は書かない
+- ${ABILITY_CHOICE_RULE}
 - 3件のうち1件は「やらかし」：大胆・少し危ない・笑える行動（approach は bold）
 - 1件は描写の最後の引っかかりに応える（主人公が知り得ることだけ）。1件は persona.interests を活かす（自然に結べるときだけ）
 - recentActions（主人公の最近の行動）・previousChoiceLabels（前に出した選択肢）と同じ場所・同じ行動の案は、言い換えても出さない
@@ -340,8 +403,10 @@ ${ACTION_KINDS}
 - characters：身近な人以外の人物を必ず1〜5人（0人にしない）。ID は npc-1 から順に重複なく。各人物は自分の目的（goals）を持つ
 - facts：世界の事実（秘密を含む）を最大10件。ID は fact-1 から順。knownByProtagonist は主人公が知っているか。人物の knownFactIds は、その人が知っている事実のID
 - openingNarrative：導入文。400〜600字、主人公を「あなた」とする二人称。出来事が起きた朝から始め、選択肢は書かない。世界の法則（rules）を守る
+- openingNarrative は startDay（始まりの日）の場面。${WEEKDAY_RULE}
 - openingNarrative の地の文は常体（だ・である）。主人公を指すときは必ず「あなた」（「私」「僕」にしない）。台詞の中の一人称や敬語は自由
 - choices：最初の選択肢を3件。persona_aligned と unexpected を必ず1件以上ずつ含める。intent の相手は people の id か、作った npc-… の ID
+- ${ABILITY_CHOICE_RULE}
 - talk・reveal・help・confront は相手が必須。reveal は、knownByProtagonist が true の事実の ID も必須。相手のいない行動は use_ability・work・rest・other にする（label と intent を一致させる）
 - 日本語`;
 
@@ -353,6 +418,8 @@ export function buildInitialWorldPrompt(input: { persona: UserPersona; title: st
     premise: input.premise,
     rules: input.rules.map((r) => r.description),
     startDate: input.startDate,
+    // 曜日つきの言葉（ISO の日付から曜日をAIに計算させない）
+    startDay: describeGameTime(input.startDate),
     persona: personaForPrompt(persona),
     // 身近な人は、登場人物のID・呼び名・区分・ひとことだけ（実名の欄は無い）
     people: persona.people.map((p, i) => ({ id: characters[i].id, nickname: p.nickname, relation: RELATION_LABELS[p.relation], note: p.note })),

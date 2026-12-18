@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { actionCategory, applyAction, resolveAction, successChance, validateIntent } from "./action";
+import { actionCategory, applyAction, failureStreak, resolveAction, successChance, validateIntent } from "./action";
 import { sampleState } from "./fixtures";
-import { ActionOutcome, WorldState, type ActionApproach, type ActionIntent } from "./schema";
+import { ActionOutcome, WorldState, type ActionApproach, type ActionIntent, type OutcomeLevel } from "./schema";
 import { seededRng } from "./scoring";
 
 const intent = (overrides: Partial<ActionIntent> = {}): ActionIntent => ({
@@ -34,6 +34,40 @@ describe("actionCategory", () => {
   });
 });
 
+/** 履歴を、行動の結果（null は世界の出来事）の並びにした状態 */
+function withHistory(outcomes: (OutcomeLevel | null)[]): WorldState {
+  const s = sampleState();
+  s.eventHistory = outcomes.map((outcome, i) => ({
+    id: outcome === null ? `ev-${i}` : `action-t${i + 1}`,
+    turn: i + 1,
+    at: s.currentDate,
+    title: "記録",
+    summary: "記録",
+    category: outcome === null ? "daily" : "protagonist",
+    causeEventIds: [],
+    outcome,
+  }));
+  return s;
+}
+
+describe("failureStreak（失敗の連続。設計書 2026-12-19 試遊の修正 3）", () => {
+  it("直近の行動の失敗を数え、世界の出来事は飛ばす", () => {
+    expect(failureStreak(withHistory(["success", "failure", "failure"]))).toBe(2);
+    expect(failureStreak(withHistory(["success", "failure", null, "failure", null]))).toBe(2);
+  });
+
+  it("成功・一部成功で途切れる", () => {
+    expect(failureStreak(withHistory(["failure", "partial", "failure"]))).toBe(1);
+    expect(failureStreak(withHistory(["failure", "success", "failure"]))).toBe(1);
+    expect(failureStreak(withHistory(["failure", "failure", "success"]))).toBe(0);
+    expect(failureStreak(withHistory([]))).toBe(0);
+  });
+
+  it("最大3件", () => {
+    expect(failureStreak(withHistory(["failure", "failure", "failure", "failure", "failure"]))).toBe(3);
+  });
+});
+
 describe("successChance", () => {
   it("効く数値が高いほど上がる", () => {
     const low = sampleState();
@@ -56,6 +90,22 @@ describe("successChance", () => {
     const c = (approach: ActionApproach) => successChance(intent({ approach }), s);
     expect(c("careful")).toBeGreaterThan(c("normal"));
     expect(c("normal")).toBeGreaterThan(c("bold"));
+  });
+
+  it("失敗が続いた回数1回につき +0.15（気力50・ふつう・相手なしで 0.5 → 2回で 0.8）", () => {
+    const solo = intent({ targetCharacterId: null });
+    const at50 = (s: WorldState) => {
+      s.protagonist.stats.morale = 50;
+      return s;
+    };
+    expect(successChance(solo, at50(withHistory([])))).toBe(0.5);
+    expect(successChance(solo, at50(withHistory(["failure", "failure"])))).toBe(0.8);
+  });
+
+  it("失敗の補正があっても上限は 0.95", () => {
+    const s = withHistory(["failure", "failure", "failure"]);
+    s.protagonist.stats.morale = 100;
+    expect(successChance(intent({ targetCharacterId: null, approach: "careful" }), s)).toBe(0.95);
   });
 
   it("rest 以外は、数値0/100・信頼0/100・3つのやり方の全組み合わせで 0.05〜0.95。rest は 1", () => {

@@ -30,6 +30,8 @@ export type TurnInput = {
   choices: Choice[];
   timeSkip: TimeSkip;
   rng: Rng;
+  /** 進める元のターンの本文（描写で、場所と状況をその続きから始めるため） */
+  previousNarrative?: string;
   /** 確認用：世界の出来事を必ず起こす／起こさない。既定は "auto"（プログラムが抽選する） */
   worldEvent?: "auto" | "always" | "never";
   signal?: AbortSignal;
@@ -90,6 +92,8 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
 
   // 3. 行動の結果
   const outcome = resolveAction(intent, state, rng, feasible === undefined ? {} : { feasible });
+  // 世界のルールに反した行動は抽選していない。能力も発動しないので、描写と世界の出来事に区別を渡す（設計書 2026-12-19 試遊の修正 2）
+  const ruleViolation = feasible === false;
   const applied = applyAction(state, intent, outcome, start.currentDate, {
     causeEventIds: respondedDecision ? [respondedDecision.eventId] : [],
   });
@@ -123,6 +127,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
         eventId: applied.eventId,
         // 反応のタネで選択肢を選んだときだけ、何をしたかの具体的な中身としてラベルを添える（成否は level が正。設計書 2026-12-17 B-2）
         choiceLabel: seed.reactsToAction && choiceTaken.type === "choice" ? choiceTaken.label : null,
+        ruleViolation,
       },
       signal,
     });
@@ -170,12 +175,13 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
     persona,
     before: start,
     after: state,
-    action: { intent, outcome },
+    action: { intent, outcome, ruleViolation },
     worldEvent,
     worldEventScene,
     elapsedDays,
     choiceTaken,
     respondedDecision,
+    previousNarrative: input.previousNarrative,
     signal,
   })) {
     if (!text) continue;

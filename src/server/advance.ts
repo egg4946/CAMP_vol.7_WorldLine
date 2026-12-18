@@ -111,7 +111,7 @@ export async function advanceWorldNode(
   if (playerId === null) throw new ApiError("NOT_FOUND", "世界線が見つかりません。");
   const world = await prisma.world.findFirst({
     where: { id: worldId, playerId },
-    select: { personaId: true, nodes: { where: { id: nodeId }, select: { id: true, state: true, choices: true } } },
+    select: { personaId: true, nodes: { where: { id: nodeId }, select: { id: true, state: true, choices: true, narrative: true } } },
   });
   if (!world) throw new ApiError("NOT_FOUND", "世界線が見つかりません。");
   const parent = world.nodes[0];
@@ -147,7 +147,7 @@ export async function advanceWorldNode(
     // AIに渡す項目（否定した項目はプロンプトに入らない）。待つ間に否定されたかを、保存のときに見分けるために覚えておく
     const passedToAi = new Set(persona.facts.filter((f) => f.status !== "rejected").map((f) => f.id));
     const save: SaveTarget = { worldId, parentId: parent.id, playerId, personaId: persona.id, passedToAi, lockId };
-    return turnStream({ save, body, persona, state, choices, options });
+    return turnStream({ save, body, persona, state, choices, previousNarrative: parent.narrative, options });
   } catch (error) {
     await releaseLock(lockId);
     throw error;
@@ -171,6 +171,8 @@ async function* turnStream(input: {
   persona: ReturnType<typeof toUserPersona>;
   state: WorldState;
   choices: z.infer<typeof StoredChoice>[];
+  /** 進める元のターンの本文（描写で、場所と状況をその続きから始めるため） */
+  previousNarrative: string;
   options: AdvanceOptions;
 }): AsyncGenerator<StreamEvent> {
   const { save, body, options } = input;
@@ -183,6 +185,7 @@ async function* turnStream(input: {
       state: input.state,
       action: body.action,
       choices: input.choices,
+      previousNarrative: input.previousNarrative,
       timeSkip: body.timeSkip,
       rng: options.rng ?? Math.random,
       signal: options.signal,
