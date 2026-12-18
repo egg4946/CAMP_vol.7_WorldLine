@@ -44,13 +44,15 @@ const TIME_OF_DAY: [fromHour: number, label: string][] = [
 ];
 
 /**
- * 描写に渡す「12月5日の朝」の形。形が違えば null。
- * AIに ISO の日時を渡すと、日付どうしで経過を計算し直して誤るため、年・曜日・時刻の数字は入れない（経過は describeElapsed）。
+ * 描写に渡す「12月5日（土）の朝」の形。形が違えば null。
+ * AIに ISO の日時を渡すと、日付どうしで経過を計算し直して誤るため、年・時刻の数字は入れない（経過は describeElapsed）。
+ * 曜日はゲーム内の日付から計算して入れる（土日に講義がある場面にしないため。祝日は判定しない。設計書 2026-12-19 試遊の修正 10）
  */
 export function describeGameTime(currentDate: string): string | null {
   const m = DATE_TIME.exec(currentDate);
   if (!m) return null;
   const hour = Number(m[4]);
   const label = TIME_OF_DAY.find(([from]) => hour >= from)?.[1] ?? "深夜";
-  return `${Number(m[2])}月${Number(m[3])}日の${label}`;
+  const weekday = WEEKDAYS[new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDay()];
+  return `${Number(m[2])}月${Number(m[3])}日（${weekday}）の${label}`;
 }

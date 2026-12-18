@@ -177,7 +177,7 @@ describe("buildNarrationPrompt", () => {
     after.currentDate = "2026-12-12T18:30:00+09:00";
     const p = buildNarrationPrompt(narration({ before, after }));
     const world = jsonOf(p.user) as Record<string, unknown>;
-    expect(world.time).toEqual({ action: "12月5日の朝", end: "12月12日の夕方" });
+    expect(world.time).toEqual({ action: "12月5日（土）の朝", end: "12月12日（土）の夕方" });
     expect(p.user).not.toContain(before.currentDate);
     expect(p.user).not.toContain(after.currentDate);
   });
@@ -318,8 +318,8 @@ describe("buildNarrationPrompt", () => {
       narration({ before, after, elapsedDays: 365, worldEvent: worldEvent(), worldEventScene: { at, withoutProtagonist: false } }),
     );
     const world = jsonOf(p.user) as { time: unknown; worldEvent: Record<string, unknown> };
-    expect(world.worldEvent.time).toBe("1月10日の昼");
-    expect(world.time).toEqual({ action: "12月5日の朝", end: "12月5日の朝" });
+    expect(world.worldEvent.time).toBe("1月10日（日）の昼");
+    expect(world.time).toEqual({ action: "12月5日（土）の朝", end: "12月5日（日）の朝" });
     expect(p.user).not.toContain(at);
     expect(p.system).toContain("worldEvent.time");
   });
@@ -376,6 +376,19 @@ describe("buildNarrationPrompt", () => {
     expect(p.system).not.toContain("見送った");
     expect(p.system).not.toContain("respondedDecision");
     expect(p.user).not.toContain("respondedDecision");
+  });
+});
+
+describe("曜日（設計書 2026-12-19 試遊の修正 10）", () => {
+  it("初期の世界には、始まりの日を曜日つきの言葉（startDay）で渡す", () => {
+    const p = buildInitialWorldPrompt({ persona: samplePersona(), title: "t", premise: "p", rules: [], startDate: "2026-12-19T09:00:00+09:00" });
+    expect((jsonOf(p.user) as Record<string, unknown>).startDay).toBe("12月19日（土）の朝");
+  });
+
+  it("描写と初期の世界の指示に、曜日に合わせる（土日に授業・通常の仕事がある前提にしない）が入っている", () => {
+    const rule = "日付の曜日に合わせる。土日に授業・通常の仕事がある前提にしない（祝日は考えない）";
+    expect(buildNarrationPrompt(narration()).system).toContain(rule);
+    expect(buildInitialWorldPrompt({ persona: samplePersona(), title: "t", premise: "p", rules: [], startDate: "2026-12-19T09:00:00+09:00" }).system).toContain(rule);
   });
 });
 

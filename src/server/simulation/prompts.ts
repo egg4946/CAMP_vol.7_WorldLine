@@ -53,6 +53,9 @@ function knownFacts(state: WorldState) {
 const ACTION_KINDS = `行動の種類（kind）：talk（話す）/ reveal（打ち明ける）/ help（助ける）/ confront（対立する）/ use_ability（能力を使う）/ work（学ぶ・働く）/ rest（休む）/ other（その他）
 やり方（approach）：careful（慎重に）/ normal（ふつう）/ bold（大胆に）`;
 
+/** 曜日に合わせる指示（描写と導入文で同じ。設計書 2026-12-19 試遊の修正 10） */
+const WEEKDAY_RULE = "日付の曜日に合わせる。土日に授業・通常の仕事がある前提にしない（祝日は考えない）";
+
 /** 能力を使う選択肢を具体的にする指示（ターン後の選択肢と最初の選択肢で同じ。設計書 2026-12-19 試遊の修正 4） */
 const ABILITY_CHOICE_RULE = "use_ability の選択肢は、何に・どう使うかを label に具体的に書く。能力が言葉・文・投稿などで働くなら、その文面を「」で入れる";
 
@@ -148,6 +151,7 @@ const NARRATION_SYSTEM = `あなたは「WorldLine」の語り手。プログラ
 - elapsed はこのターン全体の経過（出来事までの時間ではない）。elapsed の言葉のまま書き、日数や時間を計算し直さない。世界の出来事を、elapsed が過ぎたあとのことのように描かない
 - 行動と世界の出来事の日時が違えば、別の場面として描き、間に時間がたったことが分かるようにする
 - 季節や時間帯は、その場面の日時に合わせ、別の場面の日時を当てはめない。日付どうしで経過を計算しない
+- ${WEEKDAY_RULE}
 - 場所・音・手ざわり・表情など、具体的な場面で描く
 - 登場人物の台詞を「」で2回以上入れる（人物どうしのかけ合いでもよい）。話し方は role・relationship に合わせる。話し相手がいなければ、あなたの独り言でよい
 - 主人公の行動に、その場の人がどう反応したか（驚く・笑う・怪しむ など）を描く
@@ -376,6 +380,7 @@ ${ACTION_KINDS}
 - characters：身近な人以外の人物を必ず1〜5人（0人にしない）。ID は npc-1 から順に重複なく。各人物は自分の目的（goals）を持つ
 - facts：世界の事実（秘密を含む）を最大10件。ID は fact-1 から順。knownByProtagonist は主人公が知っているか。人物の knownFactIds は、その人が知っている事実のID
 - openingNarrative：導入文。400〜600字、主人公を「あなた」とする二人称。出来事が起きた朝から始め、選択肢は書かない。世界の法則（rules）を守る
+- openingNarrative は startDay（始まりの日）の場面。${WEEKDAY_RULE}
 - openingNarrative の地の文は常体（だ・である）。主人公を指すときは必ず「あなた」（「私」「僕」にしない）。台詞の中の一人称や敬語は自由
 - choices：最初の選択肢を3件。persona_aligned と unexpected を必ず1件以上ずつ含める。intent の相手は people の id か、作った npc-… の ID
 - ${ABILITY_CHOICE_RULE}
@@ -390,6 +395,8 @@ export function buildInitialWorldPrompt(input: { persona: UserPersona; title: st
     premise: input.premise,
     rules: input.rules.map((r) => r.description),
     startDate: input.startDate,
+    // 曜日つきの言葉（ISO の日付から曜日をAIに計算させない）
+    startDay: describeGameTime(input.startDate),
     persona: personaForPrompt(persona),
     // 身近な人は、登場人物のID・呼び名・区分・ひとことだけ（実名の欄は無い）
     people: persona.people.map((p, i) => ({ id: characters[i].id, nickname: p.nickname, relation: RELATION_LABELS[p.relation], note: p.note })),
