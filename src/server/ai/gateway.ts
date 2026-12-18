@@ -16,7 +16,7 @@ class InvalidOutputError extends Error {}
 const REPAIR_INSTRUCTION = "直前の出力は検証に失敗しました。入力を見直し、JSON Schemaに適合するJSONオブジェクトだけを再出力してください。";
 
 /**
- * LLM（Groq / LM Studio）との通信はこのクラスに閉じ込める。通信そのものは ChatBackend（OpenAI互換API）が行う。
+ * LLM（Groq / Gemini / OpenAI / LM Studio）との通信はこのクラスに閉じ込める。通信そのものは ChatBackend（OpenAI互換API）が行う。
  * - 制限時間は「待ち行列に入った時点」から数える（待ち・生成のすべてを含む）
  * - 呼び出し側の signal（クライアントの切断など）で、待ち・生成のどこでも中断できる
  * - 構造化出力：zodスキーマ → JSON Schemaで形式を強制し、zodで再検証する。
@@ -32,7 +32,7 @@ export class AiGateway {
     readonly config: AiConfig = loadAiConfig(),
     backend?: ChatBackend,
   ) {
-    this.#backend = backend ?? createChatBackend(config.endpoint);
+    this.#backend = backend ?? createChatBackend(config.endpoint, fetch, config.request);
     this.#queue = new ConcurrencyQueue(config.maxConcurrency, config.maxQueue);
   }
 
@@ -46,7 +46,7 @@ export class AiGateway {
     options: { signal?: AbortSignal } = {},
   ): Promise<z.infer<S>> {
     const { temperature, maxTokens, timeoutMs, repairAttempts } = this.config.structured;
-    const jsonSchema = { name: "output", schema: toGenerationJsonSchema(schema, { strict: this.config.strictSchema }), strict: this.config.strictSchema };
+    const jsonSchema = { name: "output", schema: toGenerationJsonSchema(schema, { strict: this.config.strictSchema, nullableEnum: this.config.request.nullableEnum }), strict: this.config.strictSchema };
     const deadline = AbortSignal.timeout(timeoutMs);
     const signal = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
     const backend = this.#backend;

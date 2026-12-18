@@ -3,10 +3,12 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import { ChatHttpError, createChatBackend, type ChatRequest } from "./chat-completions";
-import type { LlmEndpoint } from "./config";
+import { REQUEST_PROFILES, type LlmEndpoint } from "./config";
 
 const KEY = "gsk_test_secret_value";
 const groq: LlmEndpoint = { provider: "groq", baseUrl: "https://api.groq.com/openai/v1", apiKey: KEY, modelId: "m" };
+const gemini: LlmEndpoint = { provider: "gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", apiKey: KEY, modelId: "g" };
+const openai: LlmEndpoint = { provider: "openai", baseUrl: "https://api.openai.com/v1", apiKey: KEY, modelId: "o" };
 const local: LlmEndpoint = { provider: "lmstudio", baseUrl: "http://127.0.0.1:1234/v1", apiKey: null, modelId: "q" };
 
 const base = (): ChatRequest => ({
@@ -283,5 +285,44 @@ describe("stream", () => {
   it("HTTP 429 なら ChatHttpError", async () => {
     const fetchMock = jsonFetch({ error: { message: "slow down" } }, { status: 429 });
     await expect(drain(createChatBackend(groq, fetchMock).stream(base()))).rejects.toBeInstanceOf(ChatHttpError);
+  });
+});
+
+describe("サービスごとの送り方", () => {
+  it("groq（既定の送り方）：temperature・max_tokens を送り、store・stream_options は送らない", async () => {
+    const fetchMock = sseFetch([delta("あ"), finish("stop")]);
+    await drain(createChatBackend(groq, fetchMock).stream(base()));
+    const body = sentBody(fetchMock);
+    expect(body).toMatchObject({ temperature: 0.5, max_tokens: 100, stream: true });
+    expect(body).not.toHaveProperty("stream_options");
+    expect(body).not.toHaveProperty("store");
+    expect(body).not.toHaveProperty("max_completion_tokens");
+  });
+
+  it("gemini：temperature を送らず、ストリーミングでは stream_options.include_usage を送る", async () => {
+    const fetchMock = sseFetch([delta("あ"), finish("stop")]);
+    await drain(createChatBackend(gemini, fetchMock, REQUEST_PROFILES.gemini).stream(base()));
+    const body = sentBody(fetchMock);
+    expect(body).not.toHaveProperty("temperature");
+    expect(body).toMatchObject({ max_tokens: 100, stream_options: { include_usage: true } });
+    expect(body).not.toHaveProperty("store");
+  });
+
+  it("openai：temperature を送らず、max_completion_tokens と store: false を送る（complete では stream_options を送らない）", async () => {
+    const fetchMock = jsonFetch(completion('{"a":1}'));
+    await createChatBackend(openai, fetchMock, REQUEST_PROFILES.openai).complete(base());
+    const body = sentBody(fetchMock);
+    expect(body).not.toHaveProperty("temperature");
+    expect(body).not.toHaveProperty("max_tokens");
+    expect(body).toMatchObject({ max_completion_tokens: 100, store: false });
+    expect(body).not.toHaveProperty("stream_options");
+  });
+
+  it("ストリームの最後に、choices が空で usage だけのチャンクが届いても、使用量として読む", async () => {
+    const usageOnly = `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 5 } })}\n\n`;
+    const fetchMock = sseFetch([delta("本文"), finish("stop"), usageOnly, "data: [DONE]\n\n"]);
+    const { text, result } = await drain(createChatBackend(openai, fetchMock, REQUEST_PROFILES.openai).stream(base()));
+    expect(text).toBe("本文");
+    expect(result).toEqual({ content: "", finishReason: "stop", usage: { promptTokens: 10, cachedPromptTokens: 0, completionTokens: 5 } });
   });
 });

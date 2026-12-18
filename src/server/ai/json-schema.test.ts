@@ -120,6 +120,19 @@ describe("toGenerationJsonSchema: strict=true（null も取れる列挙）", () 
     expect((got.properties as Record<string, Node>).id.anyOf).toBeDefined();
   });
 
+  it("nullableEnum: \"anyOf\"（Gemini・OpenAI）では、列挙と null を anyOf の別の枝のまま残す（値が1件でも。enum に null を入れない）", () => {
+    for (const values of [["fact-ability"], ["a", "b"]] as [string, ...string[]][]) {
+      const got = toGenerationJsonSchema(z.object({ id: z.enum(values).nullable() }), { strict: true, nullableEnum: "anyOf" });
+      const id = (got.properties as Record<string, Node>).id;
+      expect(id).toEqual({ anyOf: [{ type: "string", enum: values }, { type: "null" }] });
+    }
+  });
+
+  it("nullableEnum: \"typeArray\" は省略したときと同じ", () => {
+    const schema = buildActionIntentSchema(sampleState());
+    expect(toGenerationJsonSchema(schema, { strict: true, nullableEnum: "typeArray" })).toEqual(toGenerationJsonSchema(schema, { strict: true }));
+  });
+
   it("行動の形のスキーマ（知っている事実が1件だけ）でも、anyOf が残らない", () => {
     const text = JSON.stringify(toGenerationJsonSchema(buildActionIntentSchema(sampleState()), { strict: true }));
     expect(text).not.toContain('"anyOf"');
