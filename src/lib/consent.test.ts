@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { endpoints, type EndpointId } from "@/contracts/endpoints";
 import { memoryStore } from "@/lib/browser-storage";
-import { CONSENT_KEY, CONSENT_REQUIRED_ENDPOINTS, consentVersion, consentedCall, hasConsent, recordConsent } from "./consent";
+import { consentText } from "@/lib/copy";
+import { CONSENT_KEY, CONSENT_REQUIRED_ENDPOINTS, consentVersion, consentedCall, createConsentGate, hasConsent, recordConsent } from "./consent";
 
 describe("hasConsent", () => {
   const gemini = consentVersion("gemini");
@@ -75,5 +76,53 @@ describe("consentedCall", () => {
     await consentedCall("advanceWorldNode", ensure, () => 1);
     await consentedCall("advanceWorldNode", ensure, () => 2);
     expect(ensure).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("createConsentGate（送り先を送る直前に確かめる）", () => {
+  const gate = (store = memoryStore(), providers: Array<"gemini" | "openai"> = ["gemini"], answer = true) => {
+    const fetchProvider = vi.fn(async () => providers.shift() ?? "gemini");
+    const ask = vi.fn(async () => answer);
+    return { store, fetchProvider, ask, gate: createConsentGate({ store, fetchProvider, ask }) };
+  };
+
+  it("毎回、今の送り先をサーバーに聞き、その送り先の文言で同意を求めて記録する", async () => {
+    const { gate: g, store, ask, fetchProvider } = gate();
+    expect(await g.ensure()).toBe(true);
+    expect(ask).toHaveBeenCalledWith(consentText("gemini"));
+    expect(hasConsent(store, consentVersion("gemini"))).toBe(true);
+    expect(await g.ensure()).toBe(true);
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(fetchProvider).toHaveBeenCalledTimes(2);
+  });
+
+  it("開いたままのタブでも、サーバーの送り先が変わっていれば同意し直してもらう", async () => {
+    const { gate: g, ask } = gate(memoryStore(), ["gemini", "openai"]);
+    await g.ensure();
+    await g.ensure();
+    expect(ask).toHaveBeenLastCalledWith(consentText("openai"));
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it("断られたら記録せず false。hasCurrent も false", async () => {
+    const { gate: g, store } = gate(memoryStore(), ["gemini"], false);
+    expect(await g.ensure()).toBe(false);
+    expect(store.get(CONSENT_KEY)).toBeNull();
+    expect(g.hasCurrent()).toBe(false);
+  });
+
+  it("hasCurrent は最後に確かめた送り先の版で判定し、まだ確かめていなければ false", async () => {
+    const { gate: g } = gate();
+    expect(g.hasCurrent()).toBe(false);
+    await g.ensure();
+    expect(g.hasCurrent()).toBe(true);
+  });
+
+  it("送り先を確かめられなければ、同意を求めずに失敗を返す（送らない）", async () => {
+    const store = memoryStore();
+    const ask = vi.fn(async () => true);
+    const g = createConsentGate({ store, fetchProvider: async () => Promise.reject(new Error("offline")), ask });
+    await expect(g.ensure()).rejects.toThrow("offline");
+    expect(ask).not.toHaveBeenCalled();
   });
 });

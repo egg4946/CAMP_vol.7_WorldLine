@@ -1,11 +1,13 @@
 "use client";
 
-import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
 import type { EndpointId } from "@/contracts/endpoints";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { localStore } from "@/lib/browser-storage";
-import { consentedCall, hasConsent, recordConsent } from "@/lib/consent";
+import { endpoints } from "@/contracts/endpoints";
+import { callApi } from "@/lib/api/client";
+import { consentedCall, createConsentGate } from "@/lib/consent";
 import { PRIVACY_NOTICE } from "@/lib/copy";
 
 type ConsentContextValue = {
@@ -18,29 +20,41 @@ const ConsentContext = createContext<ConsentContextValue | null>(null);
 
 /**
  * 同意のダイアログを出す部品。layout.tsx の <body> の中に置く。
- * version と text は、サーバーが AI_PROVIDER から決めて渡す（送り先が変われば版も変わり、同意し直してもらう）
+ * 送り先と文言は、送る直前に毎回サーバー（getHealth）に聞いて決める（createConsentGate）。
+ * 画面は事前レンダリングされるので、layout でサーバーの AI_PROVIDER を読んで渡すと、ビルドした時点の送り先で固まってしまう
  */
-export function ConsentProvider({ children, version, text }: { children: ReactNode; version: string; text: string }) {
+export function ConsentProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
-  const pending = useRef<((agreed: boolean) => void)[]>([]);
+  const [text, setText] = useState("");
+  // 同意を待っている呼び出し（ダイアログを閉じたら全員に答える）。描画には使わない
+  const [{ gate, pending }] = useState(() => {
+    const waiting: ((agreed: boolean) => void)[] = [];
+    return {
+      pending: waiting,
+      gate: createConsentGate({
+        store: localStore(),
+        fetchProvider: async () => (await callApi(endpoints.getHealth)).aiProvider,
+        ask: (nextText) =>
+          new Promise<boolean>((resolve) => {
+            waiting.push(resolve);
+            setText(nextText);
+            setOpen(true);
+          }),
+      }),
+    };
+  });
 
-  const settle = useCallback((agreed: boolean) => {
-    if (agreed) recordConsent(localStore(), version);
-    const waiting = pending.current;
-    pending.current = [];
-    setOpen(false);
-    for (const resolve of waiting) resolve(agreed);
-  }, [version]);
+  const settle = useCallback(
+    (agreed: boolean) => {
+      const waiting = pending.splice(0);
+      setOpen(false);
+      for (const resolve of waiting) resolve(agreed);
+    },
+    [pending],
+  );
 
-  const ensureConsent = useCallback((): Promise<boolean> => {
-    if (hasConsent(localStore(), version)) return Promise.resolve(true);
-    return new Promise<boolean>((resolve) => {
-      pending.current.push(resolve);
-      setOpen(true);
-    });
-  }, [version]);
-
-  const hasCurrentConsent = useCallback(() => hasConsent(localStore(), version), [version]);
+  const ensureConsent = useCallback(() => gate.ensure(), [gate]);
+  const hasCurrentConsent = useCallback(() => gate.hasCurrent(), [gate]);
 
   return (
     <ConsentContext.Provider value={{ ensureConsent, hasCurrentConsent }}>
