@@ -51,3 +51,26 @@ describe("BudgetLedger（サービスごとの累計）", () => {
     expect(() => BudgetLedger.open(file, "gemini")).toThrow("予算の記録");
   });
 });
+
+describe("BudgetLedger（同じファイルを2つのサービスで開く）", () => {
+  it("確保と精算を交互にしても、もう一方の支出を消さない", () => {
+    const file = path.join(mkdtempSync(path.join(tmpdir(), "wl-budget-both-")), "b.json");
+    const gemini = BudgetLedger.open(file, "gemini");
+    const openai = BudgetLedger.open(file, "openai");
+    expect(gemini.reserve(10)).toBe(true);
+    expect(openai.reserve(5)).toBe(true);
+    gemini.settle(10, 3);
+    openai.settle(5, 2);
+    expect(BudgetLedger.open(file, "gemini").spent).toBeCloseTo(3);
+    expect(BudgetLedger.open(file, "openai").spent).toBeCloseTo(2);
+  });
+
+  it("残りは、ほかの開き方で増えた支出も含めて最新のファイルから数える", () => {
+    const file = path.join(mkdtempSync(path.join(tmpdir(), "wl-budget-fresh-")), "b.json");
+    const first = BudgetLedger.open(file, "openai");
+    const second = BudgetLedger.open(file, "openai");
+    expect(second.reserve(40)).toBe(true);
+    expect(first.remaining).toBeCloseTo(10);
+    expect(first.reserve(20)).toBe(false);
+  });
+});

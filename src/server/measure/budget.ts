@@ -18,32 +18,38 @@ export const DEFAULT_LEDGER_PATH = path.join(".measure", "ai-budget.json");
 const LedgerFile = z.object({ spentYen: z.object({ gemini: z.number(), openai: z.number() }) });
 type Ledger = z.infer<typeof LedgerFile>;
 
+function readLedger(file: string): Ledger {
+  if (!existsSync(file)) return { spentYen: { gemini: 0, openai: 0 } };
+  let json: unknown;
+  try {
+    json = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    json = undefined;
+  }
+  const parsed = LedgerFile.safeParse(json);
+  if (!parsed.success) throw new Error(`予算の記録（${file}）を読めません。中身を確かめてから測定してください。`);
+  return parsed.data;
+}
+
+/**
+ * 読むとき・書くときは毎回ファイルの最新の中身を使う（同じファイルを Gemini と OpenAI の両方で開いても、
+ * もう一方の支出を古い値で上書きしない）。測定は1つずつ順に動かす前提（別々のプロセスで同時に動かさない）
+ */
 export class BudgetLedger {
   private constructor(
     private readonly file: string,
     private readonly provider: MeasuredProvider,
     private readonly limitYen: number,
-    private data: Ledger,
   ) {}
 
+  /** 開くときにファイルを読んで確かめる（壊れていたら失敗させる） */
   static open(file: string, provider: MeasuredProvider, limitYen = MEASURE_BUDGET_YEN[provider]): BudgetLedger {
-    let data: Ledger = { spentYen: { gemini: 0, openai: 0 } };
-    if (existsSync(file)) {
-      let json: unknown;
-      try {
-        json = JSON.parse(readFileSync(file, "utf8"));
-      } catch {
-        json = undefined;
-      }
-      const parsed = LedgerFile.safeParse(json);
-      if (!parsed.success) throw new Error(`予算の記録（${file}）を読めません。中身を確かめてから測定してください。`);
-      data = parsed.data;
-    }
-    return new BudgetLedger(file, provider, limitYen, data);
+    readLedger(file);
+    return new BudgetLedger(file, provider, limitYen);
   }
 
   get spent(): number {
-    return this.data.spentYen[this.provider];
+    return readLedger(this.file).spentYen[this.provider];
   }
 
   get remaining(): number {
@@ -64,8 +70,9 @@ export class BudgetLedger {
   }
 
   private add(yen: number) {
-    this.data.spentYen[this.provider] = Math.max(0, this.spent + yen);
+    const data = readLedger(this.file);
+    data.spentYen[this.provider] = Math.max(0, data.spentYen[this.provider] + yen);
     mkdirSync(path.dirname(this.file), { recursive: true });
-    writeFileSync(this.file, JSON.stringify(this.data, null, 2));
+    writeFileSync(this.file, JSON.stringify(data, null, 2));
   }
 }
