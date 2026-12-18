@@ -8,6 +8,7 @@ import { RELATION_LABELS } from "@/lib/engine/relations";
 import { charactersFromPeople } from "@/lib/engine/relations";
 import type { Character, EventRecord, OutcomeLevel, Stat, UserPersona, WorldRule, WorldState } from "@/lib/engine/schema";
 import { describeElapsed } from "@/lib/engine/time";
+import { splitParagraphs } from "@/lib/engine/tidy";
 import { referencedCharacterIds } from "@/lib/engine/validate";
 import { describeGameTime } from "@/lib/pixel/game-date";
 import type { Prompt } from "@/server/ai/gateway";
@@ -203,18 +204,33 @@ function narrationHistoryEntry(e: EventRecord) {
     : { kind: "action" as const, summary: e.summary, level: e.outcome, levelLabel: LEVEL_LABELS[e.outcome] };
 }
 
+/** 長すぎる最後の段落から残す、段落の頭（最初の文）の上限。場面の場所は段落の頭に書かれやすいため */
+const SCENE_HEAD_CHARS = 100;
+const SCENE_GAP = "……";
+
+/** 段落の最初の文（「。」まで。先に改行があればその前まで）。SCENE_HEAD_CHARS 字まで */
+function paragraphHead(paragraph: string): string {
+  const end = paragraph.search(/[。\n]/);
+  const head = end === -1 ? paragraph : paragraph.slice(0, paragraph[end] === "。" ? end + 1 : end);
+  return head.slice(0, SCENE_HEAD_CHARS);
+}
+
 /**
  * 前のターンの本文の終わり（最後の段落から、合わせて PREVIOUS_SCENE_CHARS 字まで）。無ければ null。
- * 本文の全部は渡さない（トークンを使い、同じ文を書き直させやすいため）。最後の段落だけで長すぎれば、その末尾だけ
+ * 本文の全部は渡さない（トークンを使い、同じ文を書き直させやすいため）。
+ * 段落は本文の表示・挿絵と同じ splitParagraphs（空行）で分ける。
+ * 最後の段落だけで長すぎれば、場所の手がかりが落ちないよう、段落の最初の文と末尾を「……」でつなぐ
  */
 function sceneEnding(narrative: string | undefined): string | null {
-  const paragraphs = (narrative ?? "")
-    .split(/\n+/)
+  const paragraphs = splitParagraphs(narrative ?? "")
     .map((p) => p.trim())
     .filter((p) => p !== "");
   const last = paragraphs.at(-1);
   if (last === undefined) return null;
-  if (last.length >= PREVIOUS_SCENE_CHARS) return last.slice(-PREVIOUS_SCENE_CHARS);
+  if (last.length > PREVIOUS_SCENE_CHARS) {
+    const head = paragraphHead(last);
+    return head + SCENE_GAP + last.slice(-(PREVIOUS_SCENE_CHARS - head.length - SCENE_GAP.length));
+  }
   const picked = [last];
   let length = last.length;
   for (let i = paragraphs.length - 2; i >= 0; i--) {

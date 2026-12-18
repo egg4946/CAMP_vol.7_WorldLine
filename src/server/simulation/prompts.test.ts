@@ -242,6 +242,20 @@ describe("buildNarrationPrompt", () => {
     expect(long.previousScene).toHaveLength(300);
   });
 
+  it("previousScene の段落は空行で分ける（段落の中の改行で、場所の書かれた行を落とさない）", () => {
+    const ending = "あなたは自室に戻った。机の上に鞄を置く。\n「また明日な」";
+    const world = jsonOf(buildNarrationPrompt(narration({ previousNarrative: `${"い".repeat(290)}\n\n${ending}` })).user) as { previousScene: string };
+    expect(world.previousScene).toBe(ending);
+  });
+
+  it("最後の段落だけで長すぎても、段落の最初の文（場所の手がかり）と末尾を残す", () => {
+    const paragraph = `あなたは自室に戻った。${"い".repeat(400)}\n「また明日な」`;
+    const world = jsonOf(buildNarrationPrompt(narration({ previousNarrative: paragraph })).user) as { previousScene: string };
+    expect(world.previousScene.length).toBeLessThanOrEqual(300);
+    expect(world.previousScene.startsWith("あなたは自室に戻った。")).toBe(true);
+    expect(world.previousScene.endsWith("「また明日な」")).toBe(true);
+  });
+
   it("前のターンの本文が無ければ previousScene は null", () => {
     for (const previousNarrative of [undefined, "", "  \n "]) {
       const world = jsonOf(buildNarrationPrompt(narration({ previousNarrative })).user) as Record<string, unknown>;

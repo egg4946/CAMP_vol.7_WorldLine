@@ -84,10 +84,17 @@ describe("pickBackground", () => {
     expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative: "家族と話した" })).toBe("town");
   });
 
-  it("最新の出来事が world_change なら unreal（夜の時刻でも）", () => {
-    expect(pickBackground({ eventHistory: [event({ category: "world_change" })], currentDate: NIGHT, narrative: "部屋で" })).toBe(
-      "unreal",
-    );
+  it("最新の出来事が world_change で、最後の段落に場所が書かれていなければ unreal（夜の時刻でも、前の段落に場所があっても）", () => {
+    const narrative = "部屋で目を覚ました。\n\n空に大きな裂け目が走った。";
+    expect(pickBackground({ eventHistory: [event({ category: "world_change" })], currentDate: NIGHT, narrative })).toBe("unreal");
+  });
+
+  it("最新の出来事が world_change でも、最後の段落にはっきり書かれた場所があれば、その場所にする", () => {
+    const narrative = "空に大きな裂け目が走った。\n\nあなたは自室に戻った。\n「何だったんだ」";
+    expect(pickBackground({ eventHistory: [event({ category: "world_change" })], currentDate: NOON, narrative })).toBe("room");
+    // 活動の言葉（講義など）は、はっきりした場所として扱わない
+    const lecture = "空に大きな裂け目が走った。\n\nあなたは講義のことを考えた。";
+    expect(pickBackground({ eventHistory: [event({ category: "world_change" })], currentDate: NOON, narrative: lecture })).toBe("unreal");
   });
 
   it("19:00〜翌4:59 で屋外なら night、部屋の言葉があれば夜は room_night", () => {

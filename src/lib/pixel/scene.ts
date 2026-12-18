@@ -85,7 +85,7 @@ const KEYWORDS: ReadonlyArray<readonly [KeywordBackground, readonly string[]]> =
   ["hospital-waiting", ["病院", "待合室", "クリニック"]],
   ["classroom", ["教室", "黒板"]],
   ["station-concourse", ["改札", "駅の中", "駅構内", "券売機"]],
-  ["room", ["部屋", "自宅", "実家", "家に", "家で"]],
+  ["room", ["部屋", "自室", "自宅", "実家", "家に", "家で"]],
   ["campus", ["大学", "学校", "会社", "職場", "オフィス", "ラウンジ", "図書館", "キャンパス", "研究室", "学食"]],
   ["indoor", ["店", "カフェ", "レストラン"]],
   ["station", ["駅", "電車", "改札", "線路"]],
@@ -102,8 +102,9 @@ const ACTIVITY_KEYWORDS: ReadonlyArray<readonly [KeywordBackground, readonly str
   ["classroom", ["授業", "放課後", "講義"]],
 ];
 
-function findBackground(text: string): KeywordBackground | null {
-  for (const list of [KEYWORDS, ACTIVITY_KEYWORDS]) {
+/** 言葉から背景を探す。placesOnly なら、はっきり書かれた場所の言葉だけを見る（活動の言葉は使わない） */
+function findBackground(text: string, placesOnly = false): KeywordBackground | null {
+  for (const list of placesOnly ? [KEYWORDS] : [KEYWORDS, ACTIVITY_KEYWORDS]) {
     for (const [background, words] of list) {
       if (words.some((w) => text.includes(w))) return background;
     }
@@ -143,20 +144,25 @@ export function pickBackground(input: {
   narrative: string;
 }): SceneBackground {
   const latest = input.eventHistory.at(-1);
-  if (latest?.category === "world_change") return "unreal";
-
   const night = isNight(input.currentDate);
+  const fit = (background: KeywordBackground): SceneBackground => {
+    if (night) return AT_NIGHT[background] ?? background;
+    return fitsSeason(background, input.currentDate) ? background : "town";
+  };
   // 主人公が最後にいた場所を描くため、本文の最後の段落（本文の表示と同じ、空行で分けた段落）を先に探し、
   // 次に主人公の最新の行動の記録、無ければ全体から探す（設計書 2026-12-19 試遊の修正 5）。
   // 世界の出来事の記録は主人公のいない場面のことがあるので、行動の記録より先には使わない
   const lastParagraph = splitParagraphs(input.narrative).at(-1) ?? "";
+  // 異変（world_change）のあとは、最後の段落にはっきり書かれた場所があるときだけその場所にし、無ければ異変の背景にする
+  if (latest?.category === "world_change") {
+    const place = findBackground(lastParagraph, true);
+    return place ? fit(place) : "unreal";
+  }
   const lastAction = input.eventHistory.findLast((e) => e.outcome !== null);
   const action = [lastAction?.title ?? "", lastAction?.summary ?? ""].join("\n");
   for (const text of [lastParagraph, action, [latest?.title ?? "", latest?.summary ?? "", input.narrative].join("\n")]) {
     const background = findBackground(text);
-    if (!background) continue;
-    if (night) return AT_NIGHT[background] ?? background;
-    return fitsSeason(background, input.currentDate) ? background : "town";
+    if (background) return fit(background);
   }
   return night ? "night" : "town";
 }
