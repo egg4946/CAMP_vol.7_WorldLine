@@ -53,6 +53,9 @@ function knownFacts(state: WorldState) {
 const ACTION_KINDS = `行動の種類（kind）：talk（話す）/ reveal（打ち明ける）/ help（助ける）/ confront（対立する）/ use_ability（能力を使う）/ work（学ぶ・働く）/ rest（休む）/ other（その他）
 やり方（approach）：careful（慎重に）/ normal（ふつう）/ bold（大胆に）`;
 
+/** 人物の役目を守らせる指示（描写と世界の出来事で同じ。設計書 2026-12-19 試遊の修正 12） */
+const ROLE_RULE = "人物は role の立場・仕事のまま話し、動く（ほかの職場・役目の用事を持ち出さない）";
+
 /** 曜日に合わせる指示（描写と導入文で同じ。設計書 2026-12-19 試遊の修正 10） */
 const WEEKDAY_RULE = "日付の曜日に合わせる。土日に授業・通常の仕事がある前提にしない（祝日は考えない）";
 
@@ -90,6 +93,7 @@ const WORLD_EVENT_SYSTEM = `あなたは「WorldLine」の世界シミュレー�
 - seed.reactsToAction が true なら、thisTurnAction のあと（currentDate の時点）に、人や世界がどう気づき・反応したかを書く（目撃・噂・疑い・ニュース など）。行動の場面そのものは書き直さない。成否（level）と矛盾させない。characters が空なら、架空の目撃者を作らず、その行動から自然に残る痕跡（物の位置・記録・ニュース など）で描く。thisTurnAction.choiceLabel があれば、それが主人公のしようとした具体的な行動（成否は level が正。label のとおりに成し遂げたことにしない）
 - thisTurnAction.kind が use_ability で ruleViolation が false なら、失敗・一部成功でも能力は働いた（思わぬ形・代償・副作用で働いた）前提で反応を書く。ruleViolation が true なら、能力は発動していない
 - 結末や最終的な成否を決めず、次の一歩として自然に起こることだけ。世界の法則（rules）を守る
+- ${ROLE_RULE}
 - 人物は自分の目的（goals）と知っている事実（knownFactIds）で動く。知らない事実を前提にするなら requiredKnowledge に書く
 - 人物像（personaFacts）が関係するなら relatedPersonaFactIds にIDを書く
 - 主人公の重要な決断は決めない。必要なら requiresPlayerDecision=true と decisionQuestion（ひとことの問い）。不要なら false と null
@@ -153,6 +157,7 @@ const NARRATION_SYSTEM = `あなたは「WorldLine」の語り手。プログラ
 - 季節や時間帯は、その場面の日時に合わせ、別の場面の日時を当てはめない。日付どうしで経過を計算しない
 - ${WEEKDAY_RULE}
 - 場所・音・手ざわり・表情など、具体的な場面で描く
+- ${ROLE_RULE}
 - 登場人物の台詞を「」で2回以上入れる（人物どうしのかけ合いでもよい）。話し方は role・relationship に合わせる。話し相手がいなければ、あなたの独り言でよい
 - 主人公の行動に、その場の人がどう反応したか（驚く・笑う・怪しむ など）を描く
 - nearbyPeople は、このターンの行動にも出来事にも関わらない身近な人。出すなら、その場の会話だけにする

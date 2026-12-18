@@ -379,6 +379,15 @@ describe("buildNarrationPrompt", () => {
   });
 });
 
+describe("人物の役目（設計書 2026-12-19 試遊の修正 12）", () => {
+  it("描写と世界の出来事の指示に、人物は role の立場・仕事のまま話し、動く、が入っている", () => {
+    const rule = "人物は role の立場・仕事のまま話し、動く（ほかの職場・役目の用事を持ち出さない）";
+    const s = sampleState();
+    expect(buildNarrationPrompt(narration()).system).toContain(rule);
+    expect(buildWorldEventPrompt({ state: s, persona: samplePersona(), seed, at: s.currentDate, action }).system).toContain(rule);
+  });
+});
+
 describe("曜日（設計書 2026-12-19 試遊の修正 10）", () => {
   it("初期の世界には、始まりの日を曜日つきの言葉（startDay）で渡す", () => {
     const p = buildInitialWorldPrompt({ persona: samplePersona(), title: "t", premise: "p", rules: [], startDate: "2026-12-19T09:00:00+09:00" });
