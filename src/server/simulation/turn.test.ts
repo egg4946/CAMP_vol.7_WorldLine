@@ -10,6 +10,7 @@ import { advanceTime } from "@/lib/engine/time";
 import { AiError } from "@/server/ai/errors";
 import { MockWorldLineAi } from "@/server/ai/mock";
 import type { ProposeEventsInput, WorldLineAi } from "@/server/ai/port";
+import { buildWorldEventPrompt } from "./prompts";
 import { runTurn, type TurnInput, type TurnProgress, type TurnResult } from "./turn";
 
 type Action = z.infer<typeof AdvanceRequest>["action"];
@@ -19,6 +20,7 @@ class SpyAi extends MockWorldLineAi {
   calls = { interpretAction: 0, proposeEvents: 0, narrateTurn: 0, proposeChoices: 0 };
   eventInputs: ProposeEventsInput[] = [];
   narrateInputs: Parameters<WorldLineAi["narrateTurn"]>[0][] = [];
+  choiceInputs: Parameters<WorldLineAi["proposeChoices"]>[0][] = [];
   constructor(private readonly events?: (input: ProposeEventsInput) => Promise<SimulationOutput>) {
     super(0);
   }
@@ -38,6 +40,7 @@ class SpyAi extends MockWorldLineAi {
   }
   override async proposeChoices(input: Parameters<WorldLineAi["proposeChoices"]>[0]) {
     this.calls.proposeChoices++;
+    this.choiceInputs.push(input);
     return super.proposeChoices(input);
   }
 }
@@ -380,5 +383,112 @@ describe("runTurn", () => {
     expect(state.turn).toBe(30);
     expect(ai.calls.proposeEvents).toBeGreaterThan(0);
     expect(ai.eventInputs.some((e) => e.seed.characterIds.some((id) => registered.has(id)))).toBe(true);
+  });
+});
+
+describe("runTurn（世界が行動に反応する）", () => {
+  /** 目立つ行動の選択肢（能力を大胆に使う。相手なし） */
+  const loud: Choice = {
+    id: "c-loud",
+    label: "能力で大胆にいたずらする",
+    kind: "unexpected",
+    intent: { kind: "use_ability", targetCharacterId: null, factId: null, approach: "bold", summary: "能力で大胆にいたずらする" },
+  };
+  /** 決まった値を返す乱数（0.5：反応のタネになるが噂にはならない／0.1：噂になる） */
+  const constant = (v: number) => () => v;
+  const actionId = `action-t${sampleState().turn + 1}`;
+
+  it("反応の候補が別の原因IDを返しても、保存される出来事の原因は今のターンの行動IDだけ", async () => {
+    const ai = new SpyAi(oneEvent({ category: "protagonist", causeEventIds: ["ev-1"] }));
+    const { result } = await run(input({ ai, choices: [loud], action: { type: "choice", choiceId: "c-loud" }, worldEvent: "always", rng: constant(0.5) }));
+    expect(ai.eventInputs[0].seed.reactsToAction).toBe(true);
+    const saved = result.state.eventHistory.find((e) => e.id === "ev-world");
+    expect(saved?.causeEventIds).toEqual([actionId]);
+  });
+
+  it("反応の候補が原因を空で返しても、原因は今のターンの行動IDになる", async () => {
+    const ai = new SpyAi(oneEvent({ category: "protagonist", causeEventIds: [] }));
+    const { result } = await run(input({ ai, choices: [loud], action: { type: "choice", choiceId: "c-loud" }, worldEvent: "always", rng: constant(0.5) }));
+    expect(result.state.eventHistory.find((e) => e.id === "ev-world")?.causeEventIds).toEqual([actionId]);
+  });
+
+  it("1週間進めたターン：反応の出来事は行動の6時間後に保存され、決断待ちが無ければターンの終わりは1週間後のまま", async () => {
+    const start = stateWithPeople();
+    const ai = new SpyAi(oneEvent({ category: "protagonist" }));
+    const { result } = await run(
+      input({ ai, state: start, choices: [loud], action: { type: "choice", choiceId: "c-loud" }, timeSkip: "week", worldEvent: "always", rng: constant(0.5) }),
+    );
+    const saved = result.state.eventHistory.find((e) => e.id === "ev-world");
+    expect(daysBetween(start.currentDate, saved!.at)).toBeCloseTo(0.25);
+    expect(ai.eventInputs[0].at).toBe(saved!.at);
+    expect(result.elapsedDays).toBe(7);
+    expect(daysBetween(start.currentDate, result.state.currentDate)).toBeCloseTo(7);
+  });
+
+  it("主人公のいない場面で生まれた事実は、knownByProtagonist: true でも主人公は知らないものとして保存し、選択肢に知っている事実として渡さない", async () => {
+    const ai = new SpyAi(
+      oneEvent({
+        category: "protagonist",
+        title: "ふたりの噂話",
+        description: "タクとミナが、あなたの話をしていた",
+        effects: [{ type: "add_fact", fact: { id: "fact-rumor", content: "あなたが怪しいという噂" }, knownByProtagonist: true, characterIds: [] }],
+      }),
+    );
+    const { result } = await run(input({ ai, choices: [loud], action: { type: "choice", choiceId: "c-loud" }, worldEvent: "always", rng: constant(0.1) }));
+    expect(ai.eventInputs[0].seed.withoutProtagonist).toBe(true);
+    expect(result.state.facts.find((f) => f.id === "fact-rumor")?.knownByProtagonist).toBe(false);
+    const given = ai.choiceInputs[0];
+    expect(given.state.facts.find((f) => f.id === "fact-rumor")?.knownByProtagonist).toBe(false);
+    expect(given.unknownToProtagonist).toEqual({ title: "ふたりの噂話", summary: "タクとミナが、あなたの話をしていた" });
+  });
+
+  it("主人公のいる場面・出来事が無いターンでは、unknownToProtagonist は null", async () => {
+    const withEvent = new SpyAi(oneEvent({ category: "protagonist" }));
+    await run(input({ ai: withEvent, choices: [loud], action: { type: "choice", choiceId: "c-loud" }, worldEvent: "always", rng: constant(0.5) }));
+    expect(withEvent.choiceInputs[0].unknownToProtagonist).toBeNull();
+    const none = new SpyAi();
+    await run(input({ ai: none }));
+    expect(none.choiceInputs[0].unknownToProtagonist).toBeNull();
+  });
+
+  it("previousChoiceLabels に、前のターンの選択肢のラベルを最大3件（選ばれなかったものも）渡す", async () => {
+    const four: Choice[] = [
+      choices[0],
+      { ...choices[0], id: "c-2", label: "図書館で暖かく過ごす" },
+      { ...choices[0], id: "c-3", label: "カフェの裏口を探る" },
+      { ...choices[0], id: "c-4", label: "4件目" },
+    ];
+    const ai = new SpyAi();
+    await run(input({ ai, choices: four }));
+    expect(ai.choiceInputs[0].previousChoiceLabels).toEqual(["友人Aと話す", "図書館で暖かく過ごす", "カフェの裏口を探る"]);
+  });
+
+  it("反応のタネで選択肢を選んだときは、要約が抽象的でも、選んだラベルが出来事のプロンプトに届く（成否は level のまま）", async () => {
+    const vague: Choice = {
+      ...loud,
+      label: "教室の時計を止めて、黒板の文字を消してみせる",
+      intent: { ...loud.intent, summary: "能力を使う" },
+    };
+    const ai = new SpyAi(oneEvent({ category: "protagonist" }));
+    await run(input({ ai, choices: [vague], action: { type: "choice", choiceId: "c-loud" }, worldEvent: "always", rng: constant(0.5) }));
+    expect(ai.eventInputs[0].seed.reactsToAction).toBe(true);
+    expect(ai.eventInputs[0].action.choiceLabel).toBe("教室の時計を止めて、黒板の文字を消してみせる");
+    const world = JSON.parse(buildWorldEventPrompt(ai.eventInputs[0]).user.split("\n")[1]) as {
+      thisTurnAction: { summary: string; choiceLabel: string | null; level: string };
+    };
+    expect(world.thisTurnAction.choiceLabel).toBe("教室の時計を止めて、黒板の文字を消してみせる");
+    expect(world.thisTurnAction.summary).toBe("能力を使う");
+    expect(world.thisTurnAction.level).toBe(ai.eventInputs[0].action.level);
+  });
+
+  it("反応ではないタネや自由入力の行動では、ラベルを出来事のプロンプトに渡さない", async () => {
+    const quiet = new SpyAi(oneEvent({ category: "relationship" }));
+    // 目立たない行動（talk・normal）のあとのタネは反応にならない
+    await run(input({ ai: quiet, worldEvent: "always", rng: constant(0.5) }));
+    expect(quiet.eventInputs[0].seed.reactsToAction).toBe(false);
+    expect(quiet.eventInputs[0].action.choiceLabel).toBeNull();
+    const free = new SpyAi(oneEvent({ category: "protagonist" }));
+    await run(input({ ai: free, action: { type: "free_text", text: "教室で時間を止めて大胆にいたずらする" }, worldEvent: "always", rng: constant(0.5) }));
+    expect(free.eventInputs[0].action.choiceLabel).toBeNull();
   });
 });

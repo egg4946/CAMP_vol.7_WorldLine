@@ -35,8 +35,24 @@ export type ProposeEventsInput = {
   seed: WorldEventSeed;
   /** 出来事が起きた日（ISO 8601） */
   at: string;
-  /** このターンの行動と結果（行動の記録のID） */
-  action: { intent: ActionIntent; level: OutcomeLevel; eventId: string };
+  /**
+   * このターンの行動と結果（行動の記録のID）。
+   * choiceLabel は、反応のタネで選択肢を選んだときだけ、そのラベル（intent.summary は抽象的なことがあるので、何をしたかの具体的な中身として添える）。
+   * それ以外は null。成否は level が正
+   */
+  action: { intent: ActionIntent; level: OutcomeLevel; eventId: string; choiceLabel?: string | null };
+  signal?: AbortSignal;
+};
+
+/** 次の選択肢を作る入力（設計書 2026-12-17 A-3・A-4） */
+export type ProposeChoicesInput = {
+  persona: UserPersona;
+  state: WorldState;
+  narrative: string;
+  /** 前のターンに出した選択肢のラベル（最大3件。選ばれなかったものも）。同じ案を繰り返さないために使う */
+  previousChoiceLabels: string[];
+  /** このターンの出来事が主人公のいない場面なら、そのタイトルと要約（主人公は知らない）。それ以外は null */
+  unknownToProtagonist: { title: string; summary: string } | null;
   signal?: AbortSignal;
 };
 
@@ -103,5 +119,5 @@ export interface WorldLineAi {
    * 描写のあとに、次の行動の選択肢を作る（自分らしい選択と意外な選択を混ぜる）。各選択肢に行動の形を付ける。
    * state.pendingDecision があれば、それに答える選択肢にする
    */
-  proposeChoices(input: { persona: UserPersona; state: WorldState; narrative: string; signal?: AbortSignal }): Promise<ChoicesOutput>;
+  proposeChoices(input: ProposeChoicesInput): Promise<ChoicesOutput>;
 }

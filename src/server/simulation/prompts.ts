@@ -4,14 +4,14 @@
  * システム部分は状態によらず同じにする（キャッシュに乗せるため）。
  * 本人が否定した人物像（status: "rejected"）は、どのプロンプトにも入れない。
  */
-import { STAT_LABELS } from "@/lib/copy";
 import { RELATION_LABELS } from "@/lib/engine/relations";
 import { charactersFromPeople } from "@/lib/engine/relations";
 import type { Character, EventRecord, OutcomeLevel, Stat, UserPersona, WorldRule, WorldState } from "@/lib/engine/schema";
 import { describeElapsed } from "@/lib/engine/time";
+import { referencedCharacterIds } from "@/lib/engine/validate";
 import { describeGameTime } from "@/lib/pixel/game-date";
 import type { Prompt } from "@/server/ai/gateway";
-import type { NarrateTurnInput, ProposeEventsInput } from "@/server/ai/port";
+import type { NarrateTurnInput, ProposeChoicesInput, ProposeEventsInput } from "@/server/ai/port";
 
 /** 直近何件のイベントをプロンプトに含めるか */
 const RECENT_EVENTS = 4;
@@ -19,6 +19,10 @@ const RECENT_EVENTS = 4;
 const NARRATION_RECENT_EVENTS = 3;
 /** 人物の記憶・関係の最近の変化を何件まで含めるか（プレイ中に増え続けるため） */
 const RECENT_NOTES = 3;
+/** 描写に渡す、行動にも出来事にも関わらない身近な人の数 */
+const NEARBY_PEOPLE = 2;
+/** 選択肢に渡す、主人公の最近の行動の数 */
+const RECENT_ACTIONS = 3;
 
 const LEVEL_LABELS: Record<OutcomeLevel, string> = { success: "成功", partial: "一部成功", failure: "失敗" };
 
@@ -75,6 +79,7 @@ const WORLD_EVENT_SYSTEM = `あなたは「WorldLine」の世界シミュレー�
 - カテゴリは seed.category、人物は characters（タネの人物）だけ。seed.thread があれば、それを進めるか解決する
 - seed.withoutProtagonist が true なら、主人公のいない登場人物どうしの場面にする（主人公はまだ知らない）
 - thisTurnAction（主人公の行動と結果）を受けてよい。原因にした出来事のIDは causeEventIds に書く
+- seed.reactsToAction が true なら、thisTurnAction のあと（currentDate の時点）に、人や世界がどう気づき・反応したかを書く（目撃・噂・疑い・ニュース など）。行動の場面そのものは書き直さない。成否（level）と矛盾させない。characters が空なら、架空の目撃者を作らず、その行動から自然に残る痕跡（物の位置・記録・ニュース など）で描く。thisTurnAction.choiceLabel があれば、それが主人公のしようとした具体的な行動（成否は level が正。label のとおりに成し遂げたことにしない）
 - 結末や最終的な成否を決めず、次の一歩として自然に起こることだけ。世界の法則（rules）を守る
 - 人物は自分の目的（goals）と知っている事実（knownFactIds）で動く。知らない事実を前提にするなら requiredKnowledge に書く
 - 人物像（personaFacts）が関係するなら relatedPersonaFactIds にIDを書く
@@ -99,6 +104,7 @@ export function buildWorldEventPrompt(input: Omit<ProposeEventsInput, "signal">)
       withoutProtagonist: seed.withoutProtagonist,
       thread: thread ? { id: thread.id, description: thread.description } : null,
       causeEventIds: seed.causeEventIds,
+      reactsToAction: seed.reactsToAction ?? false,
     },
     characters: characters.map((c) => ({
       ...c,
@@ -108,7 +114,14 @@ export function buildWorldEventPrompt(input: Omit<ProposeEventsInput, "signal">)
     })),
     bonds: state.bonds.filter((b) => seedIds.has(b.characterIds[0]) && seedIds.has(b.characterIds[1])),
     facts: state.facts,
-    thisTurnAction: { eventId: action.eventId, summary: action.intent.summary, kind: action.intent.kind, level: action.level },
+    thisTurnAction: {
+      eventId: action.eventId,
+      summary: action.intent.summary,
+      choiceLabel: action.choiceLabel ?? null,
+      kind: action.intent.kind,
+      approach: action.intent.approach,
+      level: action.level,
+    },
     recentEvents: state.eventHistory.slice(-RECENT_EVENTS).map(({ id, title, summary }) => ({ id, title, summary })),
   });
   return { system: WORLD_EVENT_SYSTEM, user: `# 現在の世界とタネ\n${user}\n\nタネに沿った出来事を1件、JSONで出力してください。` };
@@ -122,28 +135,44 @@ function relationLabel(c: Character, persona: UserPersona): string | null {
 
 // ───────── 描写（narrateTurn） ─────────
 
-const NARRATION_SYSTEM = `あなたは「WorldLine」の語り手。プログラムが確定した1ターンを、主人公を「あなた」とする二人称の物語にする。
-- 順に描く：行動とその結果（action.level のとおり。書き換えない）→ 時間の経過（elapsed）→ 世界の出来事（worldEvent があれば）
-- 時間の経過は elapsed の言葉のまま書く。日数や時間を計算し直さない
-- 日時：行動の場面は time.action、世界の出来事の場面は worldEvent.time、このターンが終わった時点は time.end。季節や時間帯は、その場面の日時に合わせ、別の場面の日時を当てはめない。日付どうしで経過を計算しない
-- 新しい出来事や設定を足さない
+const NARRATION_SYSTEM = `あなたは「WorldLine」の語り手。プログラムが確定した1ターンを、主人公を「あなた」とする二人称の物語の場面にする。報告書や要約にしない。
+- 場面は確定した日時の順に描く：行動とその結果（time.action。action.level のとおり。書き換えない）→ 世界の出来事（worldEvent があれば worldEvent.time）→ 残りの時間 → このターンの終わり（time.end）
+- elapsed はこのターン全体の経過（出来事までの時間ではない）。elapsed の言葉のまま書き、日数や時間を計算し直さない。世界の出来事を、elapsed が過ぎたあとのことのように描かない
+- 行動と世界の出来事の日時が違えば、別の場面として描き、間に時間がたったことが分かるようにする
+- 季節や時間帯は、その場面の日時に合わせ、別の場面の日時を当てはめない。日付どうしで経過を計算しない
+- 場所・音・手ざわり・表情など、具体的な場面で描く
+- 登場人物の台詞を「」で2回以上入れる（人物どうしのかけ合いでもよい）。話し方は role・relationship に合わせる。話し相手がいなければ、あなたの独り言でよい
+- 主人公の行動に、その場の人がどう反応したか（驚く・笑う・怪しむ など）を描く
+- nearbyPeople は、このターンの行動にも出来事にも関わらない身近な人。出すなら、その場の会話だけにする
+- 新しい出来事や設定を足さない。台詞や締めでも、秘密を知る・約束する・後で通報する のような後に効く展開は、確定した出来事（action・worldEvent）に無い限り書かない
 - worldEvent.withoutProtagonist が true なら、主人公のいない場面として描く（主人公はまだ知らない）
 - recentEvents はこれまでに起きたこと（古い順）。もう一度起きたように描き直さない
 - recentEvents の kind が action のものは主人公がした行動。levelLabel（成否）のとおりに扱い、失敗した行動を成し遂げたことにしない
 - recentEvents の kind が world_event のものは、主人公が知っているか分からない。それを根拠に、主人公が思い出す・知っている描写にしない
 - premise の出来事は導入ですでに描いた。それが起きた瞬間を描き直さない
 - 能力は protagonist.abilities の呼び方のまま書く（言い換えない）
-- statChanges・trustChanges は、このターン全体（行動・時間の経過・出来事）での増減の向き。すべてを行動の結果として語らず、数字でなく様子で表す
+- protagonistCues（あなたの様子）・attitudeCues（人のあなたへの態度）は、このターン全体（行動・時間の経過・出来事）で変わったことの手がかり。すべてを行動の結果として語らない。言葉をそのまま写さず、表情・体調・しぐさ・周りの反応として場面に描く。数値やその増減は本文に書かない
 - 地の文は常体（だ・である）。主人公を指すときは必ず「あなた」（「私」「僕」にしない）。台詞の中の一人称や敬語は自由
-- 300〜450字。最後に次の行動を考えたくなる余白を残す（選択肢は書かない）
-- 日本語の地の文だけ（見出し・箇条書き・JSONなし）`;
+- 350〜500字（500字を超えない）。最後は登場人物のひとことか、気になる小さな引っかかりで終える。「次に何をすべきか考える」のような締めや選択肢は書かない
+- 日本語の地の文と台詞だけ（見出し・箇条書き・JSONなし）`;
 
 // 決断が無いターンにこの指示があると、AIが「見送ったことはない」と書いてしまうので、決断があるときだけ足す（キャッシュのため末尾に足す）
 const NARRATION_DECISION_RULE = `
 - respondedDecision は前のターンの決断の問い。行動がそれへの応答なら応答として、関係なければ「見送った」として描く`;
 
-function direction(change: number): string {
-  return change > 0 ? "上がった" : "下がった";
+/**
+ * 数値の変化を、場面で使える短い手がかりにする（数値の名前や「上がった・下がった」を渡すと、本文にそのまま書かれるため。2026-12-18 レビュー）
+ */
+const STAT_CUES: Record<Stat, { up: string; down: string }> = {
+  stamina: { up: "体が軽く、よく動ける", down: "体が重く、疲れが残っている" },
+  morale: { up: "気持ちが前向きになっている", down: "気分が沈みがち" },
+  reputation: { up: "周りの人の見る目が少し好意的", down: "周りの人の視線が少し冷たい" },
+  mastery: { up: "手つきが慣れてきた", down: "勘が鈍った感じがする" },
+};
+const ATTITUDE_CUES = { up: "あなたへの態度が少しやわらいだ", down: "あなたへの態度が少しよそよそしくなった" };
+
+function cueOf(cues: { up: string; down: string }, change: number): string {
+  return change > 0 ? cues.up : cues.down;
 }
 
 /** 描写に渡す履歴の1件。行動の記録（outcome あり）は成否つき、世界の出来事はタイトルと要約だけ（行動の記録のタイトルは要約と同じ） */
@@ -157,7 +186,8 @@ export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): P
   const { persona, before, after, action, worldEvent, worldEventScene, elapsedDays, choiceTaken, respondedDecision } = input;
   const involved = new Set<string>([
     ...(action.intent.targetCharacterId ? [action.intent.targetCharacterId] : []),
-    ...(worldEvent?.involvedCharacterIds ?? []),
+    // 出来事に関わる人は、involvedCharacterIds だけでなく効果の対象（信頼の変化など）も含める（候補の検証と同じ集め方）
+    ...(worldEvent ? referencedCharacterIds(worldEvent) : []),
   ]);
   const beforeTrust = new Map(before.characters.map((c) => [c.id, c.trust]));
   // 打ち明けた事実は、打ち明けが成功した（エンジンが reveal_fact を適用した）ときだけ渡す。一部成功・失敗では相手に伝わっていない
@@ -169,6 +199,12 @@ export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): P
     persona: personaForPrompt(persona),
     protagonist: { occupation: after.protagonist.occupation, abilities: after.protagonist.abilities, currentGoals: after.protagonist.currentGoals },
     characters: after.characters.filter((c) => involved.has(c.id)).map(publicCharacter),
+    // 行動にも出来事にも関わらない身近な人（信頼の高い順に最大2人）。その場の会話だけに使わせる（設計書 2026-12-17 A-3）
+    nearbyPeople: after.characters
+      .filter((c) => c.registeredPersonId !== null && !involved.has(c.id))
+      .sort((a, b) => b.trust - a.trust)
+      .slice(0, NEARBY_PEOPLE)
+      .map(publicCharacter),
     choiceTaken: choiceTaken.type === "choice" ? choiceTaken.label : choiceTaken.text,
     action: {
       summary: action.intent.summary,
@@ -184,16 +220,16 @@ export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): P
     // 日時は言葉で、どの場面の日時かを分けて渡す（ISO の日時を渡すと、AIが日付どうしで経過を計算し直すため）。
     // 世界の出来事の日時は worldEvent.time（決断の無い出来事のあとも時間は進むので、ターンの終わりとは違う）
     time: { action: describeGameTime(before.currentDate), end: describeGameTime(after.currentDate) },
-    // 数値は増減の向きだけ。変化が0の項目は渡さない（渡すと「〜への影響はまだない」と書かれるため）
-    statChanges: (Object.keys(after.protagonist.stats) as Stat[])
-      .map((stat) => ({ name: STAT_LABELS[stat], change: after.protagonist.stats[stat] - before.protagonist.stats[stat] }))
+    // 数値の変化は、場面で使える短い手がかりだけ（数値の名前と増減の語は渡さない）。変化が0の項目は渡さない（渡すと「〜への影響はまだない」と書かれるため）
+    protagonistCues: (Object.keys(after.protagonist.stats) as Stat[])
+      .map((stat) => ({ stat, change: after.protagonist.stats[stat] - before.protagonist.stats[stat] }))
       .filter((c) => c.change !== 0)
-      .map(({ name, change }) => ({ name, direction: direction(change) })),
-    trustChanges: after.characters
+      .map(({ stat, change }) => cueOf(STAT_CUES[stat], change)),
+    attitudeCues: after.characters
       .filter((c) => involved.has(c.id))
       .map((c) => ({ name: c.name, change: c.trust - (beforeTrust.get(c.id) ?? c.trust) }))
       .filter((c) => c.change !== 0)
-      .map(({ name, change }) => ({ name, direction: direction(change) })),
+      .map(({ name, change }) => ({ name, cue: cueOf(ATTITUDE_CUES, change) })),
     // これまでの出来事は、ターン前の履歴の公開済みの文だけ（after には今回の行動・出来事が混ざる）。
     // 行動は成否つきで渡す（行動の記録の文は成否に関わらず行動の要約なので、成否が無いと失敗した行動も起きたことになる）
     recentEvents: before.eventHistory.slice(-NARRATION_RECENT_EVENTS).map(narrationHistoryEntry),
@@ -214,17 +250,24 @@ export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): P
 
 // ───────── 選択肢（proposeChoices） ─────────
 
-const CHOICES_SYSTEM = `あなたは「WorldLine」の選択肢の作り手。描写（narrative）のあと、主人公が次に取る行動の選択肢を3件作る。
+const CHOICES_SYSTEM = `あなたは「WorldLine」の選択肢の作り手。描写（narrative）のあと、主人公が次に取る行動の選択肢を3件作る。プレイヤーが思わず選びたくなる案にする。
 ${ACTION_KINDS}
+- pendingDecision があれば、すべての選択肢をその問いへの答えにする（応じる・断る・別の形で応える など）。この規則を、下の作り方より優先する
 - persona_aligned（人物像に沿う）と unexpected（普段しないが、ありえる）を両方混ぜる
+- label は具体的に（誰に・どこで・何を）、25字以内を目安に。結果は書かない
+- 3件のうち1件は「やらかし」：大胆・少し危ない・笑える行動（approach は bold）
+- 1件は描写の最後の引っかかりに応える（主人公が知り得ることだけ）。1件は persona.interests を活かす（自然に結べるときだけ）
+- recentActions（主人公の最近の行動）・previousChoiceLabels（前に出した選択肢）と同じ場所・同じ行動の案は、言い換えても出さない
+- unknownToProtagonist は主人公のいない場面で起きたこと（主人公は知らない）。それを知っている前提の選択肢にしない
 - 各選択肢に行動の形（intent）を付ける。相手は characters、事実は knownFacts のIDだけ（無ければ null）
 - reveal は相手と、knownFacts の事実の ID の両方が必須。どちらかが無いなら reveal の選択肢にしない
-- pendingDecision があれば、すべての選択肢をその問いへの答えにする（応じる・断る・別の形で応える など）
-- label は主人公の行動を短く（結果は書かない）。id は英数字で重複させない
+- id は英数字で重複させない
 - 日本語`;
 
-export function buildChoicesPrompt(input: { state: WorldState; persona: UserPersona; narrative: string }): Prompt {
-  const { state, persona, narrative } = input;
+export function buildChoicesPrompt(
+  input: Pick<ProposeChoicesInput, "state" | "persona" | "narrative"> & Partial<Pick<ProposeChoicesInput, "previousChoiceLabels" | "unknownToProtagonist">>,
+): Prompt {
+  const { state, persona, narrative, previousChoiceLabels = [], unknownToProtagonist = null } = input;
   const user = JSON.stringify({
     premise: state.premise,
     rules: state.rules.map((r) => r.description),
@@ -238,6 +281,13 @@ export function buildChoicesPrompt(input: { state: WorldState; persona: UserPers
     characters: state.characters.map(({ id, name, role, trust }) => ({ id, name, role, trust })),
     knownFacts: knownFacts(state),
     pendingDecision: state.pendingDecision ? { question: state.pendingDecision.question } : null,
+    // 同じ案の繰り返しを避けるため、主人公の最近の行動（要約だけ）と前のターンの選択肢を渡す（設計書 2026-12-17 A-4）
+    recentActions: state.eventHistory
+      .filter((e) => e.outcome !== null)
+      .slice(-RECENT_ACTIONS)
+      .map((e) => e.summary),
+    previousChoiceLabels,
+    unknownToProtagonist,
     narrative,
   });
   return { system: CHOICES_SYSTEM, user: `# 今の状況\n${user}\n\n次の行動の選択肢をJSONで出力してください。` };

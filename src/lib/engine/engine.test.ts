@@ -572,6 +572,35 @@ describe("主人公のいないタネ（withoutProtagonist）", () => {
     expect(schema.safeParse({ candidates: [{ ...base, requiresPlayerDecision: false, decisionQuestion: null }] }).success).toBe(true);
     expect(schema.safeParse({ candidates: [{ ...base, requiresPlayerDecision: true, decisionQuestion: "話す？" }] }).success).toBe(false);
   });
+  // 主人公が聞いていない噂を「噂を打ち消す」のような目標にすると、目標から画面と選択肢に漏れる（設計書 2026-12-17）
+  it("主人公の目標を変える効果（add_goal・remove_goal）は OUT_OF_SEED。主人公のいるタネなら使える", () => {
+    const seed = { category: "relationship" as const, characterIds: ["npc-a", "npc-prof"], threadId: null, causeEventIds: [], withoutProtagonist: true };
+    const s = sampleState();
+    s.protagonist.currentGoals = ["能力の正体を知る"];
+    const base = candidate({ id: "ev-3", category: "relationship", involvedCharacterIds: ["npc-a", "npc-prof"], requiresPlayerDecision: false, decisionQuestion: null });
+    const codes = (c: ReturnType<typeof candidate>, withoutProtagonist = true) =>
+      validateCandidate(s, samplePersona(), c, { seed: { ...seed, withoutProtagonist } }).map((i) => i.code);
+    const addGoal = { ...base, effects: [{ type: "add_goal" as const, goal: "噂を打ち消す" }] };
+    const removeGoal = { ...base, effects: [{ type: "remove_goal" as const, goal: "能力の正体を知る" }] };
+    expect(codes(addGoal)).toEqual(["OUT_OF_SEED"]);
+    expect(codes(removeGoal)).toEqual(["OUT_OF_SEED"]);
+    expect(codes(addGoal, false)).toEqual([]);
+    expect(codes(removeGoal, false)).toEqual([]);
+  });
+  it("生成のスキーマも、主人公の目標を変える効果を出させない", async () => {
+    const { buildSimulationOutputSchema } = await import("./simulation-schema");
+    const seed = { category: "relationship" as const, characterIds: ["npc-a", "npc-prof"], threadId: null, causeEventIds: [], withoutProtagonist: true };
+    const s = sampleState();
+    s.protagonist.currentGoals = ["能力の正体を知る"];
+    const base = candidate({ id: "ev-3", category: "relationship", involvedCharacterIds: ["npc-a", "npc-prof"], requiresPlayerDecision: false, decisionQuestion: null });
+    const parses = (effects: unknown[], withoutProtagonist = true) =>
+      buildSimulationOutputSchema(s, samplePersona(), { seed: { ...seed, withoutProtagonist } }).safeParse({ candidates: [{ ...base, effects }] }).success;
+    expect(parses([{ type: "add_goal", goal: "噂を打ち消す" }])).toBe(false);
+    expect(parses([{ type: "remove_goal", goal: "能力の正体を知る" }])).toBe(false);
+    expect(parses([{ type: "change_bond", characterIds: ["npc-a", "npc-prof"], delta: 3 }])).toBe(true);
+    expect(parses([{ type: "add_goal", goal: "噂を打ち消す" }], false)).toBe(true);
+    expect(parses([{ type: "remove_goal", goal: "能力の正体を知る" }], false)).toBe(true);
+  });
 });
 
 describe("スキーマの大きさ（長いゲームでも増えすぎない）", () => {

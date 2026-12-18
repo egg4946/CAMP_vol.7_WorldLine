@@ -191,7 +191,7 @@ export function validateCandidate(
 }
 
 /** 候補の中で参照している人物のID（関わる人物・知識の条件・効果の対象） */
-function referencedCharacterIds(candidate: EventCandidate): string[] {
+export function referencedCharacterIds(candidate: EventCandidate): string[] {
   const ids = [...candidate.involvedCharacterIds, ...candidate.requiredKnowledge.map((r) => r.characterId)];
   for (const effect of candidate.effects) {
     switch (effect.type) {
@@ -229,6 +229,9 @@ function seedIssues(seed: WorldEventSeed, candidate: EventCandidate): Validation
   for (const effect of candidate.effects) {
     if (effect.type === "resolve_thread" && effect.threadId !== seed.threadId) {
       issues.push({ code: "OUT_OF_SEED", message: `伏線 ${effect.threadId} はタネの伏線ではない` });
+    }
+    if (seed.withoutProtagonist && (effect.type === "add_goal" || effect.type === "remove_goal")) {
+      issues.push({ code: "OUT_OF_SEED", message: "主人公のいない場面なのに、主人公の目標を変えている" });
     }
   }
   return issues;
