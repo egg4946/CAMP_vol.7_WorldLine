@@ -1,19 +1,24 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useConsent } from "@/components/consent/consent-provider";
 import { Button } from "@/components/ui/button";
 import { Premise } from "@/contracts/schemas";
-import { PREMISE_EXAMPLES, PRIVACY_NOTICE } from "@/lib/copy";
+import { PREMISE_EXAMPLES, PREMISE_SHOWN_COUNT, PRIVACY_NOTICE } from "@/lib/copy";
+import { createPremiseDeck } from "@/lib/premise/pick";
 import { cn } from "@/lib/utils";
 import { FieldError, fieldClass } from "./form-bits";
 
-/** 「もしも」の候補カード6枚と自由入力（設計書 5.1）。カードは同意なしで選べ、自由入力は開く前に同意を求める */
+const deck = createPremiseDeck(PREMISE_EXAMPLES, PREMISE_SHOWN_COUNT);
+
+/** 「もしも」の候補カード6枚（開くたびに候補からランダムに選ぶ）と自由入力（設計書 5.1）。カードは同意なしで選べ、自由入力は開く前に同意を求める */
 export function PremisePicker({ title, hint, onChoose }: { title: string; hint?: string; onChoose: (premise: string) => void }) {
   const { ensureConsent } = useConsent();
   const [writing, setWriting] = useState(false);
   const [draft, setDraft] = useState("");
   const [draftError, setDraftError] = useState<string | undefined>();
+  // 事前レンダリングとブラウザの最初の描画は先頭の6つでそろえ（食い違いを出さない）、開いたあとに選び直す
+  const shown = useSyncExternalStore(deck.subscribe, deck.current, deck.initial);
 
   const openWriting = async () => {
     if (await ensureConsent()) setWriting(true);
@@ -32,7 +37,7 @@ export function PremisePicker({ title, hint, onChoose }: { title: string; hint?:
         {hint && <p className="text-sm text-accent">{hint}</p>}
       </div>
       <ol className="grid gap-3 sm:grid-cols-2">
-        {PREMISE_EXAMPLES.map((premise, i) => (
+        {shown.map((premise, i) => (
           <li key={premise}>
             <button
               type="button"
