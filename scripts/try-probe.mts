@@ -42,9 +42,17 @@ function report(label: string, result: MeteredResult<string>) {
   }
   const cost = `費用 ${result.yen2026.toFixed(3)}円（1月以降の単価なら ${result.yen2027.toFixed(3)}円）${result.unknownCalls ? ` / 使用量が不明な呼び出し ${result.unknownCalls}件` : ""}`;
   const first = result.firstValid === null ? "" : ` / 1回目で検証を通過: ${result.firstValid ? "はい" : "いいえ"}`;
-  if (result.status === "error") console.log(`× ${label}: 失敗（${describeError(result.error)}）/ 呼び出し ${result.calls}回${first} / ${cost}`);
-  else console.log(`○ ${label}: ${result.value} / 呼び出し ${result.calls}回${first} / ${cost}`);
-  return result.status === "ok";
+  if (result.status === "error") {
+    console.log(`× ${label}: 失敗（${describeError(result.error)}）/ 呼び出し ${result.calls}回${first} / ${cost}`);
+    return false;
+  }
+  // 使用量が届かないと費用を数えられない（予算の記録が確保した額のままになる）ので、処理が通っても失敗にする
+  if (result.calls === 0 || result.unknownCalls > 0) {
+    console.log(`× ${label}: 処理は通ったが、使用量が届かなかった（${result.value} / 呼び出し ${result.calls}回 / ${cost}）`);
+    return false;
+  }
+  console.log(`○ ${label}: ${result.value} / 呼び出し ${result.calls}回${first} / 使用量を受け取った / ${cost}`);
+  return true;
 }
 
 // 1. 状態確認
@@ -77,7 +85,7 @@ const streamOk = report(
     for await (const part of getAiGateway(provider).streamText({ system: "日本語で短く答える。", user: "夕方の駅のホームを、2文で描写してください。" })) {
       chars += part.length;
     }
-    return `本文 ${chars}字・終了理由と使用量を受け取った`;
+    return `本文 ${chars}字`;
   }),
 );
 
