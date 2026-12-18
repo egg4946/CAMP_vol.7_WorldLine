@@ -196,6 +196,11 @@ AI_STRUCTURED_MAX_TOKENS=4096
 
 `npm run build && npm run start` してから、別のターミナルで `npm run tunnel`。
 `npm run tunnel` は開発サーバー（`npm run dev`）を公開しないこと。
+公開している間は、この2つを動かしたままにする（PCがスリープすると止まる）。ビルドし直したら `start` も起動し直す（古いビルドのまま動き続ける）。
+
+公開できたかは、`https://egghifuazu.me/api/system/health` が `"llm":"READY"` を返すかで確かめる。
+
+VPSの外側（KAGOYAのセキュリティグループ）で、TCP **22・80・443** を許可しておく。80・443 が無いと Caddy が証明書を取れず、22 が無いとトンネルを張れない。編集するときに 22 を外さないこと（2026-12-19、80・443 を足したときに 22 が外れ、トンネルが切れた）。
 
 `.env`（ホスト）：
 
@@ -261,6 +266,9 @@ LM Studioでは `AI_STRUCTURED_STRICT` の既定が `false`（スキーマの記
 | `AI_BUSY` が続く | Groqの無料枠の上限。1分ほど待つ。2人で同じ組織を使っていないか |
 | `AI_UNAVAILABLE` でログに `HTTP 400` | Groqがスキーマを受け付けていない。`AI_STRUCTURED_STRICT=false` で回避し、ログの説明を共有する |
 | `tunnel` が「VPSの安全確認が済んでいない」で止まる | 正常な動作。[vps-setup.md](vps-setup.md) を終えてから `.env` を `TUNNEL_VPS_VERIFIED=yes` にする |
+| SSHが不意に切れたあと、`tunnel` が `remote port forwarding failed` で終了する | VPSに古い接続が残って3001番をふさいでいる。VPSで `ss -tlnp \| grep ':3001'` を見て、表示された `sshd` の pid を `kill` してから `npm run tunnel` |
+| `https://egghifuazu.me` がつながらない・証明書のエラー | セキュリティグループで 80・443 が許可されているか。VPSの `journalctl -u caddy` で証明書の取得に失敗していたら、許可したあと `systemctl restart caddy` ですぐ取り直させる |
+| `npm run start` が `EADDRINUSE`（3000番が使用中） | 前に起動した `next start` か `next dev` が残っている。止めてから起動する（`dev` を公開しないこと） |
 | `npm run db:up` が失敗 | Docker Desktopが起動しているか |
 | `npm test` で openapi.json のテストが落ちる | `npm run openapi` を実行してコミットする |
 | `npm test` が「TEST_DATABASE_URL が必要です」で落ちる | `.env` に `TEST_DATABASE_URL` を書き、`npm run db:test:prepare` を実行する（[テスト用のDB](#テスト用のdb)） |

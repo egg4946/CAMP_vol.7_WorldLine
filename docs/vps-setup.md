@@ -141,6 +141,7 @@ sshd -T -C user=root,host=x,addr=127.0.0.1 | grep -i -E '^(allowtcpforwarding|ga
 
    `inactive` なら、KAGOYAのコントロールパネルのセキュリティグループか ufw で **22 / 80 / 443 以外を閉じる**。
    ufwを有効にする前に必ず `ufw allow 22/tcp` を入れること（忘れるとSSHで入れなくなる）。
+   セキュリティグループでも 22・80・443 は許可しておく（80・443 が無いと Caddy が証明書を取れない。編集のときに 22 を外さない）。
 
 すべてOKなら、ホストの `.env` に `TUNNEL_VPS_VERIFIED=yes` を書く。
 
