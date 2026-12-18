@@ -164,7 +164,7 @@ const NARRATION_SYSTEM = `あなたは「WorldLine」の語り手。プログラ
 - 主人公の行動に、その場の人がどう反応したか（驚く・笑う・怪しむ など）を描く
 - nearbyPeople は、このターンの行動にも出来事にも関わらない身近な人。出すなら、その場の会話だけにする
 - 新しい出来事や設定を足さない。台詞や締めでも、秘密を知る・約束する・後で通報する のような後に効く展開は、確定した出来事（action・worldEvent）に無い限り書かない
-- action.intent.targetCharacterId が null で、行動の相手が characters にいない人なら、確定した行動の自然な結果として、その人に初めて会う場面は描いてよい（新しい出来事や設定を足さない、の例外）
+- action.targetIsCharacter が false で、行動に相手がいる（知らない人に話しかける など）なら、確定した行動の自然な結果として、その人に初めて会う場面は描いてよい（新しい出来事や設定を足さない、の例外）
 - worldEvent.withoutProtagonist が true なら、主人公のいない場面として描く（主人公はまだ知らない）
 - worldEvent.withoutProtagonist が true なら、そのあとの残りの時間とターンの終わりは、あなたのいる場所に戻して描く（最後の段落は、あなたがどこにいるか分かる、あなたのいる場面にする）
 - action.kind が use_ability で action.ruleViolation が false のとき、level ごとに描く：success なら能力は思いどおりに働き、目的を果たす。partial なら能力は働くが一部だけ思いどおりで、目的を一部だけ果たす。failure なら能力は働くが、思わぬ形・代償・副作用で働き、目的は果たせない。partial・failure でも、能力が発動しなかった・使えなかった・送れなかったことにしない
@@ -273,6 +273,8 @@ export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): P
       level: action.outcome.level,
       levelLabel: LEVEL_LABELS[action.outcome.level],
       ruleViolation: action.ruleViolation ?? false,
+      // 行動の相手が登場人物か（false なら、相手がいても初めて会う人。設計書 2026-12-20 登場人物の顔ぶれの変化）
+      targetIsCharacter: action.intent.targetCharacterId !== null,
       revealedFact: revealed?.content ?? null,
     },
     ...(respondedDecision ? { respondedDecision: { question: respondedDecision.question } } : {}),
@@ -368,7 +370,8 @@ const CAST_CHANGE_SYSTEM = `あなたは「WorldLine」の登場人物の記録�
 - evidence は、その人とあなたが会っている本文の一節を、そのまま短く引用する（60字まで）。evidence には name の文字をそのまま含める（name の入らない台詞だけの引用にしない）
 - left：leavableCharacters のうち、もう物語に戻らない退場（引っ越し・転校・転職・関係を断つ など）が narrative か worldEvent にはっきり書かれた人だけ
 - 「帰っていった」「席を立った」のように、その場を離れただけの人は left に入れない
-- left の evidence は、その退場が書かれた一節を、そのまま短く引用する（60字まで）
+- left の evidence は、その人の退場が書かれた一節を、そのまま短く引用する（60字まで）。evidence にはその人の name の文字をそのまま含める
+- left に入れた人は、同じターンの joined に入れない
 - 日本語`;
 
 /** 顔ぶれの変化の判定。退場の候補だけを渡す。引用の照合と当てはめはプログラム（applyCastChanges）が行う */

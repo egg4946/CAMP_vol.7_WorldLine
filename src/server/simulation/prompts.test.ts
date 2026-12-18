@@ -658,6 +658,8 @@ describe("buildCastChangePrompt（顔ぶれの変化）", () => {
 
   it("退場は、もう物語に戻らない退場がはっきり書かれた人だけ（その場を離れただけの人は入れない）", () => {
     const { system } = castPrompt();
+    expect(system).toContain("left の evidence は、その人の退場が書かれた一節を、そのまま短く引用する（60字まで）。evidence にはその人の name の文字をそのまま含める");
+    expect(system).toContain("left に入れた人は、同じターンの joined に入れない");
     expect(system).toContain("もう物語に戻らない退場（引っ越し・転校・転職・関係を断つ など）が narrative か worldEvent にはっきり書かれた人だけ");
     expect(system).toContain("「帰っていった」「席を立った」のように、その場を離れただけの人は left に入れない");
   });
@@ -680,9 +682,16 @@ describe("buildCastChangePrompt（顔ぶれの変化）", () => {
 });
 
 describe("描写：行動の相手に初めて会う場面", () => {
-  it("相手が登場人物にいない行動では、確定した行動の自然な結果として初めて会う場面を描いてよい", () => {
+  it("相手が登場人物にいない行動では、確定した行動の自然な結果として初めて会う場面を描いてよい（相手が登場人物かを入力で明示する）", () => {
     expect(buildNarrationPrompt(narration()).system).toContain(
-      "action.intent.targetCharacterId が null で、行動の相手が characters にいない人なら、確定した行動の自然な結果として、その人に初めて会う場面は描いてよい（新しい出来事や設定を足さない、の例外）",
+      "action.targetIsCharacter が false で、行動に相手がいる（知らない人に話しかける など）なら、確定した行動の自然な結果として、その人に初めて会う場面は描いてよい（新しい出来事や設定を足さない、の例外）",
     );
+    const known = jsonOf(buildNarrationPrompt(narration()).user) as { action: { targetIsCharacter: boolean } };
+    expect(known.action.targetIsCharacter).toBe(true);
+    const base = narration();
+    const stranger = jsonOf(
+      buildNarrationPrompt({ ...base, action: { ...base.action, intent: { ...base.action.intent, kind: "other", targetCharacterId: null, summary: "隣の席の人に話しかける" } } }).user,
+    ) as { action: { targetIsCharacter: boolean } };
+    expect(stranger.action.targetIsCharacter).toBe(false);
   });
 });

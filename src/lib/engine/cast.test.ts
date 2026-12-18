@@ -91,10 +91,16 @@ describe("applyCastChanges：加入", () => {
 
 describe("applyCastChanges：退場", () => {
   it("引用が本文にあれば、AIの人物を外し、その人を含む親しさも外す（出来事の履歴は残す）", () => {
-    const next = apply({ left: [{ characterId: "npc-a", evidence: "来月、転校することになった" }] });
+    const next = apply({ left: [{ characterId: "npc-a", evidence: "友人Aは来月、転校することになった" }] });
     expect(next.characters.map((c) => c.id)).toEqual(["npc-prof"]);
     expect(next.bonds).toEqual([]);
     expect(next.eventHistory).toEqual(sampleState().eventHistory);
+  });
+
+  it("引用に対象者の名前が入っていなければ外さない（別人の退場を根拠にしない）", () => {
+    const next = apply({ left: [{ characterId: "npc-prof", evidence: "友人Aは来月、転校することになった" }] });
+    expect(next.characters.map((c) => c.id)).toEqual(["npc-a", "npc-prof"]);
+    expect(next.bonds).toHaveLength(1);
   });
 
   it("引用は世界の出来事の文にあってもよい", () => {
@@ -111,7 +117,7 @@ describe("applyCastChanges：退場", () => {
     s.characters.push(registered("p-1", "母"));
     const narrative = "母は遠くへ引っ越した。友人Aは来月、転校することになった。";
     const next = apply(
-      { left: [{ characterId: "p-1", evidence: "母は遠くへ引っ越した" }, { characterId: "npc-a", evidence: "来月、転校することになった" }] },
+      { left: [{ characterId: "p-1", evidence: "母は遠くへ引っ越した" }, { characterId: "npc-a", evidence: "友人Aは来月、転校することになった" }] },
       { state: s, narrative, protectedIds: ["npc-a"] },
     );
     expect(next.characters.map((c) => c.id)).toEqual(["npc-a", "npc-prof", "p-1"]);
@@ -119,19 +125,26 @@ describe("applyCastChanges：退場", () => {
 
   it("退場で空いた枠に、加入が入る", () => {
     const s = stateWith(MAX_CHARACTERS_TO_ADD);
-    const next = apply({ left: [{ characterId: "npc-a", evidence: "来月、転校することになった" }], joined: [joined()] }, { state: s });
+    const next = apply({ left: [{ characterId: "npc-a", evidence: "友人Aは来月、転校することになった" }], joined: [joined()] }, { state: s });
     expect(next.characters).toHaveLength(MAX_CHARACTERS_TO_ADD);
     expect(next.characters.some((c) => c.name === "黒田")).toBe(true);
     expect(next.characters.some((c) => c.id === "npc-a")).toBe(false);
   });
 
-  it("退場した人と同じ名前の人も、また会えば新しいIDで戻れる", () => {
-    const narrative = "友人Aは来月、転校することになった。\n\n駅で「久しぶり」と友人Aが手を振った。";
+  it("同じターンに退場した人は、そのターンには加え直さない", () => {
+    const narrative = "友人Aは来月、転校することになった。\n\n駅で「元気でな」と友人Aが手を振った。";
     const next = apply(
-      { left: [{ characterId: "npc-a", evidence: "来月、転校することになった" }], joined: [joined({ name: "友人A", evidence: "と友人Aが手を振った" })] },
+      { left: [{ characterId: "npc-a", evidence: "友人Aは来月、転校することになった" }], joined: [joined({ name: "友人A", evidence: "と友人Aが手を振った" })] },
       { narrative },
     );
-    expect(next.characters.find((c) => c.name === "友人A")?.id).toBe("n-t3-1");
+    expect(next.characters.map((c) => c.name)).toEqual(["先生"]);
+  });
+
+  it("退場した人と同じ名前の人も、後のターンにまた会えば新しいIDで戻れる", () => {
+    const left = apply({ left: [{ characterId: "npc-a", evidence: "友人Aは来月、転校することになった" }] });
+    const narrative = "駅で「久しぶり」と友人Aが手を振った。";
+    const next = applyCastChanges(left, { joined: [joined({ name: "友人A", evidence: "と友人Aが手を振った" })], left: [] }, { narrative, worldEventText: null, turn: 5, protectedIds: [] });
+    expect(next.characters.find((c) => c.name === "友人A")?.id).toBe("n-t5-1");
   });
 });
 
@@ -149,6 +162,18 @@ describe("退場の候補とスキーマ", () => {
     const none = buildCastChangeSchema([]);
     expect(none.safeParse({ joined: [], left: [] }).success).toBe(true);
     expect(none.safeParse({ joined: [], left: [{ characterId: "npc-a", evidence: "転校した" }] }).success).toBe(false);
+  });
+
+  it("件数と文字数の上限を、生成時の説明（description）にも書く（strict では maxItems などが送られないため）", () => {
+    const shape = buildCastChangeSchema(["npc-a"]).shape;
+    expect(shape.joined.description).toContain("0〜2人");
+    const person = shape.joined.element.shape;
+    expect(person.name.description).toContain("30字まで");
+    expect(person.role.description).toContain("50字まで");
+    expect(person.relationship.description).toContain("100字まで");
+    expect(person.goals.description).toContain("0〜2件、各100字まで");
+    expect(person.evidence.description).toContain("60字まで");
+    expect(shape.left.description).toContain("候補の人数まで");
   });
 
   it("加入は2人まで、引用は60字まで", () => {

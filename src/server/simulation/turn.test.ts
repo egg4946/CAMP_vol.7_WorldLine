@@ -396,6 +396,17 @@ describe("runTurn", () => {
     expect(ai.castInputs[0].leavableIds).toEqual(sampleState().characters.map((c) => c.id).filter((id) => !involved.includes(id)));
   });
 
+  it("決断が残るときは、出来事が人物IDを省いても、採用した出来事のタネの人物を退場の候補に入れない", async () => {
+    const ai = new SpyAi(async (i) => ({
+      candidates: [eventCandidate({ category: i.seed.category, involvedCharacterIds: [], requiresPlayerDecision: true, decisionQuestion: "秘密を打ち明ける？" })],
+    }));
+    const { result } = await run(input({ ai, state: sampleState(), worldEvent: "always" }));
+    expect(result.state.pendingDecision).not.toBeNull();
+    const seedIds = ai.eventInputs[0].seed.characterIds;
+    expect(seedIds.length).toBeGreaterThan(0);
+    for (const id of seedIds) expect(ai.castInputs[0].leavableIds).not.toContain(id);
+  });
+
   it("登録した人は退場の候補に入れない", async () => {
     const ai = new SpyAi();
     await run(input({ ai }));

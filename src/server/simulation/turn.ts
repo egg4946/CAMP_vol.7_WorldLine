@@ -106,6 +106,8 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
   let elapsedDays = days;
   let worldEvent: EventCandidate | null = null;
   let worldEventScene: { at: string; withoutProtagonist: boolean } | null = null;
+  /** 採用した世界の出来事のタネの人物（決断が残るとき、出来事が人物IDを省いても退場させないため） */
+  let worldEventSeedIds: string[] = [];
   const mode = input.worldEvent ?? "auto";
   const trigger =
     mode === "always" ||
@@ -143,6 +145,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
     } else {
       worldEvent = picked.candidate;
       worldEventScene = { at, withoutProtagonist: seed.withoutProtagonist };
+      worldEventSeedIds = seed.characterIds;
       state = appendEvent(applyEffects(atEvent, worldEvent.effects, worldEvent.id), {
         id: worldEvent.id,
         turn: start.turn + 1,
@@ -195,9 +198,9 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
     worldEvent && worldEventScene?.withoutProtagonist ? { title: worldEvent.title, summary: worldEvent.description } : null;
 
   // 9. 顔ぶれの変化（主人公が会った新しい人・物語から去った人）。AIは引用つきで答えるだけで、照合と当てはめはプログラムが行う。
-  // 保留中の決断を生んだ出来事の関係者は退場させない（次のターンの決断が壊れるため）。
+  // 保留中の決断を生んだ出来事の関係者（出来事が参照した人と、その出来事のタネの人物）は退場させない（次のターンの決断が壊れるため）。
   // 失敗（429・タイムアウト・中断）は「変化なし」にせず、ほかの呼び出しと同じくターンを失敗にする（設計書 2026-12-20 登場人物の顔ぶれの変化）
-  const protectedIds = state.pendingDecision && worldEvent ? referencedCharacterIds(worldEvent) : [];
+  const protectedIds = state.pendingDecision && worldEvent ? [...new Set([...referencedCharacterIds(worldEvent), ...worldEventSeedIds])] : [];
   const castChanges = await ai.detectCastChanges({
     state,
     narrative,
