@@ -3,14 +3,32 @@
  * 同意文と注意文は docs/product.md の文言をそのまま使う（変えない）。
  */
 import type { z } from "zod";
+import type { HealthResponse } from "@/contracts/schemas";
 import type { OutcomeLevel, PersonaFactCategory as PersonaFactCategorySchema, RelationKind, Stat, TimeSkip } from "@/lib/engine/schema";
 import type { TourStepId } from "@/lib/guide/tour";
 
 type PersonaFactCategory = z.infer<typeof PersonaFactCategorySchema>;
 
-/** 最初の入力の前に出す同意文（product.md） */
-export const CONSENT_TEXT =
-  "入力した内容は、物語を作るために外部のAIサービス（Groq、米国）で処理されます。AIサービス側には保存されません。";
+type AiProvider = z.infer<typeof HealthResponse>["aiProvider"];
+
+/**
+ * 最初の入力の前に出す同意文（product.md）。実際の送り先（AI_PROVIDER）ごとに、規約の事実だけを書く。
+ * 保存の扱いは 2026-12-19 に各社の規約で確認した（設計書 2026-12-19-cloud-llm-design.md の 5）。
+ * Gemini・OpenAI は課金したAPIキーで使う前提（無料枠のキーは入力が製品の改善に使われる）。
+ */
+const CONSENT_TEXTS: Record<AiProvider, string> = {
+  groq: "入力した内容は、物語を作るために外部のAIサービス（Groq、米国）で処理されます。AIサービス側には保存されません。",
+  gemini:
+    "入力した内容は、物語を作るために外部のAIサービス（Google の Gemini API）で処理されます。Google は不正利用の監視のため、入力と出力を最大55日間記録し、Google の拠点がある国で一時的に保存することがあります。AIの学習には使われません。",
+  openai:
+    "入力した内容は、物語を作るために外部のAIサービス（OpenAI の API）で処理されます。OpenAI は不正利用の監視のため、入力と出力を最大30日間保存します（法律で必要な場合はそれ以上）。AIの学習には使われません。",
+  lmstudio: "入力した内容は、物語を作るために、このPCの中のAI（LM Studio）で処理されます。外部には送りません。",
+  mock: "入力した内容は、このアプリの中だけで扱います（AIは使わず、決まった文章を返します）。",
+};
+
+export function consentText(provider: AiProvider): string {
+  return CONSENT_TEXTS[provider];
+}
 
 /** 入力欄の近くに出す注意文（product.md） */
 export const PRIVACY_NOTICE = "実名・住所・電話番号・他人を特定できる情報は書かないでください。";

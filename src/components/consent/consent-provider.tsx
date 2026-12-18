@@ -6,35 +6,44 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { localStore } from "@/lib/browser-storage";
 import { consentedCall, hasConsent, recordConsent } from "@/lib/consent";
-import { CONSENT_TEXT, PRIVACY_NOTICE } from "@/lib/copy";
+import { PRIVACY_NOTICE } from "@/lib/copy";
 
-type ConsentContextValue = { ensureConsent(): Promise<boolean> };
+type ConsentContextValue = {
+  ensureConsent(): Promise<boolean>;
+  /** 今の送り先の版に同意済みか（ダイアログは出さない。自動の送り直しの前に読み直す） */
+  hasCurrentConsent(): boolean;
+};
 
 const ConsentContext = createContext<ConsentContextValue | null>(null);
 
-/** 同意のダイアログを出す部品。layout.tsx の <body> の中に置く */
-export function ConsentProvider({ children }: { children: ReactNode }) {
+/**
+ * 同意のダイアログを出す部品。layout.tsx の <body> の中に置く。
+ * version と text は、サーバーが AI_PROVIDER から決めて渡す（送り先が変われば版も変わり、同意し直してもらう）
+ */
+export function ConsentProvider({ children, version, text }: { children: ReactNode; version: string; text: string }) {
   const [open, setOpen] = useState(false);
   const pending = useRef<((agreed: boolean) => void)[]>([]);
 
   const settle = useCallback((agreed: boolean) => {
-    if (agreed) recordConsent(localStore());
+    if (agreed) recordConsent(localStore(), version);
     const waiting = pending.current;
     pending.current = [];
     setOpen(false);
     for (const resolve of waiting) resolve(agreed);
-  }, []);
+  }, [version]);
 
   const ensureConsent = useCallback((): Promise<boolean> => {
-    if (hasConsent(localStore())) return Promise.resolve(true);
+    if (hasConsent(localStore(), version)) return Promise.resolve(true);
     return new Promise<boolean>((resolve) => {
       pending.current.push(resolve);
       setOpen(true);
     });
-  }, []);
+  }, [version]);
+
+  const hasCurrentConsent = useCallback(() => hasConsent(localStore(), version), [version]);
 
   return (
-    <ConsentContext.Provider value={{ ensureConsent }}>
+    <ConsentContext.Provider value={{ ensureConsent, hasCurrentConsent }}>
       {children}
       <Dialog
         open={open}
@@ -46,7 +55,7 @@ export function ConsentProvider({ children }: { children: ReactNode }) {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>はじめる前に</DialogTitle>
-            <DialogDescription>{CONSENT_TEXT}</DialogDescription>
+            <DialogDescription>{text}</DialogDescription>
             <p className="text-sm text-accent">{PRIVACY_NOTICE}</p>
           </DialogHeader>
           <DialogFooter>

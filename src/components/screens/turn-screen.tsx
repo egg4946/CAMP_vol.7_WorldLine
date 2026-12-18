@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { z } from "zod";
-import { useConsentedCall } from "@/components/consent/consent-provider";
+import { useConsent, useConsentedCall } from "@/components/consent/consent-provider";
 import { ErrorNotice } from "@/components/error-notice";
 import { LoadingScene } from "@/components/loading-scene";
 import { TourOverlay } from "@/components/guide/tour-overlay";
@@ -22,8 +22,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { ApiClientError } from "@/lib/api/client";
 import type { TimeSkip } from "@/lib/engine/schema";
 import { loadTimeSkip, saveTimeSkip } from "@/lib/turn/time-skip-choice";
-import { localStore, sessionStore } from "@/lib/browser-storage";
-import { hasConsent } from "@/lib/consent";
+import { sessionStore } from "@/lib/browser-storage";
 import { BRANCH_TREE_HELP, TOUR_LABELS } from "@/lib/copy";
 import type { ErrorAction } from "@/lib/errors/describe";
 import { hasSeenTour } from "@/lib/guide/tour";
@@ -75,6 +74,7 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
   const [selectedChoiceId, setSelectedChoiceId] = useState<string | null>(null);
   const advanceAbort = useRef<AbortController | null>(null);
   const consentedCall = useConsentedCall();
+  const { hasCurrentConsent } = useConsent();
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -136,7 +136,7 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
         runAdvance(p, {
           stream: (input, signal) => advanceWorldNode(input, signal),
           sleep,
-          canSend: () => hasConsent(localStore()),
+          canSend: hasCurrentConsent,
           onView: setView,
           signal: controller.signal,
         }),
