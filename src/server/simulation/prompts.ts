@@ -53,6 +53,9 @@ function knownFacts(state: WorldState) {
 const ACTION_KINDS = `行動の種類（kind）：talk（話す）/ reveal（打ち明ける）/ help（助ける）/ confront（対立する）/ use_ability（能力を使う）/ work（学ぶ・働く）/ rest（休む）/ other（その他）
 やり方（approach）：careful（慎重に）/ normal（ふつう）/ bold（大胆に）`;
 
+/** 能力を使う選択肢を具体的にする指示（ターン後の選択肢と最初の選択肢で同じ。設計書 2026-12-19 試遊の修正 4） */
+const ABILITY_CHOICE_RULE = "use_ability の選択肢は、何に・どう使うかを label に具体的に書く。能力が言葉・文・投稿などで働くなら、その文面を「」で入れる";
+
 // ───────── 自由入力の読み替え（interpretAction） ─────────
 
 const INTERPRET_SYSTEM = `あなたは「WorldLine」の行動の読み替え係。プレイヤーが自由に書いた行動（text）を「行動の形」にする。
@@ -287,6 +290,7 @@ ${ACTION_KINDS}
 - pendingDecision があれば、すべての選択肢をその問いへの答えにする（応じる・断る・別の形で応える など）。この規則を、下の作り方より優先する
 - persona_aligned（人物像に沿う）と unexpected（普段しないが、ありえる）を両方混ぜる
 - label は具体的に（誰に・どこで・何を）、25字以内を目安に。結果は書かない
+- ${ABILITY_CHOICE_RULE}
 - 3件のうち1件は「やらかし」：大胆・少し危ない・笑える行動（approach は bold）
 - 1件は描写の最後の引っかかりに応える（主人公が知り得ることだけ）。1件は persona.interests を活かす（自然に結べるときだけ）
 - recentActions（主人公の最近の行動）・previousChoiceLabels（前に出した選択肢）と同じ場所・同じ行動の案は、言い換えても出さない
@@ -374,6 +378,7 @@ ${ACTION_KINDS}
 - openingNarrative：導入文。400〜600字、主人公を「あなた」とする二人称。出来事が起きた朝から始め、選択肢は書かない。世界の法則（rules）を守る
 - openingNarrative の地の文は常体（だ・である）。主人公を指すときは必ず「あなた」（「私」「僕」にしない）。台詞の中の一人称や敬語は自由
 - choices：最初の選択肢を3件。persona_aligned と unexpected を必ず1件以上ずつ含める。intent の相手は people の id か、作った npc-… の ID
+- ${ABILITY_CHOICE_RULE}
 - talk・reveal・help・confront は相手が必須。reveal は、knownByProtagonist が true の事実の ID も必須。相手のいない行動は use_ability・work・rest・other にする（label と intent を一致させる）
 - 日本語`;
 

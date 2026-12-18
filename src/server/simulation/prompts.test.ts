@@ -379,6 +379,15 @@ describe("buildNarrationPrompt", () => {
   });
 });
 
+describe("能力を使う選択肢の具体化（設計書 2026-12-19 試遊の修正 4）", () => {
+  it("ターン後の選択肢と、初期の世界（最初の選択肢）の両方の指示に、同じ1行が入っている", () => {
+    const rule = "use_ability の選択肢は、何に・どう使うかを label に具体的に書く。能力が言葉・文・投稿などで働くなら、その文面を「」で入れる";
+    const initial = buildInitialWorldPrompt({ persona: samplePersona(), title: "t", premise: "p", rules: [], startDate: "2026-12-05T09:00:00+09:00" });
+    expect(buildChoicesPrompt({ state: sampleState(), persona: samplePersona(), narrative: "物語" }).system).toContain(rule);
+    expect(initial.system).toContain(rule);
+  });
+});
+
 describe("buildChoicesPrompt", () => {
   it("保留中の決断があれば、その問いを含む", () => {
     const s = sampleState();
