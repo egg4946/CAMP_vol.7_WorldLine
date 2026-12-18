@@ -38,7 +38,7 @@ const REACTION_GOSSIP_CHANCE = 0.4;
 /** 反応が起きる日（行動の何日後か）。時間を長く進めても、反応は行動の直後に来る */
 export const REACTION_EVENT_DAY = 0.25;
 
-const BASE_CHANCE = 1 / 3;
+const BASE_CHANCE = 1 / 2;
 const MIN_CHANCE = 0.05;
 const MAX_CHANCE = 0.9;
 
@@ -55,7 +55,7 @@ function oldestOpenThreadAge(state: WorldState): number {
 }
 
 /**
- * このターンに世界の出来事を起こすか。基本は約1/3。
+ * このターンに世界の出来事を起こすか。基本は1/2（身近な人が自分から動く場面を増やす。設計書 2026-12-19 試遊の修正 11）。
  * 進める期間が長いほど・未解決の伏線が古いほど・行動が目立つほど起きやすく、秘密を打ち明けた・対立したなど行動の結果が大きかったターンは起きにくい。
  */
 export function shouldTriggerWorldEvent(
