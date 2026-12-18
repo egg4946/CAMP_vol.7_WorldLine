@@ -48,6 +48,24 @@ describe("pickBackground：ターンの終わりの場所（設計書 2026-12-19
     expect(pickBackground({ eventHistory: [latest], currentDate: NOON, narrative })).toBe("campus");
   });
 
+  it("最後の段落に場所が無ければ、主人公の行動の記録を、そのあとの世界の出来事（主人公のいない場面のことがある）より先に使う", () => {
+    const narrative = "あなたは図書館で課題を進めた。\n\nそのころカフェでは、黒田と白石が声をひそめていた。\n\nあなたはノートを閉じた。";
+    const action = event({ id: "action-t2", title: "課題を進める", summary: "図書館で課題を進める", outcome: "success", category: "daily" });
+    const world = event({ id: "e-2", title: "ふたりの密談", summary: "カフェで黒田と白石が密かに話す", outcome: null, category: "relationship" });
+    expect(pickBackground({ eventHistory: [action, world], currentDate: NOON, narrative })).toBe("campus");
+  });
+
+  it("段落は空行で分ける（改行1つで続く台詞だけを最後の段落にしない）", () => {
+    const narrative = "あなたは大学から部屋に戻った。\n「また明日な」";
+    const latest = event({ title: "講義に出る", summary: "大学で講義を受ける", outcome: "success" });
+    expect(pickBackground({ eventHistory: [latest], currentDate: NOON, narrative })).toBe("room");
+  });
+
+  it("「講義」「授業」のような活動の言葉より、はっきり書かれた場所を先に使う", () => {
+    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative: "あなたは自宅でオンライン講義を受けた。" })).toBe("room");
+    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative: "あなたは講義を受けた。" })).toBe("classroom");
+  });
+
   it("最後の段落に場所の言葉が無ければ、今までどおり全体から探す", () => {
     const narrative = "自分の部屋で目を覚ました。\n\n「おはよう」と小さくつぶやいた。";
     expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative })).toBe("room");

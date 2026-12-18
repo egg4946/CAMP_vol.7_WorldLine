@@ -3,6 +3,7 @@
  */
 import type { z } from "zod";
 import type { PublicWorldState } from "@/contracts/schemas";
+import { splitParagraphs } from "@/lib/engine/tidy";
 import { gameHour, gameMonth } from "./game-date";
 
 type State = z.infer<typeof PublicWorldState>;
@@ -73,14 +74,16 @@ export function footYFor(background: SceneBackground): number {
   return SCENE_IMAGES_READY[background] ? IMAGE_FOOT_Y[background] : PLACEHOLDER_FOOT_Y;
 }
 
+type KeywordBackground = Exclude<SceneBackground, "room_night" | "park_night" | "town" | "night" | "unreal">;
+
 /**
  * 言葉で選ぶ背景（上から順に探す）。専用の絵がある場所（銀行・病院・教室・駅の改札内）を先に探す
  * （「家に帰った」のような言い方で、病院の場面が部屋にならないように）
  */
-const KEYWORDS: ReadonlyArray<readonly [Exclude<SceneBackground, "room_night" | "park_night" | "town" | "night" | "unreal">, readonly string[]]> = [
+const KEYWORDS: ReadonlyArray<readonly [KeywordBackground, readonly string[]]> = [
   ["bank-atm", ["銀行", "ATM", "ＡＴＭ"]],
-  ["hospital-waiting", ["病院", "診察", "待合室", "クリニック"]],
-  ["classroom", ["教室", "黒板", "授業", "放課後", "講義"]],
+  ["hospital-waiting", ["病院", "待合室", "クリニック"]],
+  ["classroom", ["教室", "黒板"]],
   ["station-concourse", ["改札", "駅の中", "駅構内", "券売機"]],
   ["room", ["部屋", "自宅", "実家", "家に", "家で"]],
   ["campus", ["大学", "学校", "会社", "職場", "オフィス", "ラウンジ", "図書館", "キャンパス", "研究室", "学食"]],
@@ -89,6 +92,24 @@ const KEYWORDS: ReadonlyArray<readonly [Exclude<SceneBackground, "room_night" | 
   // 「川」だけだと人の名前（小川さんなど）に当たるので、場所を表す言い方だけにする
   ["park", ["公園", "川沿い", "川辺", "河川敷", "土手"]],
 ];
+
+/**
+ * 場所ではなく活動を表す言葉。同じ文に場所の言葉が無いときだけ使う
+ * （「自宅でオンライン講義を受けた」を教室にしないため。2026-12-19 試遊の修正のレビュー）
+ */
+const ACTIVITY_KEYWORDS: ReadonlyArray<readonly [KeywordBackground, readonly string[]]> = [
+  ["hospital-waiting", ["診察"]],
+  ["classroom", ["授業", "放課後", "講義"]],
+];
+
+function findBackground(text: string): KeywordBackground | null {
+  for (const list of [KEYWORDS, ACTIVITY_KEYWORDS]) {
+    for (const [background, words] of list) {
+      if (words.some((w) => text.includes(w))) return background;
+    }
+  }
+  return null;
+}
 
 /**
  * 夜（19:00〜翌4:59）の背景。夕暮れの絵がある部屋と公園はそれを使い、駅は屋外として夜の街にする
@@ -125,15 +146,17 @@ export function pickBackground(input: {
   if (latest?.category === "world_change") return "unreal";
 
   const night = isNight(input.currentDate);
-  // ターンの終わりの場所を描くため、本文の最後の段落を先に探し、次に最新の記録（出来事・行動の要約）、無ければ全体から探す（設計書 2026-12-19 試遊の修正 5）
-  const lastParagraph = input.narrative.split(/\n+/).filter((p) => p.trim() !== "").at(-1) ?? "";
-  const event = [latest?.title ?? "", latest?.summary ?? ""].join("\n");
-  for (const text of [lastParagraph, event, [event, input.narrative].join("\n")]) {
-    for (const [background, words] of KEYWORDS) {
-      if (!words.some((w) => text.includes(w))) continue;
-      if (night) return AT_NIGHT[background] ?? background;
-      return fitsSeason(background, input.currentDate) ? background : "town";
-    }
+  // 主人公が最後にいた場所を描くため、本文の最後の段落（本文の表示と同じ、空行で分けた段落）を先に探し、
+  // 次に主人公の最新の行動の記録、無ければ全体から探す（設計書 2026-12-19 試遊の修正 5）。
+  // 世界の出来事の記録は主人公のいない場面のことがあるので、行動の記録より先には使わない
+  const lastParagraph = splitParagraphs(input.narrative).at(-1) ?? "";
+  const lastAction = input.eventHistory.findLast((e) => e.outcome !== null);
+  const action = [lastAction?.title ?? "", lastAction?.summary ?? ""].join("\n");
+  for (const text of [lastParagraph, action, [latest?.title ?? "", latest?.summary ?? "", input.narrative].join("\n")]) {
+    const background = findBackground(text);
+    if (!background) continue;
+    if (night) return AT_NIGHT[background] ?? background;
+    return fitsSeason(background, input.currentDate) ? background : "town";
   }
   return night ? "night" : "town";
 }

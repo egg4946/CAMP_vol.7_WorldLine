@@ -200,6 +200,12 @@ describe("buildNarrationPrompt", () => {
     expect(of(true)).toBe(true);
   });
 
+  it("主人公のいない出来事のあとは、ターンの終わりをあなたのいる場所に戻して描く（最後の段落はあなたのいる場面）", () => {
+    expect(buildNarrationPrompt(narration()).system).toContain(
+      "worldEvent.withoutProtagonist が true なら、そのあとの残りの時間とターンの終わりは、あなたのいる場所に戻して描く（最後の段落は、あなたがどこにいるか分かる、あなたのいる場面にする）",
+    );
+  });
+
   it("前のターンが主人公のいない場面で終わっていても、そこからは続けない（あなたが最後にいた場所から始める）", () => {
     expect(buildNarrationPrompt(narration()).system).toContain("previousScene のうち、あなたがいない場面からは続けない。あなたが最後にいた場所から始める");
   });
