@@ -87,6 +87,21 @@ export type NarrateTurnInput = {
   signal?: AbortSignal;
 };
 
+/** 描写のあとの、登場人物の顔ぶれの変化の判定の入力（設計書 2026-12-20 登場人物の顔ぶれの変化） */
+export type DetectCastChangesInput = {
+  /** 行動・時間の経過・世界の出来事を適用した後の状態 */
+  state: WorldState;
+  /** このターンの描写 */
+  narrative: string;
+  /** このターンの世界の出来事（タイトルと要約だけ。無ければ null） */
+  worldEvent: { title: string; summary: string } | null;
+  /** 主人公のいない場面の出来事（そこにだけ出た人は加えない。無ければ null） */
+  unknownToProtagonist: { title: string; summary: string } | null;
+  /** 退場の候補のID（leavableCharacterIds） */
+  leavableIds: string[];
+  signal?: AbortSignal;
+};
+
 export interface WorldLineAi {
   /** 基本プロフィールから、未確認の人物像の項目を推測する。既にある項目・本人が否定した項目は推測しない（無ければ空） */
   inferPersonaFacts(input: { persona: UserPersona; signal?: AbortSignal }): Promise<PersonaInferenceOutput>;

@@ -6,6 +6,7 @@ import type { WorldEventSeed } from "@/lib/engine/world-events";
 import type { NarrateTurnInput } from "@/server/ai/port";
 import type { UserPersona } from "@/lib/engine/schema";
 import {
+  buildCastChangePrompt,
   buildChoicesPrompt,
   buildInitialWorldPrompt,
   buildInterpretActionPrompt,
@@ -633,5 +634,54 @@ describe("物語を場面にし、世界が行動に反応する（設計書 202
     expect(system).toContain("やらかし");
     expect(system).toContain("pendingDecision があれば、すべての選択肢をその問いへの答えにする");
     expect(system).toContain("より優先");
+  });
+});
+
+describe("buildCastChangePrompt（顔ぶれの変化）", () => {
+  const narrative = "あなたは隣の席の学生に声をかけた。「ノート、見せてもらえる？」と黒田は笑った。";
+
+  function castPrompt(overrides: Partial<Parameters<typeof buildCastChangePrompt>[0]> = {}) {
+    const s = sampleState();
+    s.characters.push(...charactersFromPeople(samplePersona().people));
+    return buildCastChangePrompt({ state: s, narrative, worldEvent: null, unknownToProtagonist: null, leavableIds: ["npc-a"], ...overrides });
+  }
+
+  it("加入は、主人公が実際に会った人だけ（噂・名前だけ・主人公のいない場面の人は入れない）。根拠を引用させる", () => {
+    const { system } = castPrompt();
+    expect(system).toContain("このターンにあなた（主人公）が実際に会って、話した・やり取りした人だけ");
+    expect(system).toContain("噂や話題に出ただけの人、名前だけ出た人、電話やSNSの向こうにいて会っていない人は joined に入れない");
+    expect(system).toContain("unknownToProtagonist（主人公のいない場面）にだけ出た人は joined に入れない");
+    expect(system).toContain("name は本文での呼び名そのまま。名前が無ければ本文での呼び方（例：隣の席の学生）");
+    expect(system).toContain("evidence は、その人とあなたが会っている本文の一節を、そのまま短く引用する（name を含む一節。60字まで）");
+  });
+
+  it("退場は、もう物語に戻らない退場がはっきり書かれた人だけ（その場を離れただけの人は入れない）", () => {
+    const { system } = castPrompt();
+    expect(system).toContain("もう物語に戻らない退場（引っ越し・転校・転職・関係を断つ など）が narrative か worldEvent にはっきり書かれた人だけ");
+    expect(system).toContain("「帰っていった」「席を立った」のように、その場を離れただけの人は left に入れない");
+  });
+
+  it("退場の候補だけを leavableCharacters で渡し、今の登場人物の名前・描写・出来事・主人公のいない場面を渡す", () => {
+    const absent = { title: "ふたりの密談", summary: "カフェで友人Aと先生が話す" };
+    const world = jsonOf(
+      castPrompt({ worldEvent: { title: "友人Aの転校", summary: "友人Aが転校を決めた" }, unknownToProtagonist: absent }).user,
+    ) as Record<string, unknown>;
+    expect(world.leavableCharacters).toEqual([{ id: "npc-a", name: "友人A", role: "同じチームの友人" }]);
+    expect(world.characters).toEqual(expect.arrayContaining([{ name: "友人A", role: "同じチームの友人" }, { name: "先生", role: "大学の先生" }]));
+    expect(world.narrative).toBe(narrative);
+    expect(world.worldEvent).toEqual({ title: "友人Aの転校", summary: "友人Aが転校を決めた" });
+    expect(world.unknownToProtagonist).toEqual(absent);
+  });
+
+  it("指示文は状態によらず同じ（プロンプトのキャッシュのため）", () => {
+    expect(castPrompt().system).toBe(castPrompt({ leavableIds: [], narrative: "別の本文" }).system);
+  });
+});
+
+describe("描写：行動の相手に初めて会う場面", () => {
+  it("相手が登場人物にいない行動では、確定した行動の自然な結果として初めて会う場面を描いてよい", () => {
+    expect(buildNarrationPrompt(narration()).system).toContain(
+      "action.intent.targetCharacterId が null で、行動の相手が characters にいない人なら、確定した行動の自然な結果として、その人に初めて会う場面は描いてよい（新しい出来事や設定を足さない、の例外）",
+    );
   });
 });
