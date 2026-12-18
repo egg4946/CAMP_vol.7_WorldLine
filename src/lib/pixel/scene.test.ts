@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { z } from "zod";
 import type { PublicWorldState } from "@/contracts/schemas";
-import { footYFor, pickBackground, pickCast, SCENE_IMAGES_READY, type SceneBackground } from "./scene";
+import { footYFor, pickBackground, pickCast, pickEffect, pickProp, placeProp, SCENE_IMAGES_READY, SCENE_PROP_SIZES, type SceneBackground } from "./scene";
 
 type State = z.infer<typeof PublicWorldState>;
 type EventRecord = State["eventHistory"][number];
@@ -58,12 +58,28 @@ describe("pickBackground", () => {
 
   it("駅・電車の言葉なら station（駅の絵は桜が咲いているので3〜4月だけ）、夜は屋外として night", () => {
     expect(pickBackground({ eventHistory: [], currentDate: SPRING_NOON, narrative: "駅のホームで電車を待った" })).toBe("station");
-    expect(pickBackground({ eventHistory: [event({ title: "改札で" })], currentDate: SPRING_NOON, narrative: "" })).toBe("station");
     expect(pickBackground({ eventHistory: [], currentDate: NIGHT, narrative: "駅前を歩いた" })).toBe("night");
   });
 
-  it("駅の中は店や屋内として indoor のまま", () => {
-    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative: "駅の中の売店に寄った" })).toBe("indoor");
+  it("改札・駅の中の言葉なら駅の改札内（station-concourse）。窓の外に桜があるので3〜4月以外の昼は街、夜は屋外として night", () => {
+    expect(pickBackground({ eventHistory: [event({ title: "改札で" })], currentDate: SPRING_NOON, narrative: "" })).toBe("station-concourse");
+    expect(pickBackground({ eventHistory: [], currentDate: SPRING_NOON, narrative: "駅の中の売店に寄った" })).toBe("station-concourse");
+    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative: "改札を抜けた" })).toBe("town");
+    expect(pickBackground({ eventHistory: [], currentDate: NIGHT, narrative: "改札を抜けた" })).toBe("night");
+  });
+
+  it("教室・病院・銀行の言葉なら、それぞれ専用の背景（夜もそのまま。屋内なので）", () => {
+    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative: "放課後の教室に残った" })).toBe("classroom");
+    expect(pickBackground({ eventHistory: [event({ title: "授業中の異変" })], currentDate: NOON, narrative: "" })).toBe("classroom");
+    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative: "病院の待合室で名前を呼ばれた" })).toBe("hospital-waiting");
+    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative: "銀行のATMに並んだ" })).toBe("bank-atm");
+    expect(pickBackground({ eventHistory: [], currentDate: NIGHT, narrative: "夜間の病院に駆け込んだ" })).toBe("hospital-waiting");
+    // 大学・会社は、これまでどおり campus
+    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative: "大学の廊下を歩いた" })).toBe("campus");
+  });
+
+  it("専用の背景がある場所は、家の言葉より優先する（家に帰る、のような言い方で病院の場面が部屋にならない）", () => {
+    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative: "病院で診察を受け、家に帰った" })).toBe("hospital-waiting");
   });
 
   it("公園・川沿いの言葉なら park、夜は park_night", () => {
@@ -119,7 +135,17 @@ describe("pickBackground の季節", () => {
 });
 
 describe("footYFor", () => {
-  const all: SceneBackground[] = ["room", "room_night", "town", "campus", "indoor", "station", "park", "park_night", "night", "unreal"];
+  const all: SceneBackground[] = [
+    "room", "room_night", "town", "campus", "indoor", "station", "park", "park_night", "night", "unreal",
+    "classroom", "hospital-waiting", "bank-atm", "station-concourse",
+  ];
+
+  it("追加の背景の足元は、素材の説明（docs/scene-assets.md）の高さ", () => {
+    expect(footYFor("classroom")).toBe(116);
+    expect(footYFor("hospital-waiting")).toBe(115);
+    expect(footYFor("bank-atm")).toBe(115);
+    expect(footYFor("station-concourse")).toBe(116);
+  });
 
   it("どの背景でも、人物（高さ24px）が場面（320×128）の中に収まる", () => {
     for (const background of all) {
@@ -151,5 +177,106 @@ describe("pickCast", () => {
 
   it("0人なら空", () => {
     expect(pickCast([], "タク")).toEqual([]);
+  });
+});
+
+describe("pickEffect（天候・異変の演出）", () => {
+  const pick = (narrative: string, background: SceneBackground = "town", history: EventRecord[] = []) =>
+    pickEffect({ eventHistory: history, narrative, background });
+
+  it("言葉が無ければ演出なし", () => {
+    expect(pick("友人と話した")).toBeNull();
+    expect(pick("")).toBeNull();
+  });
+
+  it("異変：時間停止・空の裂け目・浮遊物（屋内の背景でも出す）", () => {
+    expect(pick("あなたが時間を止めると、雨粒が空中で止まった", "room")).toBe("time-stop");
+    expect(pick("時が止まったように静かだった", "classroom")).toBe("time-stop");
+    expect(pick("空に裂け目が走った")).toBe("sky-rift");
+    expect(pick("紙片が宙に浮いた", "indoor")).toBe("floating-debris");
+  });
+
+  it("天候：雨・雪・霧は屋外の背景だけ（部屋の中に雨を降らせない）", () => {
+    expect(pick("冷たい雨が降り出した")).toBe("rain");
+    expect(pick("雪が舞う公園", "park")).toBe("snow");
+    expect(pick("川沿いに霧が出ていた", "park_night")).toBe("fog");
+    expect(pick("窓の外で雨が降っている", "room")).toBeNull();
+    expect(pick("雨の中、病院に駆け込んだ", "hospital-waiting")).toBeNull();
+  });
+
+  it("時間を止められる（できる、という言い方）や能力の名前だけでは、時間停止にしない（その世界では毎ターン出てしまう）", () => {
+    expect(pick("「明日から10秒間だけ時間を止められるようになる」――その言葉が頭に残る")).toBeNull();
+    expect(pick("時間停止の力のことを考えた")).toBeNull();
+    expect(pick("時間が止まった教室で、あなただけが動いていた", "classroom")).toBe("time-stop");
+  });
+
+  it("雨上がりは雨にしない", () => {
+    expect(pick("雨上がりの道を歩いた")).toBeNull();
+  });
+
+  it("異変を天候より優先する（演出は1つだけ）", () => {
+    expect(pick("雨の中で時間を止めた")).toBe("time-stop");
+  });
+
+  it("最新の出来事のタイトル・要約も見る（古い出来事は見ない）", () => {
+    expect(pick("", "town", [event({ title: "空の裂け目" })])).toBe("sky-rift");
+    expect(pick("", "town", [event({ id: "e-1", title: "空の裂け目" }), event({ id: "e-2", title: "散歩" })])).toBeNull();
+  });
+});
+
+describe("pickProp（床の小物）", () => {
+  const pick = (narrative: string, background: SceneBackground = "town", history: EventRecord[] = []) =>
+    pickProp({ eventHistory: history, narrative, background });
+
+  it("言葉が無ければ小物なし", () => {
+    expect(pick("友人と話した")).toBeNull();
+  });
+
+  it("物語の言葉で床の小物を1つ選ぶ", () => {
+    expect(pick("キャリーケースを引いて駅へ向かった", "station")).toBe("suitcase");
+    expect(pick("引っ越しの準備を始めた", "room")).toBe("cardboard-boxes");
+    expect(pick("段ボールを開けると、中は空だった", "room")).toBe("cardboard-boxes-open");
+    expect(pick("玄関に小包が届いていた", "room")).toBe("parcel");
+    expect(pick("買い物の帰りに声をかけられた")).toBe("paper-bag");
+    expect(pick("リュックを背負い直した", "classroom")).toBe("backpack");
+    expect(pick("通行止めの先で何かが起きている")).toBe("barricade");
+    expect(pick("工事中の道を避けた")).toBe("traffic-cone");
+    expect(pick("自転車で川沿いを走った", "park")).toBe("bicycle");
+  });
+
+  it("傘は屋外なら開いた傘、屋内なら閉じた傘", () => {
+    expect(pick("傘を置いて空を見上げた", "park")).toBe("umbrella");
+    expect(pick("傘を置いて空を見上げた", "hospital-waiting")).toBe("umbrella-folded");
+  });
+
+  it("屋外にしか置かない小物（規制柵・コーン・自転車）は、屋内の背景では置かない", () => {
+    expect(pick("通行止めのニュースを見た", "room")).toBeNull();
+    expect(pick("自転車の鍵を探した", "room")).toBeNull();
+  });
+
+  it("「コーンスープ」はコーンにしない", () => {
+    expect(pick("コーンスープを飲んだ")).toBeNull();
+  });
+
+  it("最新の出来事のタイトル・要約も見る", () => {
+    expect(pick("", "room", [event({ title: "見知らぬ小包" })])).toBe("parcel");
+  });
+});
+
+describe("placeProp（小物の置き場所）", () => {
+  it("小物の下辺を足元にそろえ、並んだ人物の右に間をあけて置く", () => {
+    const p = placeProp({ prop: "suitcase", footY: 115, peopleRight: 180 });
+    expect(p).toEqual({ x: 188, y: 115 - SCENE_PROP_SIZES.suitcase.height, ...SCENE_PROP_SIZES.suitcase });
+  });
+
+  it("右にはみ出すなら、場面（320）の中に収める", () => {
+    const p = placeProp({ prop: "barricade", footY: 112, peopleRight: 300 });
+    expect(p.x + p.width).toBeLessThanOrEqual(320);
+  });
+
+  it("小物の大きさは素材の原寸", () => {
+    expect(SCENE_PROP_SIZES.barricade).toEqual({ width: 38, height: 17 });
+    expect(SCENE_PROP_SIZES.parcel).toEqual({ width: 15, height: 11 });
+    expect(SCENE_PROP_SIZES["umbrella-folded"]).toEqual({ width: 22, height: 17 });
   });
 });
