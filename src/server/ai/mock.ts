@@ -90,11 +90,12 @@ export class MockWorldLineAi implements WorldLineAi {
           kind: "persona_aligned",
           intent: { kind: "work", targetCharacterId: null, factId: null, approach: "normal", summary: "いつも通り過ごす" },
         },
+        // 最初の選択肢は4件で、能力は発動させない（設計書 2026-12-19 試遊2回目）
         {
           id: "c-test",
-          label: "まずは一人で、何が起きているのか確かめる",
+          label: "まずは一人で、何が起きたのか整理する",
           kind: "persona_aligned",
-          intent: { kind: "use_ability", targetCharacterId: null, factId: null, approach: "careful", summary: "一人で確かめる" },
+          intent: { kind: "other", targetCharacterId: null, factId: null, approach: "careful", summary: "一人で整理する" },
         },
         {
           id: "c-tell",
@@ -102,6 +103,12 @@ export class MockWorldLineAi implements WorldLineAi {
           kind: "unexpected",
           // 登場人物のIDは、身近な人と合わせた最終的な状態でプログラムが検証する（設計書 6.4）
           intent: { kind: "reveal", targetCharacterId: "npc-friend", factId: "fact-premise", approach: "bold", summary: "友人Aに打ち明ける" },
+        },
+        {
+          id: "c-rest",
+          label: "今日は家でゆっくり様子を見る",
+          kind: "persona_aligned",
+          intent: { kind: "rest", targetCharacterId: null, factId: null, approach: "careful", summary: "家で様子を見る" },
         },
       ],
     };

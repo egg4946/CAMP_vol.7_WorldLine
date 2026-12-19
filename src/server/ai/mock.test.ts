@@ -5,7 +5,7 @@ import { AdvanceRequest, CreateWorldRequest, WorldSetupProposal } from "@/contra
 import { applyEvent } from "@/lib/engine/apply";
 import { samplePersona, sampleState } from "@/lib/engine/fixtures";
 import { SimulationOutput, WorldState, type UserPersona } from "@/lib/engine/schema";
-import { buildInitialState } from "@/lib/engine/relations";
+import { buildInitialState, buildInitialWorld } from "@/lib/engine/relations";
 import { selectEvent, seededRng } from "@/lib/engine/scoring";
 import { buildChoicesOutputSchema, buildInterpretationSchema } from "@/lib/engine/action-schema";
 import { validateIntent } from "@/lib/engine/action";
@@ -81,6 +81,14 @@ describe("MockWorldLineAi は AI出力の契約を満たす", () => {
       }),
     );
     for (const c of out.choices) AdvanceRequest.parse({ requestId: crypto.randomUUID(), action: { type: "choice", choiceId: c.id } });
+  });
+
+  it("createInitialWorld の最初の選択肢は4件で、use_ability が無く、buildInitialWorld のあと全部使える（設計書 2026-12-19 試遊2回目）", async () => {
+    const input = { persona, title: "時間停止", premise: "時間を止められる", rules: [{ id: "r1", description: "10秒まで" }], startDate: "2026-12-02T08:00:00+09:00" };
+    const { state, choices } = buildInitialWorld(InitialWorldOutput.parse(await ai.createInitialWorld(input)), input);
+    expect(choices).toHaveLength(4);
+    expect(choices.some((c) => c.intent.kind === "use_ability")).toBe(false);
+    for (const c of choices) expect(validateIntent(c.intent, state), c.id).toEqual([]);
   });
 
   it("createInitialWorld の出力を buildInitialState に通すと、登録した人が全員いる", async () => {

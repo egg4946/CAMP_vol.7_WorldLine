@@ -443,11 +443,18 @@ describe("曜日（設計書 2026-12-19 試遊の修正 10）", () => {
 });
 
 describe("能力を使う選択肢の具体化（設計書 2026-12-19 試遊の修正 4）", () => {
-  it("ターン後の選択肢と、初期の世界（最初の選択肢）の両方の指示に、同じ1行が入っている", () => {
+  it("ターン後の選択肢の指示に入っている（最初の選択肢では use_ability を出さないので入れない。設計書 2026-12-19 試遊2回目 4）", () => {
     const rule = "use_ability の選択肢は、何に・どう使うかを label に具体的に書く。能力が言葉・文・投稿などで働くなら、その文面を「」で入れる";
     const initial = buildInitialWorldPrompt({ persona: samplePersona(), title: "t", premise: "p", rules: [], startDate: "2026-12-05T09:00:00+09:00" });
     expect(buildChoicesPrompt({ state: sampleState(), persona: samplePersona(), narrative: "物語" }).system).toContain(rule);
-    expect(initial.system).toContain(rule);
+    expect(initial.system).not.toContain(rule);
+  });
+
+  it("最初の選択肢は4件で、use_ability を出さず、能力があれば1件は発動しない能力の案", () => {
+    const { system } = buildInitialWorldPrompt({ persona: samplePersona(), title: "t", premise: "p", rules: [], startDate: "2026-12-05T09:00:00+09:00" });
+    expect(system).toContain("最初の選択肢を4件");
+    expect(system).toContain("use_ability は出さない");
+    expect(system).toContain("発動を伴わない");
   });
 });
 

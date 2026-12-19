@@ -60,7 +60,7 @@ const ROLE_RULE = "人物は role の立場・仕事のまま話し、動く（�
 /** 曜日に合わせる指示（描写と導入文で同じ。設計書 2026-12-19 試遊の修正 10） */
 const WEEKDAY_RULE = "日付の曜日に合わせる。土日に授業・通常の仕事がある前提にしない（祝日は考えない）";
 
-/** 能力を使う選択肢を具体的にする指示（ターン後の選択肢と最初の選択肢で同じ。設計書 2026-12-19 試遊の修正 4） */
+/** 能力を使う選択肢を具体的にする指示（ターン後の選択肢。最初の選択肢では use_ability を出さない。設計書 2026-12-19 試遊の修正 4・試遊2回目 4） */
 const ABILITY_CHOICE_RULE = "use_ability の選択肢は、何に・どう使うかを label に具体的に書く。能力が言葉・文・投稿などで働くなら、その文面を「」で入れる";
 
 // ───────── 自由入力の読み替え（interpretAction） ─────────
@@ -449,8 +449,8 @@ ${ACTION_KINDS}
 - openingNarrative：導入文。400〜600字、主人公を「あなた」とする二人称。出来事が起きた朝から始め、選択肢は書かない。世界の法則（rules）を守る
 - openingNarrative は startDay（始まりの日）の場面。${WEEKDAY_RULE}
 - openingNarrative の地の文は常体（だ・である）。主人公を指すときは必ず「あなた」（「私」「僕」にしない）。台詞の中の一人称や敬語は自由
-- choices：最初の選択肢を3件。persona_aligned と unexpected を必ず1件以上ずつ含める。intent の相手は people の id か、作った npc-… の ID
-- ${ABILITY_CHOICE_RULE}
+- choices：最初の選択肢を4件。persona_aligned と unexpected を必ず1件以上ずつ含める。intent の相手は people の id か、作った npc-… の ID
+- 最初の選択肢では use_ability は出さない（導入で premise はもう起きた）。能力があれば、1件は能力に関わる、発動を伴わない案にする（何が起きたか確かめる・誰かに様子を聞く・次にどう使うか考える など）。残りは、導入の最後の引っかかりに応える案・persona.interests を活かす案・大胆な「やらかし」（approach は bold）
 - talk・reveal・help・confront は相手が必須。reveal は、knownByProtagonist が true の事実の ID も必須。相手のいない行動は use_ability・work・rest・other にする（label と intent を一致させる）
 - 日本語`;
 

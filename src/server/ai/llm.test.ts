@@ -125,17 +125,26 @@ describe("LlmWorldLineAi（人物像・世界線）", () => {
       choices: [
         { id: "c1", label: "先生と話す", kind: "persona_aligned", intent },
         { id: "c2", label: "タクに打ち明ける", kind: "unexpected", intent: { ...intent, kind: "reveal", targetCharacterId: "p-p-1", factId: "fact-1" } },
-        { id: "c3", label: "誰かと話す", kind: "unexpected", intent: { ...intent, targetCharacterId: "npc-3" } },
+        { id: "c3", label: "課題を進める", kind: "persona_aligned", intent: { ...intent, kind: "work", targetCharacterId: null } },
+        { id: "c4", label: "部屋で休む", kind: "persona_aligned", intent: { ...intent, kind: "rest", targetCharacterId: null } },
       ],
       ...overrides,
     };
   };
 
-  it("createInitialWorld：作られなかった枠を指す選択肢は文言ごと捨てて返し、InitialWorldOutput を通る", async () => {
+  it("createInitialWorld：4件とも使える出力は、そのまま InitialWorldOutput を通る", async () => {
     const { ai, fetchMock } = aiReturning(initialOutput());
     const out = InitialWorldOutput.parse(await ai.createInitialWorld(setup));
-    expect(out.choices.map((c) => c.label)).toEqual(["先生と話す", "タクに打ち明ける"]);
+    expect(out.choices.map((c) => c.label)).toEqual(["先生と話す", "タクに打ち明ける", "課題を進める", "部屋で休む"]);
     expect(sentBody(fetchMock).response_format?.type).toBe("json_schema");
+  });
+
+  it("createInitialWorld：作られなかった枠を指す選択肢がある出力は使わない（4件とも使えないと作り直し。直らなければ AI_INVALID_OUTPUT。設計書 2026-12-19 試遊2回目）", async () => {
+    const choices = initialOutput().choices;
+    const broken = { ...choices[0], id: "c5", label: "誰かと話す", intent: { ...choices[0].intent, targetCharacterId: "npc-3" } };
+    const { ai } = aiReturning(initialOutput({ choices: [...choices.slice(0, 3), broken] }));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await expect(ai.createInitialWorld(setup)).rejects.toMatchObject({ code: "AI_INVALID_OUTPUT" });
   });
 
   it("createInitialWorld：同じIDの人物がいる出力は使わない（作り直しても直らなければ AI_INVALID_OUTPUT）", async () => {
