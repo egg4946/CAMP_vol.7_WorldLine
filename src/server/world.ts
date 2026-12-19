@@ -21,6 +21,7 @@ import { PersonaFactSource, PersonaFactStatus } from "@/generated/prisma/enums";
 import { buildInitialWorld } from "@/lib/engine/relations";
 import { collapseRepeatedParagraphs, tidyChoiceLabels } from "@/lib/engine/tidy";
 import { Choice as StoredChoice, WorldState, type PersonaFact, type UserPersona, type WorldRule } from "@/lib/engine/schema";
+import { cutText } from "@/lib/text";
 import { AiError } from "@/server/ai/errors";
 import type { WorldLineAi } from "@/server/ai/port";
 import { prisma } from "@/server/db";
@@ -38,13 +39,8 @@ type AiOptions = { ai: WorldLineAi; signal?: AbortSignal };
 /** 回答を人物像の項目にするときの区分（画面の固定データ src/lib/screen-api/index.ts の createWorld と同じ） */
 const ANSWER_FACT_CATEGORY = "value" as const;
 
-/**
- * 文字列を先頭から length 文字（JavaScript の文字数＝契約の上限と同じ数え方）までにする。
- * 絵文字などの途中で切れたら、その半端な1文字は落とす（そのまま保存すると「�」に化け、同じ内容か比べられなくなる）
- */
-export function cutText(text: string, length: number): string {
-  return text.slice(0, length).replace(/[\uD800-\uDBFF]$/, "");
-}
+// 回答の切り詰めは、mock の AI でも同じものを使う（src/lib/text.ts）
+export { cutText };
 
 /**
  * 回答を人物像の項目の内容にする（画面の固定データと同じ書き方）。

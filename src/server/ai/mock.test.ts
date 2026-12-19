@@ -165,6 +165,17 @@ describe("MockWorldLineAi は AI出力の契約を満たす", () => {
     expect((await ai.interpretAction({ persona, state, text: "時間を100秒止める" })).feasible).toBe(false);
   });
 
+  it("切り詰めるとき、絵文字の途中で切らない（半端な1文字は jsonb に保存できない）", async () => {
+    const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    // 99文字目から絵文字（2つ分の長さ）が始まり、100文字で切ると途中になる
+    const text = `${"あ".repeat(99)}😀の話をする`;
+    const out = await ai.interpretAction({ persona, state, text });
+    expect(out.intent.summary).not.toMatch(lone);
+    buildInterpretationSchema(state).parse(out);
+    const setup = await ai.proposeWorldSetup({ persona, premise: `${"も".repeat(19)}😀だったら` });
+    expect(setup.title).not.toMatch(lone);
+  });
+
   it("世界にいない相手（「隣の席の人に話しかける」）は targetCharacterId=null・kind=other", async () => {
     const out = await ai.interpretAction({ persona, state, text: "隣の席の人に話しかける" });
     expect(out.intent.targetCharacterId).toBeNull();
