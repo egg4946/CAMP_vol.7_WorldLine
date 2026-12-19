@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { relationshipNoteOf } from "./character-note";
+import { latestRelationshipChangeOf, relationshipNoteOf } from "./character-note";
 
 describe("relationshipNoteOf", () => {
   it("役割と違えば、関係の説明を出す", () => {
@@ -16,5 +16,15 @@ describe("relationshipNoteOf", () => {
 
   it("関係の説明が空なら出さない", () => {
     expect(relationshipNoteOf({ role: "家族", relationship: { description: "  " } })).toBeNull();
+  });
+});
+
+describe("latestRelationshipChangeOf（設計書 2026-12-19 試遊2回目 9）", () => {
+  it("関係の最近の変化の最後の1件（前後の空白は除く）", () => {
+    expect(latestRelationshipChangeOf({ relationship: { recentChanges: ["a", " b "] } })).toBe("b");
+  });
+  it("無い・空なら null", () => {
+    expect(latestRelationshipChangeOf({ relationship: { recentChanges: [] } })).toBeNull();
+    expect(latestRelationshipChangeOf({ relationship: { recentChanges: ["a", "  "] } })).toBeNull();
   });
 });

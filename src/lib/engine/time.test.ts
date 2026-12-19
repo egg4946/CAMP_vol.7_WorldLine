@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { sampleState } from "./fixtures";
 import { WorldState } from "./schema";
-import { addDays, advanceTime, describeElapsed, skipDays } from "./time";
+import { addDays, advanceTime, describeElapsed, localHour, sameLocalDay, skipDays } from "./time";
 
 /** 状態の数値をすべて並べる（主人公の数値・信頼・親しさ） */
 function numbers(state: WorldState): number[] {
@@ -50,9 +50,13 @@ describe("advanceTime", () => {
     expect(advanceTime(s, 0)).toEqual(s);
   });
 
-  it("365日進めても、初期値0と100のどちらからでも、すべての数値が5〜95に収まる整数", () => {
+  it("365日進めても、初期値0と100のどちらからでも、すべての数値が5〜95に収まる整数（信頼は下がるだけなので、0からは上がらない）", () => {
     for (const start of [0, 100]) {
       const next = WorldState.parse(advanceTime(withAll(start), 365));
+      if (start === 0) {
+        for (const c of next.characters) expect(c.trust).toBe(0);
+        next.characters = [];
+      }
       for (const n of numbers(next)) {
         expect(Number.isInteger(n)).toBe(true);
         expect(n).toBeGreaterThanOrEqual(5);
@@ -98,6 +102,21 @@ describe("advanceTime", () => {
     });
   });
 
+  it("信頼は、50より高いときだけゆっくり下がり、50以下は変わらない（会っていない人の信頼は上がらない。設計書 2026-12-19 試遊2回目 8）", () => {
+    const s = sampleState();
+    s.characters = s.characters.slice(0, 1);
+    s.characters.push({ ...s.characters[0], id: "npc-50" }, { ...s.characters[0], id: "npc-40" });
+    [80, 50, 40].forEach((t, i) => (s.characters[i].trust = t));
+    for (const days of [1, 30, 365]) {
+      const next = advanceTime(s, days);
+      expect(next.characters[0].trust).toBeLessThanOrEqual(80);
+      expect(next.characters[0].trust).toBeGreaterThanOrEqual(50);
+      expect(next.characters[1].trust).toBe(50);
+      expect(next.characters[2].trust).toBe(40);
+    }
+    expect(advanceTime(s, 30).characters[0].trust).toBeLessThan(80);
+  });
+
   it("同じ状態・同じ日数なら、結果は同じ（再現できる）", () => {
     expect(advanceTime(withAll(10), 3)).toEqual(advanceTime(withAll(10), 3));
   });
@@ -124,5 +143,14 @@ describe("describeElapsed", () => {
       [400, "約1年と1か月"],
     ];
     for (const [days, text] of cases) expect(describeElapsed(days), String(days)).toBe(text);
+  });
+});
+
+describe("localHour・sameLocalDay（文字どおりに読む）", () => {
+  it("時刻と日付を、時差を変換せずに読む", () => {
+    expect(localHour("2026-12-21T03:00:00+09:00")).toBe(3);
+    expect(localHour("壊れた値")).toBeNull();
+    expect(sameLocalDay("2026-12-21T03:00:00+09:00", "2026-12-21T23:00:00+09:00")).toBe(true);
+    expect(sameLocalDay("2026-12-21T23:00:00+09:00", "2026-12-22T00:00:00+09:00")).toBe(false);
   });
 });

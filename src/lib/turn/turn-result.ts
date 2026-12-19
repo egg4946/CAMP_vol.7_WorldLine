@@ -12,6 +12,8 @@ export type TurnResult = {
   outcome: OutcomeLevel | null;
   /** このターンに起きた世界の出来事の題 */
   events: string[];
+  /** 行動が世界のルールに反した（抽選せずに失敗にした）ときだけ true（設計書 2026-12-19 試遊2回目 11） */
+  ruleViolation?: true;
 };
 
 export function turnResultOf(state: State, taken: z.infer<typeof ChoiceTaken> | null): TurnResult | null {
@@ -22,5 +24,6 @@ export function turnResultOf(state: State, taken: z.infer<typeof ChoiceTaken> | 
     action: taken.type === "choice" ? taken.label : taken.text,
     outcome: actionRecord?.outcome ?? null,
     events: records.filter((e) => !e.id.startsWith(ACTION_EVENT_ID_PREFIX)).map((e) => e.title),
+    ...(actionRecord?.ruleViolation ? { ruleViolation: true as const } : {}),
   };
 }

@@ -109,6 +109,29 @@ describe("buildInterpretActionPrompt", () => {
   });
 });
 
+describe("buildInterpretActionPrompt：回数・頻度のルールの判定材料（設計書 2026-12-19 試遊2回目 4）", () => {
+  it("ユーザー部分に曜日つきの currentDate と abilityLastActivatedAt（日時・null・不明）、システム部分に判断の仕方が入る", () => {
+    const s = sampleState();
+    s.abilityLastActivatedAt = "2026-12-05T08:00:00+09:00";
+    const p = buildInterpretActionPrompt(s, "時間を止める");
+    expect(p.user).toContain("12月5日（土）");
+    expect(p.user).toContain('"abilityLastActivatedAt":"2026-12-05T08:00:00+09:00"');
+    expect(p.system).toContain("回数・頻度のルールは currentDate と abilityLastActivatedAt で判断する。不明なら回数の制限では false にしない");
+    s.abilityLastActivatedAt = null;
+    expect(buildInterpretActionPrompt(s, "x").user).toContain('"abilityLastActivatedAt":null');
+    delete s.abilityLastActivatedAt;
+    expect(buildInterpretActionPrompt(s, "x").user).toContain('"abilityLastActivatedAt":"不明"');
+    expect(buildInterpretActionPrompt(s, "x").system).toBe(p.system);
+  });
+});
+
+describe("buildWorldEventPrompt：world_change は能力を発動させない", () => {
+  it("システム部分に、発動は主人公の行動だけで、world_change は働き・余波を描く指示がある", () => {
+    const { system } = buildWorldEventPrompt({ state: sampleState(), persona: samplePersona(), seed, at: sampleState().currentDate, action });
+    expect(system).toContain("world_change でも主人公の能力を新たに発動させない（発動は主人公の行動だけ）。premise の働きが周りや生活に出る場面か、これまでの能力の余波を描く");
+  });
+});
+
 describe("buildWorldEventPrompt", () => {
   it("タネの人物は含み、関係のない人物の詳細は含まない", () => {
     const s = sampleState();
@@ -443,15 +466,36 @@ describe("曜日（設計書 2026-12-19 試遊の修正 10）", () => {
 });
 
 describe("能力を使う選択肢の具体化（設計書 2026-12-19 試遊の修正 4）", () => {
-  it("ターン後の選択肢と、初期の世界（最初の選択肢）の両方の指示に、同じ1行が入っている", () => {
+  it("ターン後の選択肢の指示に入っている（最初の選択肢では use_ability を出さないので入れない。設計書 2026-12-19 試遊2回目 4）", () => {
     const rule = "use_ability の選択肢は、何に・どう使うかを label に具体的に書く。能力が言葉・文・投稿などで働くなら、その文面を「」で入れる";
     const initial = buildInitialWorldPrompt({ persona: samplePersona(), title: "t", premise: "p", rules: [], startDate: "2026-12-05T09:00:00+09:00" });
     expect(buildChoicesPrompt({ state: sampleState(), persona: samplePersona(), narrative: "物語" }).system).toContain(rule);
-    expect(initial.system).toContain(rule);
+    expect(initial.system).not.toContain(rule);
+  });
+
+  it("最初の選択肢は4件で、use_ability を出さず、能力があれば1件は発動しない能力の案", () => {
+    const { system } = buildInitialWorldPrompt({ persona: samplePersona(), title: "t", premise: "p", rules: [], startDate: "2026-12-05T09:00:00+09:00" });
+    expect(system).toContain("最初の選択肢を4件");
+    expect(system).toContain("use_ability は出さない");
+    expect(system).toContain("発動を伴わない");
   });
 });
 
 describe("buildChoicesPrompt", () => {
+  it("選択肢の指示は4件・役割（能力・目標・自由2件）・abilityRule の意味・goals の作り方を含む（設計書 2026-12-19 試遊2回目）", () => {
+    const { system } = buildChoicesPrompt({ state: sampleState(), persona: samplePersona(), narrative: "物語" });
+    expect(system).toContain("選択肢を4件作る");
+    for (const word of ["能力に関わる", "目標を進める", "やらかし", "require", "optional", "forbid", "none", "goals", "40字以内", "unknownToProtagonist"]) expect(system, word).toContain(word);
+    expect(system).toContain("ルールに反しない使い方");
+    expect(system).not.toContain("選択肢を3件");
+  });
+
+  it("ユーザー部分に abilityRule が入る（省略は none）", () => {
+    const json = (rule?: "require") => jsonOf(buildChoicesPrompt({ state: sampleState(), persona: samplePersona(), narrative: "物語", ...(rule ? { abilityRule: rule } : {}) }).user) as { abilityRule: string };
+    expect(json("require").abilityRule).toBe("require");
+    expect(json().abilityRule).toBe("none");
+  });
+
   it("保留中の決断があれば、その問いを含む", () => {
     const s = sampleState();
     s.pendingDecision = { eventId: "ev-2", question: "友人Aの誘いに乗る？" };
@@ -693,5 +737,51 @@ describe("描写：行動の相手に初めて会う場面", () => {
       buildNarrationPrompt({ ...base, action: { ...base.action, intent: { ...base.action.intent, kind: "other", targetCharacterId: null, summary: "隣の席の人に話しかける" } } }).user,
     ) as { action: { targetIsCharacter: boolean } };
     expect(stranger.action.targetIsCharacter).toBe(false);
+  });
+});
+
+describe("試遊2回目の指示（設計書 2026-12-19 試遊2回目 2・5・6・9・10）", () => {
+  const worldEventSystem = () => buildWorldEventPrompt({ state: sampleState(), persona: samplePersona(), seed, at: sampleState().currentDate, action }).system;
+  const initialSystem = () => buildInitialWorldPrompt({ persona: samplePersona(), title: "t", premise: "p", rules: [], startDate: "2026-12-19T09:00:00+09:00" }).system;
+
+  it("世界の出来事：カテゴリの意味を渡し、premise 以外の不思議な現象を起こさせない", () => {
+    const system = worldEventSystem();
+    for (const category of ["protagonist", "world_change", "relationship", "society", "daily", "accident", "past_effect"]) expect(system, category).toContain(category);
+    expect(system).toContain("premise が働く、またはその余波");
+    expect(system).toContain("premise 以外の不思議な現象は、どのカテゴリでも起こさない");
+  });
+
+  it("世界の出来事：recentEvents と同じ物・同じ話題を繰り返さない（伏線を進めるときを除く）", () => {
+    expect(worldEventSystem()).toContain("recentEvents と同じ物・同じ話題を繰り返さない");
+  });
+
+  it("描写：最後の段落の場所は、曜日・時間帯に自然な場所にする", () => {
+    const { system } = buildNarrationPrompt(narration());
+    expect(system).toContain("その曜日・時間帯にあなたがいて自然な場所");
+    expect(system).toContain("深夜・早朝は原則自宅");
+  });
+
+  it("描写：能力を回数や条件の説明つきで呼ばない", () => {
+    expect(buildNarrationPrompt(narration()).system).toContain("回数や条件の説明を付けて呼ばない");
+  });
+
+  it("初期の世界：能力は15字以内の短い名前にし、回数・条件はルールに書く", () => {
+    const system = initialSystem();
+    expect(system).toContain("15字以内の短い名前");
+    expect(system).toContain("回数・条件は名前に入れない");
+  });
+
+  it("初期の世界・顔ぶれの変化：関係の説明に、その時点から数える時間の言葉を書かない", () => {
+    const cast = buildCastChangePrompt({ state: sampleState(), narrative: "n", worldEvent: null, unknownToProtagonist: null, leavableIds: [] }).system;
+    for (const system of [initialSystem(), cast]) expect(system).toContain("今朝・さっき・昨日");
+  });
+});
+
+describe("人物像の推測の件数（設計書 2026-12-19 試遊2回目 3）", () => {
+  it("known が3件未満なら3件ほどを目安にし、根拠が薄ければ0件でよい", () => {
+    const { system } = buildPersonaInferencePrompt(samplePersona());
+    expect(system).toContain("known が3件未満なら、3件ほどを目安に");
+    expect(system).toContain("0件でよい");
+    expect(system).not.toContain("新しく推測できることが無ければ空");
   });
 });

@@ -5,10 +5,9 @@ import { samplePersona, sampleState } from "@/lib/engine/fixtures";
 import { charactersFromPeople } from "@/lib/engine/relations";
 import type { Choice, WorldState } from "@/lib/engine/schema";
 import { seededRng } from "@/lib/engine/scoring";
-import type { WorldLineAi } from "@/server/ai/port";
 import type { TurnInput } from "@/server/simulation/turn";
 
-export type CaseName = "normal" | "heavy" | "reaction";
+export type CaseName = "normal" | "heavy" | "reaction" | "premise";
 
 export const persona = samplePersona();
 
@@ -39,8 +38,11 @@ export const reactionChoice: Choice = {
  */
 export const REACTION_SEED = 1;
 
-export function turnInput(name: CaseName, ai: WorldLineAi, state: WorldState, choices: Choice[], seed: number): TurnInput {
-  const common = { ai, persona, state, choices, rng: seededRng(seed) };
+/** 通常の抽選なら出来事が起きない種を固定し、出番の強制で起きることを確かめる。 */
+const PREMISE_SEED = 5;
+
+export function turnInput(name: CaseName, state: WorldState, choices: Choice[], seed: number): Omit<TurnInput, "ai"> {
+  const common = { persona, state, choices, rng: seededRng(seed) };
   switch (name) {
     case "normal":
       return { ...common, action: { type: "choice", choiceId: choices[0].id }, timeSkip: "day", worldEvent: "never" };
@@ -54,6 +56,16 @@ export function turnInput(name: CaseName, ai: WorldLineAi, state: WorldState, ch
         action: { type: "choice", choiceId: reactionChoice.id },
         timeSkip: "week",
         worldEvent: "always",
+      };
+    case "premise":
+      return {
+        ...common,
+        state: { ...state, turn: 2, premiseLastSeenTurn: 0, abilityLastActivatedAt: null },
+        choices: firstChoices,
+        rng: seededRng(PREMISE_SEED),
+        action: { type: "choice", choiceId: firstChoices[0].id },
+        timeSkip: "day",
+        worldEvent: "auto",
       };
   }
 }

@@ -80,7 +80,7 @@ describe("toGenerationJsonSchema: strict=true（行動で未来が変わるタ�
   const schemas = {
     seed: () => buildSimulationOutputSchema(sampleState(), samplePersona(), { seed }),
     intent: () => buildActionIntentSchema(sampleState()),
-    choices: () => buildChoicesOutputSchema(sampleState()),
+    choices: () => buildChoicesOutputSchema(sampleState(), { abilityRule: "require" }),
     interpretation: () => buildInterpretationSchema(sampleState()),
     // 初期の世界（身近な人8人＝上限いっぱい）
     initialWorld: () =>

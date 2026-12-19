@@ -3,7 +3,7 @@ import { samplePersona, sampleState } from "./fixtures";
 import { charactersFromPeople } from "./relations";
 import type { EventCandidate, WorldState } from "./schema";
 import { seededRng } from "./scoring";
-import { chooseWorldEventSeed, isConspicuous, pickEventDay, pinCandidatesToSeed, REACTION_EVENT_DAY, shouldTriggerWorldEvent, type WorldEventSeed } from "./world-events";
+import { chooseWorldEventSeed, isConspicuous, pickCandidatesDay, pickEventDay, pinCandidatesToSeed, REACTION_EVENT_DAY, shouldTriggerWorldEvent, SINGLE_REGISTERED_CHANCE, type WorldEventSeed } from "./world-events";
 
 /** 身近な人2人（タク・ミナ）を登場人物に加えた状態 */
 function stateWithPeople(): WorldState {
@@ -284,5 +284,82 @@ describe("pinCandidatesToSeed（タネの決まりを、保存の前にプログ
     pinCandidatesToSeed([candidate], seed({ reactsToAction: true, withoutProtagonist: true }), "action-t3");
     expect(candidate.causeEventIds).toEqual(["ev-1"]);
     expect(candidate.effects[0]).toMatchObject({ knownByProtagonist: true });
+  });
+});
+
+describe("出来事の時刻は 8〜22時の枠から選ぶ（設計書 2026-12-19 試遊2回目 6）", () => {
+  it("開始日時を渡すと、6時間刻みの枠のうち 8〜22時に入るものだけを選ぶ", () => {
+    // 15:00 から1日 → 15:00(0), 21:00(0.25), 03:00(0.5), 09:00(0.75), 15:00(1)
+    const start = "2026-12-19T15:00:00+09:00";
+    const seen = new Set<number>();
+    for (let i = 0; i < 200; i++) seen.add(pickEventDay(1, seededRng(i), start));
+    expect([...seen].sort()).toEqual([0, 0.25, 0.75, 1]);
+  });
+
+  it("夜に数時間進めて枠が無ければ、最初の枠（行動と同じ時刻）にする", () => {
+    for (let i = 0; i < 20; i++) expect(pickEventDay(0.25, seededRng(i), "2026-12-19T23:00:00+09:00")).toBe(0);
+  });
+
+  it("開始日時を渡さなければ、今までと同じ", () => {
+    expect(pickEventDay(1, seededRng(3))).toBe(pickEventDay(1, seededRng(3), undefined));
+  });
+
+  it("反応の時刻が夜中になるなら、行動と同じ時刻にする", () => {
+    const reaction: WorldEventSeed = { category: "protagonist", characterIds: [], threadId: null, causeEventIds: ["a"], withoutProtagonist: false, reactsToAction: true };
+    expect(pickCandidatesDay(reaction, 1, seededRng(1), "2026-12-19T21:00:00+09:00")).toBe(0);
+    expect(pickCandidatesDay(reaction, 1, seededRng(1), "2026-12-19T09:00:00+09:00")).toBe(REACTION_EVENT_DAY);
+  });
+});
+
+describe("配役：身近な人が1人だけのとき（設計書 2026-12-19 試遊2回目 5）", () => {
+  /** 身近な人1人（タク）と、AIが作った人物の状態 */
+  function stateWithOne(withUnregistered: boolean): WorldState {
+    const s = sampleState();
+    if (!withUnregistered) s.characters = [];
+    s.characters.push(charactersFromPeople(samplePersona().people)[0]);
+    return s;
+  }
+  const quiet = { kind: "talk" as const, targetCharacterId: null, factId: null, approach: "normal" as const, summary: "様子を見る" };
+
+  it("その人が選ばれる確率は 0.5、外れたら登録していない人物だけから選ぶ", () => {
+    expect(SINGLE_REGISTERED_CHANCE).toBe(0.5);
+    const s = stateWithOne(true);
+    const registeredId = s.characters.find((c) => c.registeredPersonId !== null)!.id;
+    let registered = 0;
+    let others = 0;
+    for (let i = 0; i < 400; i++) {
+      const seed = chooseWorldEventSeed(s, samplePersona(), "a", seededRng(i), quiet);
+      expect(seed.characterIds).toHaveLength(1);
+      if (seed.characterIds[0] === registeredId) registered++;
+      else others++;
+    }
+    expect(registered / 400).toBeGreaterThanOrEqual(0.4);
+    expect(registered / 400).toBeLessThanOrEqual(0.6);
+    expect(others).toBeGreaterThan(0);
+  });
+
+  it("登録していない人物がいなければ、外れた回は人物なし", () => {
+    const s = stateWithOne(false);
+    const counts = { one: 0, none: 0 };
+    for (let i = 0; i < 200; i++) {
+      const seed = chooseWorldEventSeed(s, samplePersona(), "a", seededRng(i), quiet);
+      if (seed.characterIds.length === 0) counts.none++;
+      else counts.one++;
+    }
+    expect(counts.one).toBeGreaterThan(0);
+    expect(counts.none).toBeGreaterThan(0);
+  });
+});
+
+describe("chooseWorldEventSeed（カテゴリの指定。設計書 2026-12-19 試遊2回目 4）", () => {
+  it("category を指定すると、目立つ行動のあとでも反応のタネにせず、そのカテゴリにする", () => {
+    const s = sampleState();
+    s.characters.push(...charactersFromPeople(samplePersona().people));
+    const bold = { kind: "use_ability", approach: "bold", targetCharacterId: null } as const;
+    for (let i = 0; i < 100; i++) {
+      const seed = chooseWorldEventSeed(s, samplePersona(), "action-t3", seededRng(i), bold, { category: "world_change" });
+      expect(seed.category, String(i)).toBe("world_change");
+      expect(seed.reactsToAction, String(i)).toBe(false);
+    }
   });
 });

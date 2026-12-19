@@ -113,6 +113,24 @@ function findBackground(text: string, placesOnly = false): KeywordBackground | n
 }
 
 /**
+ * 文（「。」と改行で分ける）を後ろから探す。先に場所の言葉だけで探し、無ければ行動の言葉で探す（placesOnly なら場所だけ）。
+ * 段落の前のほうで否定とともに出た場所（「大学の講義もない」）より、主人公が最後にいる場所を使うため（設計書 2026-12-19 試遊2回目 6）
+ */
+function findBackgroundFromEnd(text: string, placesOnly = false): KeywordBackground | null {
+  const sentences = text.split(/[。\n]/).filter((s) => s.trim() !== "").reverse();
+  for (const s of sentences) {
+    const place = findBackground(s, true);
+    if (place) return place;
+  }
+  if (placesOnly) return null;
+  for (const s of sentences) {
+    const background = findBackground(s);
+    if (background) return background;
+  }
+  return null;
+}
+
+/**
  * 夜（19:00〜翌4:59）の背景。夕暮れの絵がある部屋と公園はそれを使い、駅は屋外として夜の街にする
  * （駅の改札内も、窓の外が昼のホームなので夜の街にする）
  */
@@ -155,12 +173,14 @@ export function pickBackground(input: {
   const lastParagraph = splitParagraphs(input.narrative).at(-1) ?? "";
   // 異変（world_change）のあとは、最後の段落にはっきり書かれた場所があるときだけその場所にし、無ければ異変の背景にする
   if (latest?.category === "world_change") {
-    const place = findBackground(lastParagraph, true);
+    const place = findBackgroundFromEnd(lastParagraph, true);
     return place ? fit(place) : "unreal";
   }
   const lastAction = input.eventHistory.findLast((e) => e.outcome !== null);
   const action = [lastAction?.title ?? "", lastAction?.summary ?? ""].join("\n");
-  for (const text of [lastParagraph, action, [latest?.title ?? "", latest?.summary ?? "", input.narrative].join("\n")]) {
+  const fromLast = findBackgroundFromEnd(lastParagraph);
+  if (fromLast) return fit(fromLast);
+  for (const text of [action, [latest?.title ?? "", latest?.summary ?? "", input.narrative].join("\n")]) {
     const background = findBackground(text);
     if (background) return fit(background);
   }

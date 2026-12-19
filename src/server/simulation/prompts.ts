@@ -60,7 +60,7 @@ const ROLE_RULE = "人物は role の立場・仕事のまま話し、動く（�
 /** 曜日に合わせる指示（描写と導入文で同じ。設計書 2026-12-19 試遊の修正 10） */
 const WEEKDAY_RULE = "日付の曜日に合わせる。土日に授業・通常の仕事がある前提にしない（祝日は考えない）";
 
-/** 能力を使う選択肢を具体的にする指示（ターン後の選択肢と最初の選択肢で同じ。設計書 2026-12-19 試遊の修正 4） */
+/** 能力を使う選択肢を具体的にする指示（ターン後の選択肢。最初の選択肢では use_ability を出さない。設計書 2026-12-19 試遊の修正 4・試遊2回目 4） */
 const ABILITY_CHOICE_RULE = "use_ability の選択肢は、何に・どう使うかを label に具体的に書く。能力が言葉・文・投稿などで働くなら、その文面を「」で入れる";
 
 // ───────── 自由入力の読み替え（interpretAction） ─────────
@@ -71,12 +71,16 @@ ${ACTION_KINDS}
 - factId：打ち明けるなどの対象の事実（knownFacts のID）。無ければ null
 - reveal は相手と、knownFacts の事実の ID の両方が必須。どちらかが無いなら reveal にしない（talk・other など）
 - summary：ひとことの要約（日本語）
-- feasible は世界のルールに反するかだけで決め、成功しそうかは考えない（rules に反するときだけ false）`;
+- feasible は世界のルールに反するかだけで決め、成功しそうかは考えない（rules に反するときだけ false）
+- 回数・頻度のルールは currentDate と abilityLastActivatedAt で判断する。不明なら回数の制限では false にしない。null は発動を記録していない（回数の制限で拒まない）`;
 
 export function buildInterpretActionPrompt(state: WorldState, text: string): Prompt {
+  const day = describeGameTime(state.currentDate);
   const user = JSON.stringify({
     premise: state.premise,
     rules: state.rules.map((r) => r.description),
+    currentDate: day === null ? state.currentDate : `${state.currentDate} ${day}`,
+    abilityLastActivatedAt: state.abilityLastActivatedAt === undefined ? "不明" : state.abilityLastActivatedAt,
     protagonist: { occupation: state.protagonist.occupation, abilities: state.protagonist.abilities },
     characters: state.characters.map(({ id, name, role }) => ({ id, name, role })),
     knownFacts: knownFacts(state),
@@ -89,6 +93,10 @@ export function buildInterpretActionPrompt(state: WorldState, text: string): Pro
 
 const WORLD_EVENT_SYSTEM = `あなたは「WorldLine」の世界シミュレーター。現実のユーザーが主人公の、非現実的な出来事が起きた世界で、プログラムが決めたタネ（seed）に沿った出来事を1件書く。
 - カテゴリは seed.category、人物は characters（タネの人物）だけ。seed.thread があれば、それを進めるか解決する
+- カテゴリの意味：protagonist＝主人公自身に起きること／world_change＝premise が働く、またはその余波が周りや生活に出ること（premise は主人公に起きた非現実的な出来事・能力）／relationship＝人と人の関係の変化／society＝学校・職場・街・ニュースなど社会の動き／daily＝日常の小さな出来事／accident＝思いがけない事故や偶然／past_effect＝過去の出来事や選択が今になって効いてくること
+- premise 以外の不思議な現象は、どのカテゴリでも起こさない（時間が戻る・物が勝手に動く・水が逆に流れる など。現実に起こりうることか、premise の働きだけ）
+- world_change でも主人公の能力を新たに発動させない（発動は主人公の行動だけ）。premise の働きが周りや生活に出る場面か、これまでの能力の余波を描く
+- recentEvents と同じ物・同じ話題を繰り返さない（seed.thread を進めるときを除く）
 - seed.withoutProtagonist が true なら、主人公のいない登場人物どうしの場面にする（主人公はまだ知らない）
 - thisTurnAction（主人公の行動と結果）を受けてよい。原因にした出来事のIDは causeEventIds に書く
 - seed.reactsToAction が true なら、thisTurnAction のあと（currentDate の時点）に、人や世界がどう気づき・反応したかを書く（目撃・噂・疑い・ニュース など）。行動の場面そのものは書き直さない。成否（level）と矛盾させない。characters が空なら、架空の目撃者を作らず、その行動から自然に残る痕跡（物の位置・記録・ニュース など）で描く。thisTurnAction.choiceLabel があれば、それが主人公のしようとした具体的な行動（成否は level が正。label のとおりに成し遂げたことにしない）
@@ -173,7 +181,8 @@ const NARRATION_SYSTEM = `あなたは「WorldLine」の語り手。プログラ
 - recentEvents の kind が action のものは主人公がした行動。levelLabel（成否）のとおりに扱い、失敗した行動を成し遂げたことにしない
 - recentEvents の kind が world_event のものは、主人公が知っているか分からない。それを根拠に、主人公が思い出す・知っている描写にしない
 - premise の出来事は導入ですでに描いた。それが起きた瞬間を描き直さない
-- 能力は protagonist.abilities の呼び方のまま書く（言い換えない）
+- 能力は protagonist.abilities の呼び方のまま書く（言い換えない）。回数や条件の説明を付けて呼ばない（「1日1回だけ聞こえる力」のようにしない）
+- 最後の段落（time.end）の場所は、その曜日・時間帯にあなたがいて自然な場所にする。深夜・早朝は原則自宅。日をまたいだら、前の場面の場所にとどまり続けない
 - protagonistCues（あなたの様子）・attitudeCues（人のあなたへの態度）は、このターン全体（行動・時間の経過・出来事）で変わったことの手がかり。すべてを行動の結果として語らない。言葉をそのまま写さず、表情・体調・しぐさ・周りの反応として場面に描く。数値やその増減は本文に書かない
 - 地の文は常体（だ・である）。主人公を指すときは必ず「あなた」（「私」「僕」にしない）。台詞の中の一人称や敬語は自由
 - 350〜500字（500字を超えない）。最後は登場人物のひとことか、気になる小さな引っかかりで終える。「次に何をすべきか考える」のような締めや選択肢は書かない
@@ -315,14 +324,17 @@ export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): P
 
 // ───────── 選択肢（proposeChoices） ─────────
 
-const CHOICES_SYSTEM = `あなたは「WorldLine」の選択肢の作り手。描写（narrative）のあと、主人公が次に取る行動の選択肢を3件作る。プレイヤーが思わず選びたくなる案にする。
+const CHOICES_SYSTEM = `あなたは「WorldLine」の選択肢の作り手。描写（narrative）のあと、主人公が次に取る行動の選択肢を4件作る。プレイヤーが思わず選びたくなる案にする。あわせて、描写のあとの主人公の目標（goals）を出す。
 ${ACTION_KINDS}
-- pendingDecision があれば、すべての選択肢をその問いへの答えにする（応じる・断る・別の形で応える など）。この規則を、下の作り方より優先する
+- pendingDecision があれば、すべての選択肢をその問いへの答えにする（4件とも。応じる・断る・別の形で応える など）。この規則を、下の役割より優先する（abilityRule の件数の決まりは守る）
+- 4件の役割：1件目＝能力に関わる案（abilityRule に従う）／2件目＝目標を進める案（goals のどれかに近づく行動。goals が0件なら protagonist.currentGoals）／3件目＝自由な案（描写の最後の引っかかりに応える（主人公が知り得ることだけ）か、persona.interests を活かす）／4件目＝自由な案の「やらかし」（大胆・少し危ない・笑える行動。approach は bold）
+- abilityRule（プログラムが決めた use_ability の決まり）：require＝ちょうど1件を use_ability にする／optional＝決断への答えとして能力を使う案を1件まで出してよい／forbid＝use_ability は出さない（今日はもう能力を使った・使えるか分からない）。決断待ちでなければ、1件目は能力の発動を伴わない、能力に関わる案（聞いた言葉の意味を考える・次にどう使うか確かめる など）／none＝能力の決まりなし（能力が無い世界線。1件目も自由な案）
+- use_ability の案は、ルールに反しない使い方にする（rules を守る。相手を選べない能力なら相手を指定しない・回数の制限を超えない など）
 - persona_aligned（人物像に沿う）と unexpected（普段しないが、ありえる）を両方混ぜる
 - label は具体的に（誰に・どこで・何を）、25字以内を目安に。結果は書かない
 - ${ABILITY_CHOICE_RULE}
-- 3件のうち1件は「やらかし」：大胆・少し危ない・笑える行動（approach は bold）
-- 1件は描写の最後の引っかかりに応える（主人公が知り得ることだけ）。1件は persona.interests を活かす（自然に結べるときだけ）
+- goals：描写のあとの主人公の目標を0〜3件、各40字以内。冒頭の謎・約束・やりかけのことなど、話の糸を残す。片付いた目標は外す。変わらなければ今の目標をそのまま出してよい
+- goals に、unknownToProtagonist（主人公の知らないこと）を入れない
 - recentActions（主人公の最近の行動）・previousChoiceLabels（前に出した選択肢）と同じ場所・同じ行動の案は、言い換えても出さない
 - unknownToProtagonist は主人公のいない場面で起きたこと（主人公は知らない）。それを知っている前提の選択肢にしない
 - 各選択肢に行動の形（intent）を付ける。相手は characters、事実は knownFacts のIDだけ（無ければ null）
@@ -331,9 +343,10 @@ ${ACTION_KINDS}
 - 日本語`;
 
 export function buildChoicesPrompt(
-  input: Pick<ProposeChoicesInput, "state" | "persona" | "narrative"> & Partial<Pick<ProposeChoicesInput, "previousChoiceLabels" | "unknownToProtagonist">>,
+  input: Pick<ProposeChoicesInput, "state" | "persona" | "narrative"> &
+    Partial<Pick<ProposeChoicesInput, "previousChoiceLabels" | "unknownToProtagonist" | "abilityRule">>,
 ): Prompt {
-  const { state, persona, narrative, previousChoiceLabels = [], unknownToProtagonist = null } = input;
+  const { state, persona, narrative, previousChoiceLabels = [], unknownToProtagonist = null, abilityRule = "none" } = input;
   const user = JSON.stringify({
     premise: state.premise,
     rules: state.rules.map((r) => r.description),
@@ -347,6 +360,7 @@ export function buildChoicesPrompt(
     characters: state.characters.map(({ id, name, role, trust }) => ({ id, name, role, trust })),
     knownFacts: knownFacts(state),
     pendingDecision: state.pendingDecision ? { question: state.pendingDecision.question } : null,
+    abilityRule,
     // 同じ案の繰り返しを避けるため、主人公の最近の行動（要約だけ）と前のターンの選択肢を渡す（設計書 2026-12-17 A-4）
     recentActions: state.eventHistory
       .filter((e) => e.outcome !== null)
@@ -367,6 +381,7 @@ const CAST_CHANGE_SYSTEM = `あなたは「WorldLine」の登場人物の記録�
 - unknownToProtagonist（主人公のいない場面）にだけ出た人は joined に入れない
 - name は本文での呼び名そのまま。名前が無ければ本文での呼び方（例：隣の席の学生）。「相手」「その人」「彼」「彼女」のような代名詞は name にしない。characters にいる人を、別の呼び方で入れ直さない
 - role・relationship・goals は、本文から無理なく言えることだけ。relationship は、どこで・どう知り合ったか
+- relationship に、今朝・さっき・昨日 のような、その時点から数える時間の言葉を書かない（あとで読んでも正しい書き方にする）
 - evidence は、その人とあなたが会っている本文の一節を、そのまま短く引用する（60字まで）。evidence には name の文字をそのまま含める（name の入らない台詞だけの引用にしない）
 - left：leavableCharacters のうち、もう物語に戻らない退場（引っ越し・転校・転職・関係を断つ など）が narrative か worldEvent にはっきり書かれた人だけ
 - 「帰っていった」「席を立った」のように、その場を離れただけの人は left に入れない
@@ -393,7 +408,8 @@ const PERSONA_INFERENCE_SYSTEM = `あなたは「WorldLine」の人物像の推�
 - カテゴリ（category）：basic（基本情報）/ daily（日常生活）/ ability（能力・経験）/ value（価値観）/ relation（人間関係）/ tendency（行動傾向）
 - 各項目は、プロフィールから無理なく言えることを、ひとこと（200文字以内）で書く。決めつけや、他人を特定できる内容は書かない
 - known（すでにある項目）と doNotInfer（本人が否定した項目）と同じ内容や言い換えは出さない
-- 最大6件。新しく推測できることが無ければ空
+- 最大6件。known が3件未満なら、3件ほどを目安に、職業・興味・大事にしていることから控えめな推測を出す
+- 根拠が薄いとき・doNotInfer の言い換えしか思いつかないときは、無理に作らず0件でよい
 - 日本語`;
 
 /** 人物像の推測。否定した項目は「推測しないもの」（doNotInfer）としてだけ渡す。身近な人は渡さない（設計書 2026-12-05 5.2） */
@@ -430,14 +446,16 @@ const INITIAL_WORLD_SYSTEM = `あなたは「WorldLine」の世界の作り手�
 ${ACTION_KINDS}
 - protagonist：出来事の直後の主人公（職業・所持金（扱わないなら null）・能力・今の目標）
 - protagonist.abilities の能力の名前は premise の言葉を使う。別の言葉に言い換えない（例：「心の声」を「心音」にしない）
+- 能力の名前は15字以内の短い名前にする（例：「心の声を聞く力」）。回数・条件は名前に入れない（それはルールに書いてある）
+- 人物の relationship（関係の説明）に、今朝・さっき・昨日 のような、その時点から数える時間の言葉を書かない（あとで読んでも正しい書き方にする）
 - people（身近な人）は、すでに登場人物としている。characters には入れない
 - characters：身近な人以外の人物を必ず1〜5人（0人にしない）。ID は npc-1 から順に重複なく。各人物は自分の目的（goals）を持つ
 - facts：世界の事実（秘密を含む）を最大10件。ID は fact-1 から順。knownByProtagonist は主人公が知っているか。人物の knownFactIds は、その人が知っている事実のID
 - openingNarrative：導入文。400〜600字、主人公を「あなた」とする二人称。出来事が起きた朝から始め、選択肢は書かない。世界の法則（rules）を守る
 - openingNarrative は startDay（始まりの日）の場面。${WEEKDAY_RULE}
 - openingNarrative の地の文は常体（だ・である）。主人公を指すときは必ず「あなた」（「私」「僕」にしない）。台詞の中の一人称や敬語は自由
-- choices：最初の選択肢を3件。persona_aligned と unexpected を必ず1件以上ずつ含める。intent の相手は people の id か、作った npc-… の ID
-- ${ABILITY_CHOICE_RULE}
+- choices：最初の選択肢を4件。persona_aligned と unexpected を必ず1件以上ずつ含める。intent の相手は people の id か、作った npc-… の ID
+- 最初の選択肢では use_ability は出さない（導入で premise はもう起きた）。能力があれば、1件は能力に関わる、発動を伴わない案にする（何が起きたか確かめる・誰かに様子を聞く・次にどう使うか考える など）。残りは、導入の最後の引っかかりに応える案・persona.interests を活かす案・大胆な「やらかし」（approach は bold）
 - talk・reveal・help・confront は相手が必須。reveal は、knownByProtagonist が true の事実の ID も必須。相手のいない行動は use_ability・work・rest・other にする（label と intent を一致させる）
 - 日本語`;
 

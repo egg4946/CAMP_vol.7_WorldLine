@@ -160,6 +160,9 @@ export function buildInitialWorld(
       threads: [],
       bonds: initialBonds(characters, input.persona.people),
       pendingDecision: null,
+      // 導入で premise は物語に出た。能力は導入では発動したと記録しない（設計書 2026-12-19 試遊2回目 4）
+      premiseLastSeenTurn: 0,
+      abilityLastActivatedAt: null,
     },
     choices,
   };

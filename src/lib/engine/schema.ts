@@ -174,6 +174,8 @@ export const EventRecord = z.object({
   causeEventIds: z.array(EntityId),
   /** 行動の記録なら、その結果（成功／一部成功／失敗）。世界の出来事は null */
   outcome: OutcomeLevel.nullable(),
+  /** 世界のルールに反した自由入力だったので、抽選せずに失敗にした（true のときだけ入れる。設計書 2026-12-19 試遊2回目 11） */
+  ruleViolation: z.literal(true).optional(),
 });
 export type EventRecord = z.infer<typeof EventRecord>;
 
@@ -201,6 +203,16 @@ export const WorldState = z.object({
   bonds: z.array(Bond),
   /** 決断が必要な出来事で時間が止まったとき、何への決断か。次のターンに進んだら消す */
   pendingDecision: PendingDecision.nullable(),
+  /**
+   * premise（能力・出来事）が最後に物語に出たターン（ルール違反でない use_ability の行動か、採用した world_change の出来事）。
+   * 無ければ 0（導入で出た）。公開しない（設計書 2026-12-19 試遊2回目 4）
+   */
+  premiseLastSeenTurn: z.number().int().min(0).optional(),
+  /**
+   * 能力を最後に実際に発動した日時（ルール違反でない use_ability の行動だけ。world_change の余波では変えない）。
+   * null は記録を始めてから発動していない。無い（古い状態）は分からない。公開しない
+   */
+  abilityLastActivatedAt: z.string().nullable().optional(),
 });
 export type WorldState = z.infer<typeof WorldState>;
 

@@ -8,7 +8,7 @@ import { LoadingScene } from "@/components/loading-scene";
 import { Button } from "@/components/ui/button";
 import type { PersonaFactCategory } from "@/lib/engine/schema";
 import type { z } from "zod";
-import { FACT_CATEGORY_LABELS, PRIVACY_NOTICE } from "@/lib/copy";
+import { FACT_CATEGORY_LABELS, INFER_EMPTY_NOTICE, PRIVACY_NOTICE } from "@/lib/copy";
 import { factCandidates, isUnknownCreationResult } from "@/lib/errors/creation";
 import type { ErrorAction } from "@/lib/errors/describe";
 import { createLatestRequest } from "@/lib/latest-request";
@@ -42,6 +42,8 @@ export function MeScreen() {
   const [inferring, setInferring] = useState<"full" | "inline" | null>(null);
   const [inferDeclined, setInferDeclined] = useState(false);
   const [inferError, setInferError] = useState<unknown>(null);
+  // 推測が終わったのに項目が1件も無いとき、「まだ項目がありません」ではなく、そう伝える
+  const [inferredEmpty, setInferredEmpty] = useState(false);
   // 推測は最新の1件だけを生かす。手動（もう一度推測する）でも、画面を離れたら止め、遅れて返った結果は反映しない
   const [latest] = useState(createLatestRequest);
   // この画面で「違う」と答えた項目。下の折りたたみへすぐ移さず、その場に残して戻せるようにする
@@ -51,6 +53,7 @@ export function MeScreen() {
     async (personaId: string, show: "full" | "inline" = "inline") => {
       const signal = latest.start();
       setInferError(null);
+      setInferredEmpty(false);
       setInferring(show);
       try {
         const result = await consentedCall("inferPersonaFacts", () => inferPersonaFacts(personaId, signal));
@@ -58,6 +61,7 @@ export function MeScreen() {
         if (result === "declined") return setInferDeclined(true);
         setInferDeclined(false);
         setPersona(result);
+        setInferredEmpty(result.facts.every((f) => f.status === "rejected"));
       } catch (error) {
         if (!signal.aborted && !isAbort(error)) setInferError(error);
       } finally {
@@ -150,7 +154,9 @@ export function MeScreen() {
         );
       })}
 
-      {visible.every((f) => f.status === "rejected") && !inferDeclined && <p className="text-muted-foreground">まだ項目がありません。</p>}
+      {visible.every((f) => f.status === "rejected") && !inferDeclined && (
+        <p className="text-muted-foreground">{inferredEmpty ? INFER_EMPTY_NOTICE : "まだ項目がありません。"}</p>
+      )}
 
       {rejected.length > 0 && (
         <details className="rounded-lg border border-border bg-card/60 p-4">

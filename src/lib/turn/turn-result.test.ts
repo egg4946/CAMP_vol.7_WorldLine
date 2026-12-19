@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { turnResultOf } from "./turn-result";
 
-const record = (over: Partial<{ id: string; turn: number; title: string; outcome: "success" | "partial" | "failure" | null }>) => ({
+const record = (over: Partial<{ id: string; turn: number; title: string; outcome: "success" | "partial" | "failure" | null; ruleViolation: true }>) => ({
   id: "ev",
   turn: 1,
   at: "2026-12-17T09:00:00+09:00",
@@ -48,5 +48,19 @@ describe("turnResultOf", () => {
   it("行動の記録が見つからなければ、成否は null（出来事だけ出す）", () => {
     const state = { turn: 3, eventHistory: [record({ id: "ev-c", turn: 3, title: "雨が続く" })] };
     expect(turnResultOf(state, { type: "free_text", text: "x" })).toEqual({ action: "x", outcome: null, events: ["雨が続く"] });
+  });
+});
+
+describe("turnResultOf：ルール違反（設計書 2026-12-19 試遊2回目 11）", () => {
+  it("このターンの行動がルール違反なら ruleViolation: true", () => {
+    const state = { turn: 2, eventHistory: [record({ id: "action-t2", turn: 2, outcome: "failure", ruleViolation: true })] };
+    expect(turnResultOf(state, { type: "free_text", text: "能力を2回使う" })?.ruleViolation).toBe(true);
+  });
+  it("ルール違反でなければ付けない（前のターンのルール違反も使わない）", () => {
+    const state = {
+      turn: 2,
+      eventHistory: [record({ id: "action-t1", turn: 1, outcome: "failure", ruleViolation: true }), record({ id: "action-t2", turn: 2, outcome: "success" })],
+    };
+    expect(turnResultOf(state, { type: "free_text", text: "休む" })).not.toHaveProperty("ruleViolation");
   });
 });

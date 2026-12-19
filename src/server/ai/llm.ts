@@ -90,7 +90,7 @@ export class LlmWorldLineAi implements WorldLineAi {
   }
 
   async proposeChoices({ signal, ...input }: Parameters<WorldLineAi["proposeChoices"]>[0]): Promise<ChoicesOutput> {
-    const output = await this.gateway.generateStructured(buildChoicesPrompt(input), buildChoicesOutputSchema(input.state), { signal });
+    const output = await this.gateway.generateStructured(buildChoicesPrompt(input), buildChoicesOutputSchema(input.state, { abilityRule: input.abilityRule }), { signal });
     return ChoicesOutput.parse(output);
   }
 

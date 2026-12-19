@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GEMINI_BASE_URL, GROQ_BASE_URL, OPENAI_BASE_URL } from "./config";
-import { checkLlm } from "./health";
+import { checkLlm, checkLlmCached, clearLlmHealthCache, forPublic, HEALTH_CACHE_MS } from "./health";
 
 const KEY = "gsk_test_secret_value";
 const fakeFetch = (respond: () => Promise<Response>) => vi.fn<typeof fetch>(async () => respond());
@@ -141,5 +141,49 @@ describe("checkLlm: openai", () => {
     expect((await checkLlm("openai", models([{ id: "gpt-5.4-nano" }]))).llm).toBe("MODEL_NOT_FOUND");
     expect((await checkLlm("openai", fakeFetch(async () => new Response("", { status: 403 })))).llm).toBe("UNAUTHORIZED");
     expect((await checkLlm("openai", fakeFetch(async () => Promise.reject(new TypeError("fetch failed"))))).llm).toBe("UNREACHABLE");
+  });
+});
+
+describe("forPublic（設計書 2026-12-19 試遊2回目 13）", () => {
+  it("本番ではモデル一覧を返さない（形は変えない）", () => {
+    const status = { llm: "READY" as const, configuredModel: "m", availableModels: ["a", "b"] };
+    expect(forPublic(status, "production")).toEqual({ llm: "READY", configuredModel: "m", availableModels: [] });
+    expect(forPublic(status, "development").availableModels).toEqual(["a", "b"]);
+    expect(forPublic(status, undefined).availableModels).toEqual(["a", "b"]);
+  });
+});
+
+describe("checkLlmCached", () => {
+  beforeEach(() => {
+    clearLlmHealthCache();
+    vi.stubEnv("OPENAI_API_KEY", KEY);
+    vi.stubEnv("OPENAI_MODEL_ID", "gpt-6-luna");
+  });
+
+  it("READY の結果は60秒キャッシュし、過ぎたら取り直す", async () => {
+    expect(HEALTH_CACHE_MS).toBe(60_000);
+    const fetchMock = models([{ id: "gpt-6-luna" }]);
+    expect((await checkLlmCached("openai", { now: 0, fetchImpl: fetchMock })).llm).toBe("READY");
+    expect((await checkLlmCached("openai", { now: 59_999, fetchImpl: fetchMock })).llm).toBe("READY");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await checkLlmCached("openai", { now: 60_000, fetchImpl: fetchMock });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("READY でない結果はキャッシュしない（直ったらすぐ使える）", async () => {
+    const down = fakeFetch(async () => Promise.reject(new TypeError("fetch failed")));
+    expect((await checkLlmCached("openai", { now: 0, fetchImpl: down })).llm).toBe("UNREACHABLE");
+    const up = models([{ id: "gpt-6-luna" }]);
+    expect((await checkLlmCached("openai", { now: 1, fetchImpl: up })).llm).toBe("READY");
+    expect(up).toHaveBeenCalledTimes(1);
+  });
+
+  it("サービスごとに分けてキャッシュする", async () => {
+    vi.stubEnv("GEMINI_API_KEY", KEY);
+    vi.stubEnv("GEMINI_MODEL_ID", "gemini-x");
+    await checkLlmCached("openai", { now: 0, fetchImpl: models([{ id: "gpt-6-luna" }]) });
+    const gemini = models([{ id: "models/gemini-x" }]);
+    expect((await checkLlmCached("gemini", { now: 1, fetchImpl: gemini })).llm).toBe("READY");
+    expect(gemini).toHaveBeenCalledTimes(1);
   });
 });

@@ -5,7 +5,7 @@ import { AdvanceRequest, CreateWorldRequest, WorldSetupProposal } from "@/contra
 import { applyEvent } from "@/lib/engine/apply";
 import { samplePersona, sampleState } from "@/lib/engine/fixtures";
 import { SimulationOutput, WorldState, type UserPersona } from "@/lib/engine/schema";
-import { buildInitialState } from "@/lib/engine/relations";
+import { buildInitialState, buildInitialWorld } from "@/lib/engine/relations";
 import { selectEvent, seededRng } from "@/lib/engine/scoring";
 import { buildChoicesOutputSchema, buildInterpretationSchema } from "@/lib/engine/action-schema";
 import { validateIntent } from "@/lib/engine/action";
@@ -81,6 +81,14 @@ describe("MockWorldLineAi は AI出力の契約を満たす", () => {
       }),
     );
     for (const c of out.choices) AdvanceRequest.parse({ requestId: crypto.randomUUID(), action: { type: "choice", choiceId: c.id } });
+  });
+
+  it("createInitialWorld の最初の選択肢は4件で、use_ability が無く、buildInitialWorld のあと全部使える（設計書 2026-12-19 試遊2回目）", async () => {
+    const input = { persona, title: "時間停止", premise: "時間を止められる", rules: [{ id: "r1", description: "10秒まで" }], startDate: "2026-12-02T08:00:00+09:00" };
+    const { state, choices } = buildInitialWorld(InitialWorldOutput.parse(await ai.createInitialWorld(input)), input);
+    expect(choices).toHaveLength(4);
+    expect(choices.some((c) => c.intent.kind === "use_ability")).toBe(false);
+    for (const c of choices) expect(validateIntent(c.intent, state), c.id).toEqual([]);
   });
 
   it("createInitialWorld の出力を buildInitialState に通すと、登録した人が全員いる", async () => {
@@ -210,7 +218,9 @@ describe("MockWorldLineAi は AI出力の契約を満たす", () => {
 
   it("proposeChoices の出力は buildChoicesOutputSchema を通り、IDはそのまま次のターンに渡せる", async () => {
     for (const s of [state, stateWithPeople()]) {
-      const out = buildChoicesOutputSchema(s).parse(await ai.proposeChoices({ persona, state: s, narrative: "...", previousChoiceLabels: [], unknownToProtagonist: null }));
+      const out = buildChoicesOutputSchema(s, { abilityRule: "none" }).parse(
+        await ai.proposeChoices({ persona, state: s, narrative: "...", previousChoiceLabels: [], unknownToProtagonist: null, abilityRule: "none" }),
+      );
       ChoicesOutput.parse(out);
       for (const c of out.choices) {
         AdvanceRequest.parse({ requestId: crypto.randomUUID(), action: { type: "choice", choiceId: c.id } });
@@ -219,10 +229,23 @@ describe("MockWorldLineAi は AI出力の契約を満たす", () => {
     }
   });
 
+  it("proposeChoices：4件で、require なら use_ability が1件、それ以外は0件。goals を返し、生成のスキーマを通る（設計書 2026-12-19 試遊2回目）", async () => {
+    for (const s of [state, stateWithPeople()]) {
+      for (const abilityRule of ["require", "optional", "forbid", "none"] as const) {
+        const raw = await ai.proposeChoices({ persona, state: s, narrative: "...", previousChoiceLabels: [], unknownToProtagonist: null, abilityRule });
+        const out = buildChoicesOutputSchema(s, { abilityRule }).parse(raw);
+        expect(out.choices).toHaveLength(4);
+        expect(out.choices.filter((c) => c.intent.kind === "use_ability")).toHaveLength(abilityRule === "require" ? 1 : 0);
+        expect(out.goals).toEqual(s.protagonist.currentGoals.slice(0, 1));
+        for (const c of out.choices) expect(validateIntent(c.intent, s)).toEqual([]);
+      }
+    }
+  });
+
   it("proposeChoices：pendingDecision があれば、選択肢の文がその問いに触れる", async () => {
     const s = sampleState();
     s.pendingDecision = { eventId: "ev-2", question: "友人Aの誘いに乗る？" };
-    const { choices } = await ai.proposeChoices({ persona, state: s, narrative: "...", previousChoiceLabels: [], unknownToProtagonist: null });
+    const { choices } = await ai.proposeChoices({ persona, state: s, narrative: "...", previousChoiceLabels: [], unknownToProtagonist: null, abilityRule: "optional" });
     expect(choices.some((c) => c.label.includes("友人Aの誘いに乗る？"))).toBe(true);
   });
 });

@@ -24,6 +24,7 @@ export function samplePersona(): UserPersona {
 export function sampleState(): WorldState {
   return {
     turn: 2,
+    premiseLastSeenTurn: 2,
     currentDate: "2026-12-05T09:00:00+09:00",
     premise: "明日から10秒間だけ時間を止められるようになる",
     protagonist: {

@@ -330,3 +330,21 @@ describe("placeProp（小物の置き場所）", () => {
     expect(SCENE_PROP_SIZES["umbrella-folded"]).toEqual({ width: 22, height: 17 });
   });
 });
+
+describe("pickBackground：最後の段落は文の後ろから探す（設計書 2026-12-19 試遊2回目 6）", () => {
+  it("否定で出た場所より、最後の文の場所を使う（カフェの場面が学校にならない）", () => {
+    const narrative = "大学の講義もいつもの通学もないあなたは、初めて入るカフェの窓際に腰を下ろしていた。あなたは、聞こえた言葉を抱えたまま、店内の様子をもう一度見渡す。";
+    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative })).toBe("indoor");
+  });
+
+  it("最後の文に場所が無ければ、前の文を後ろから探す", () => {
+    const narrative = "あなたは大学を出た。そのあと病院の待合室にいた。名前が呼ばれるのを待つ。";
+    expect(pickBackground({ eventHistory: [], currentDate: NOON, narrative })).toBe("hospital-waiting");
+  });
+
+  it("異変のあとも、最後の段落を文の後ろから探す", () => {
+    const narrative = "大学の講義はない。あなたはカフェの席で、窓の外を見ていた。";
+    const latest = event({ category: "world_change" });
+    expect(pickBackground({ eventHistory: [latest], currentDate: NOON, narrative })).toBe("indoor");
+  });
+});

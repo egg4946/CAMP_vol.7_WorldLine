@@ -1,4 +1,4 @@
-import { OUTCOME_LABELS, STAT_LABELS } from "@/lib/copy";
+import { OUTCOME_LABELS, RULE_VIOLATION_NOTE, STAT_LABELS } from "@/lib/copy";
 import type { Stat } from "@/lib/engine/schema";
 import type { TurnResult } from "@/lib/turn/turn-result";
 import { cn } from "@/lib/utils";
@@ -48,6 +48,7 @@ export function TurnResultCard({
           <span className="text-muted-foreground">あなたの行動：</span>「{result.action}」
         </p>
       </div>
+      {result.ruleViolation && <p className="text-sm text-destructive">{RULE_VIOLATION_NOTE}</p>}
       {changed.length > 0 && (
         <ul className="flex flex-wrap gap-2" aria-label="数値の変化">
           {changed.map(({ key, label, v }) => (

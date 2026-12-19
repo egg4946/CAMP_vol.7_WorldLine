@@ -21,6 +21,7 @@ import type {
   WorldRule,
   WorldState,
 } from "@/lib/engine/schema";
+import type { AbilityChoiceRule } from "@/lib/engine/premise";
 import type { WorldEventSeed } from "@/lib/engine/world-events";
 import type { z } from "zod";
 
@@ -50,10 +51,12 @@ export type ProposeChoicesInput = {
   persona: UserPersona;
   state: WorldState;
   narrative: string;
-  /** 前のターンに出した選択肢のラベル（最大3件。選ばれなかったものも）。同じ案を繰り返さないために使う */
+  /** 前のターンに出した選択肢のラベル（最大4件。選ばれなかったものも）。同じ案を繰り返さないために使う */
   previousChoiceLabels: string[];
   /** このターンの出来事が主人公のいない場面なら、そのタイトルと要約（主人公は知らない）。それ以外は null */
   unknownToProtagonist: { title: string; summary: string } | null;
+  /** use_ability の選択肢の決まり（プログラムが abilityChoiceRule で決める。設計書 2026-12-19 試遊2回目 4） */
+  abilityRule: AbilityChoiceRule;
   signal?: AbortSignal;
 };
 

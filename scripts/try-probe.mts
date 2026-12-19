@@ -12,6 +12,7 @@
  */
 import "dotenv/config";
 import { samplePersona, sampleState } from "@/lib/engine/fixtures";
+import { abilityChoiceRule } from "@/lib/engine/premise";
 import { checkLlm } from "@/server/ai/health";
 import { AiError, getAiGateway } from "@/server/ai/gateway";
 import { loadAiConfig } from "@/server/ai/config";
@@ -72,6 +73,7 @@ const choicesOk = report(
       narrative: "主人公は放課後の教室で、時間を止められることを誰にも言えずにいた。",
       previousChoiceLabels: [],
       unknownToProtagonist: null,
+      abilityRule: abilityChoiceRule(state),
     });
     return `選択肢 ${out.choices.length}件`;
   }),

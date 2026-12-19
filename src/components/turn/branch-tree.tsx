@@ -2,17 +2,18 @@
 
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { WorldNodeSummary } from "@/lib/screen-api";
 import { branchView, buildTreeLayout, latestNodeIdOf, type TreePoint } from "@/lib/turn/tree";
 import { cn } from "@/lib/utils";
 
 // 点と間隔は大きめにし、点の上にターン番号を出す（設計書 2026-12-19 試遊の修正 7）
-const CELL_X = 48;
-const CELL_Y = 34;
-const PAD = 16;
-const DOT = 10;
+const BASE_CELL_X = 48;
+const BASE_CELL_Y = 34;
+const BASE_PAD = 16;
+const BASE_DOT = 10;
 /** 点の上のターン番号の分だけ、上に足す余白（線は点から下と右にしか伸びないので、上なら線と重ならない） */
-const LABEL_SPACE = 12;
+const BASE_LABEL_SPACE = 12;
 
 /** マウスが使えるか（画面幅ではなく hover で分ける。設計書 7.3） */
 function useCanHover(): boolean {
@@ -27,19 +28,37 @@ function useCanHover(): boolean {
   return canHover;
 }
 
-/** 分岐の木（点と線は SVG）。PC は乗せると説明・押すと移動、スマホは選んでから「このターンを開く」 */
+/** 「大きく見る」で開く木の倍率（設計書 2026-12-19 試遊2回目 12） */
+const LARGE_SCALE = 1.6;
+
+/**
+ * 分岐の木（点と線は SVG）。PC は乗せると説明・押すと移動、スマホは選んでから「このターンを開く」。
+ * expandable なら「大きく見る」で、同じ木を大きくしたダイアログを開く（ダイアログの中は木と説明だけ。一覧は出さない）
+ */
 export function BranchTree({
   nodes,
   currentId,
   onOpen,
+  scale = 1,
+  expandable = true,
 }: {
   nodes: WorldNodeSummary[];
   currentId: string;
   onOpen: (nodeId: string) => void;
+  scale?: number;
+  expandable?: boolean;
 }) {
   const canHover = useCanHover();
   const [focusId, setFocusId] = useState<string | null>(null);
+  const [large, setLarge] = useState(false);
   if (nodes.length === 0) return null;
+
+  const CELL_X = BASE_CELL_X * scale;
+  const CELL_Y = BASE_CELL_Y * scale;
+  const PAD = BASE_PAD * scale;
+  const DOT = BASE_DOT * scale;
+  const LABEL_SPACE = BASE_LABEL_SPACE * scale;
+  const HIT = 12 * scale;
 
   const layout = buildTreeLayout(nodes);
   const latestId = latestNodeIdOf(nodes);
@@ -54,7 +73,14 @@ export function BranchTree({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="overflow-x-auto rounded-md border border-border bg-background/40">
+      {expandable && (
+        <div className="-mb-1 flex justify-end">
+          <Button size="sm" variant="outline" className="font-dot" onClick={() => setLarge(true)}>
+            大きく見る
+          </Button>
+        </div>
+      )}
+      <div className={cn("overflow-x-auto rounded-md border border-border bg-background/40", !expandable && "max-h-[65vh] overflow-y-auto")}>
         <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} shapeRendering="crispEdges" role="group" aria-label="分岐の木">
           {layout.edges.map(({ from, to }) => {
             const a = pos.get(from);
@@ -69,7 +95,7 @@ export function BranchTree({
                 // いまの世界線は明るく、ほかの枝は控えめに
                 stroke={onLine.has(from) && onLine.has(to) ? "var(--primary)" : "var(--muted-foreground)"}
                 strokeOpacity={onLine.has(from) && onLine.has(to) ? 1 : 0.5}
-                strokeWidth={2}
+                strokeWidth={2 * scale}
               />
             );
           })}
@@ -97,7 +123,7 @@ export function BranchTree({
                 }}
               >
                 {/* 押しやすいように透明の広い当たり */}
-                <rect x={c.cx - 12} y={c.cy - 12} width={24} height={24} fill="transparent" />
+                <rect x={c.cx - HIT} y={c.cy - HIT} width={HIT * 2} height={HIT * 2} fill="transparent" />
                 {isCurrent && (
                   <rect x={c.cx - DOT} y={c.cy - DOT} width={DOT * 2} height={DOT * 2} fill="var(--primary)" opacity={0.3} />
                 )}
@@ -118,7 +144,7 @@ export function BranchTree({
                   x={c.cx}
                   y={c.cy - DOT - 2}
                   textAnchor="middle"
-                  fontSize={9}
+                  fontSize={9 * scale}
                   className="font-dot"
                   fill={isCurrent ? "var(--primary)" : "var(--muted-foreground)"}
                   aria-hidden
@@ -151,25 +177,48 @@ export function BranchTree({
         </div>
       )}
 
-      {/* 一覧は、いまの世界線（古い順）と、ほかの枝の先端に分ける（別々の枝のターンを1列に混ぜない） */}
-      <div className="flex flex-col gap-1">
-        <p className="font-dot text-xs text-primary">いまの世界線</p>
-        <ol className="flex flex-col gap-1">
-          {view.line.map((id) => (
-            <li key={id}>
-              <NodeButton
-                turn={turnOf.get(id) ?? 0}
-                point={pointOf.get(id)}
-                current={id === currentId}
-                latest={id === latestId}
-                onOpen={() => onOpen(id)}
-              />
-            </li>
-          ))}
-        </ol>
-      </div>
+      {expandable && (
+        <Dialog open={large} onOpenChange={setLarge}>
+          <DialogContent className="max-w-[min(64rem,calc(100%-2rem))]">
+            <DialogHeader>
+              <DialogTitle className="font-dot">分岐の木</DialogTitle>
+              <DialogDescription>点を選ぶと、そのターンを開けます。</DialogDescription>
+            </DialogHeader>
+            <BranchTree
+              nodes={nodes}
+              currentId={currentId}
+              scale={LARGE_SCALE}
+              expandable={false}
+              onOpen={(id) => {
+                setLarge(false);
+                onOpen(id);
+              }}
+            />
+          </DialogContent>
+        </Dialog>
+      )}
 
-      {view.others.length > 0 && (
+      {/* 一覧は、いまの世界線（古い順）と、ほかの枝の先端に分ける（別々の枝のターンを1列に混ぜない）。大きく見るダイアログの中では出さない */}
+      {expandable && (
+        <div className="flex flex-col gap-1">
+          <p className="font-dot text-xs text-primary">いまの世界線</p>
+          <ol className="flex flex-col gap-1">
+            {view.line.map((id) => (
+              <li key={id}>
+                <NodeButton
+                  turn={turnOf.get(id) ?? 0}
+                  point={pointOf.get(id)}
+                  current={id === currentId}
+                  latest={id === latestId}
+                  onOpen={() => onOpen(id)}
+                />
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+
+      {expandable && view.others.length > 0 && (
         <div className="flex flex-col gap-1">
           <p className="font-dot text-xs text-muted-foreground">ほかの枝の先</p>
           <ol className="flex flex-col gap-1">

@@ -88,6 +88,12 @@ describe("buildInitialState", () => {
     for (const b of state.bonds) expect(Number.isInteger(b.closeness)).toBe(true);
   });
 
+  it("新しい世界線は premiseLastSeenTurn 0・abilityLastActivatedAt null で始まる（導入では発動したと記録しない）", () => {
+    const state = buildInitialState(draft(), input());
+    expect(state.premiseLastSeenTurn).toBe(0);
+    expect(state.abilityLastActivatedAt).toBeNull();
+  });
+
   it("身近な人が0人でも、AIの人物だけで状態を作れる", () => {
     const state = WorldState.parse(buildInitialState(draft(), { ...input(), persona: { ...samplePersona(), people: [] } }));
     expect(state.characters.map((c) => c.id)).toEqual(["npc-prof"]);

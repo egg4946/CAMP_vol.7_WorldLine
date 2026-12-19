@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { AbilityChoiceRule } from "./premise";
 import { ActionApproach, ActionKind, Choice, EntityId, hasUniqueIds, type WorldState } from "./schema";
 
 /**
@@ -24,8 +25,24 @@ export function buildActionIntentSchema(state: WorldState) {
     });
 }
 
-/** 次の選択肢（2〜4件）。各選択肢の行動の形は、今の状態で使えるIDに絞る */
-export function buildChoicesOutputSchema(state: WorldState) {
+/** 相手がいないと成り立たない行動 */
+const NEEDS_TARGET = new Set<ActionKind>(["talk", "reveal", "help", "confront"]);
+
+/** use_ability の選択肢の件数の範囲（abilityRule ごと） */
+const ABILITY_COUNT: Record<AbilityChoiceRule, [min: number, max: number]> = {
+  require: [1, 1],
+  optional: [0, 1],
+  forbid: [0, 0],
+  none: [0, 4],
+};
+
+/**
+ * 次の選択肢（ちょうど4件）と、描写のあとの主人公の目標（0〜3件）。各選択肢の行動の形は、今の状態で使えるIDに絞る。
+ * 画面に残る有効な選択肢を4件にするため、4件すべてがそのまま使えること・文言が重ならないこと・use_ability の件数（abilityRule）を
+ * 生成時に検証し、満たさなければ gateway の作り直しに回す（設計書 2026-12-19 試遊2回目）
+ */
+export function buildChoicesOutputSchema(state: WorldState, options: { abilityRule: AbilityChoiceRule }) {
+  const [minAbility, maxAbility] = ABILITY_COUNT[options.abilityRule];
   const choice = z.object({
     id: EntityId.describe("英数字ID（この中で重複しない）"),
     // 画面に出す文字列：前後の空白を取り除いてから、空でないこと・上限以内を確かめる（初期の選択肢と同じ）
@@ -36,11 +53,21 @@ export function buildChoicesOutputSchema(state: WorldState) {
   return z.object({
     choices: z
       .array(choice)
-      .min(2)
-      .max(4)
+      .length(4)
       .refine(hasUniqueIds, { message: "選択肢のIDが重複しています" })
       // プレイヤーには行動の形が見えないので、同じ文言で別の行動を選ばせない（生成時の検証で弾けば、gateway の作り直しに回る）
-      .refine((cs) => new Set(cs.map((c) => c.label)).size === cs.length, { message: "同じ文言の選択肢があります" }),
+      .refine((cs) => new Set(cs.map((c) => c.label)).size === cs.length, { message: "同じ文言の選択肢があります" })
+      .refine((cs) => cs.every((c) => c.intent.targetCharacterId !== null || !NEEDS_TARGET.has(c.intent.kind)), {
+        message: "相手が要る行動（talk・reveal・help・confront）に相手がいない選択肢があります",
+      })
+      .refine(
+        (cs) => {
+          const n = cs.filter((c) => c.intent.kind === "use_ability").length;
+          return n >= minAbility && n <= maxAbility;
+        },
+        { message: `use_ability の選択肢の数が決まり（${options.abilityRule}）に合いません` },
+      ),
+    goals: z.array(z.string().trim().min(1).max(40)).max(3).describe("描写のあとの主人公の目標（0〜3件、各40字以内）"),
   });
 }
 

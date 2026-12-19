@@ -90,11 +90,12 @@ export class MockWorldLineAi implements WorldLineAi {
           kind: "persona_aligned",
           intent: { kind: "work", targetCharacterId: null, factId: null, approach: "normal", summary: "いつも通り過ごす" },
         },
+        // 最初の選択肢は4件で、能力は発動させない（設計書 2026-12-19 試遊2回目）
         {
           id: "c-test",
-          label: "まずは一人で、何が起きているのか確かめる",
+          label: "まずは一人で、何が起きたのか整理する",
           kind: "persona_aligned",
-          intent: { kind: "use_ability", targetCharacterId: null, factId: null, approach: "careful", summary: "一人で確かめる" },
+          intent: { kind: "other", targetCharacterId: null, factId: null, approach: "careful", summary: "一人で整理する" },
         },
         {
           id: "c-tell",
@@ -102,6 +103,12 @@ export class MockWorldLineAi implements WorldLineAi {
           kind: "unexpected",
           // 登場人物のIDは、身近な人と合わせた最終的な状態でプログラムが検証する（設計書 6.4）
           intent: { kind: "reveal", targetCharacterId: "npc-friend", factId: "fact-premise", approach: "bold", summary: "友人Aに打ち明ける" },
+        },
+        {
+          id: "c-rest",
+          label: "今日は家でゆっくり様子を見る",
+          kind: "persona_aligned",
+          intent: { kind: "rest", targetCharacterId: null, factId: null, approach: "careful", summary: "家で様子を見る" },
         },
       ],
     };
@@ -156,13 +163,14 @@ export class MockWorldLineAi implements WorldLineAi {
     }
     if (thread) effects.push({ type: "resolve_thread", threadId: thread.id });
 
+    const aftermath = seed.category === "world_change" ? `「${state.premise}」の余波が、身近な暮らしに残っている。` : "";
     const scene = seed.withoutProtagonist ? `あなたのいないところで、${names}があなたの様子について話していた。` : `${names}が、あなたの「${action.intent.summary}」をきっかけに動き出す。`;
     return {
       candidates: [
         {
           id: `mock-ev-${n}-a`,
           title: seed.withoutProtagonist ? `${names}の会話` : `${names}の変化`,
-          description: scene,
+          description: aftermath + scene,
           category: seed.category,
           causeEventIds,
           relatedPersonaFactIds: personaFactIds,
@@ -177,7 +185,7 @@ export class MockWorldLineAi implements WorldLineAi {
           ? {
               id: `mock-ev-${n}-b`,
               title: `${names}の相談`,
-              description: `${names}が、あなたのいないところで何かを相談していた。`,
+              description: `${aftermath}${names}が、あなたのいないところで何かを相談していた。`,
               category: seed.category,
               causeEventIds,
               relatedPersonaFactIds: [],
@@ -190,7 +198,7 @@ export class MockWorldLineAi implements WorldLineAi {
           : {
               id: `mock-ev-${n}-b`,
               title: `${names}からの誘い`,
-              description: `${names}が、自分の目的のために主人公に声をかけてくる。`,
+              description: `${aftermath}${names}が、自分の目的のために主人公に声をかけてくる。`,
               category: seed.category,
               causeEventIds,
               relatedPersonaFactIds: [],
@@ -228,33 +236,57 @@ export class MockWorldLineAi implements WorldLineAi {
     return { joined: [], left: [] };
   }
 
-  async proposeChoices({ state }: Parameters<WorldLineAi["proposeChoices"]>[0]): Promise<ChoicesOutput> {
+  async proposeChoices({ state, abilityRule }: Parameters<WorldLineAi["proposeChoices"]>[0]): Promise<ChoicesOutput> {
     await sleep(this.delayMs);
     const n = state.turn;
-    // 相談相手は、主人公への信頼がいちばん高い人物（いなければ相手なし）
+    // 相談相手は、主人公への信頼がいちばん高い人物（いなければ一人で様子を見る）
     const confidant = [...state.characters].sort((a, b) => b.trust - a.trust)[0];
     const question = state.pendingDecision?.question;
+    const label = (text: string, answer: string) => (question ? `「${question}」${answer}` : text);
+    const goal = state.protagonist.currentGoals[0];
+    // 4件：能力（require のときだけ発動する）・目標・相談か様子見・やらかし（設計書 2026-12-19 試遊2回目）
     return {
       choices: [
+        abilityRule === "require"
+          ? {
+              id: `c-${n}-ability`,
+              label: label("能力を試してみる", "に、能力を使って応える"),
+              kind: "unexpected",
+              intent: { kind: "use_ability", targetCharacterId: null, factId: null, approach: "careful", summary: "能力を試す" },
+            }
+          : {
+              id: `c-${n}-think`,
+              label: label("能力のことを考える", "について、能力のことを考える"),
+              kind: "persona_aligned",
+              intent: { kind: "other", targetCharacterId: null, factId: null, approach: "careful", summary: "能力のことを考える" },
+            },
         {
-          id: `c-${n}-careful`,
-          label: question ? `「${question}」には、慎重に様子を見る` : "慎重に様子を見る",
+          id: `c-${n}-goal`,
+          label: label(goal ? `目標に向けて動く（${goal}）` : "目標に向けて動く", "に答えつつ、目標に向けて動く"),
           kind: "persona_aligned",
-          intent: { kind: "rest", targetCharacterId: null, factId: null, approach: "careful", summary: "様子を見る" },
+          intent: { kind: "work", targetCharacterId: null, factId: null, approach: "normal", summary: "目標に向けて動く" },
         },
-        {
-          id: `c-${n}-friend`,
-          label: question ? `「${question}」を、信頼できる人に相談する` : "信頼できる人に相談する",
-          kind: "persona_aligned",
-          intent: { kind: "talk", targetCharacterId: confidant?.id ?? null, factId: null, approach: "normal", summary: "信頼できる人に相談する" },
-        },
+        confidant
+          ? {
+              id: `c-${n}-friend`,
+              label: label("信頼できる人に相談する", "を、信頼できる人に相談する"),
+              kind: "persona_aligned",
+              intent: { kind: "talk", targetCharacterId: confidant.id, factId: null, approach: "normal", summary: "信頼できる人に相談する" },
+            }
+          : {
+              id: `c-${n}-careful`,
+              label: label("慎重に様子を見る", "には、慎重に様子を見る"),
+              kind: "persona_aligned",
+              intent: { kind: "rest", targetCharacterId: null, factId: null, approach: "careful", summary: "様子を見る" },
+            },
         {
           id: `c-${n}-bold`,
-          label: question ? `「${question}」に、思い切って応じる` : "思い切って行動に出る",
+          label: label("思い切って行動に出る", "に、思い切って応じる"),
           kind: "unexpected",
           intent: { kind: "other", targetCharacterId: null, factId: null, approach: "bold", summary: "思い切って行動に出る" },
         },
       ],
+      goals: goal ? [goal] : [],
     };
   }
 }

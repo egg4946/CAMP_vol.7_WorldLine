@@ -3533,6 +3533,10 @@
                       "type": "null"
                     }
                   ]
+                },
+                "ruleViolation": {
+                  "type": "boolean",
+                  "const": true
                 }
               },
               "required": [
@@ -4670,6 +4674,10 @@
                       "type": "null"
                     }
                   ]
+                },
+                "ruleViolation": {
+                  "type": "boolean",
+                  "const": true
                 }
               },
               "required": [

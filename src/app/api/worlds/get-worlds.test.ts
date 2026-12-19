@@ -345,10 +345,26 @@ describe("プレイヤーに見せる範囲（設計書 11章の受け入れ条�
     );
   });
 
+  it("ルール違反の記録は見せ、能力の出番・発動の記録は見せない（設計書 2026-12-19 試遊2回目 4・11）", () => {
+    const base = sampleState();
+    const state: WorldState = {
+      ...base,
+      premiseLastSeenTurn: 2,
+      abilityLastActivatedAt: "2026-12-05T09:00:00+09:00",
+      eventHistory: [...base.eventHistory, { ...base.eventHistory[0], id: "action-t9", ruleViolation: true }],
+    };
+    const shown = toPublicState(state);
+    expect(shown.eventHistory.at(-1)?.ruleViolation).toBe(true);
+    expect(shown.eventHistory[0]).not.toHaveProperty("ruleViolation");
+    expect(shown).not.toHaveProperty("premiseLastSeenTurn");
+    expect(shown).not.toHaveProperty("abilityLastActivatedAt");
+  });
+
   it("見せてよい項目は、値をそのまま返す（空の項目が無い状態で、1つずつ確かめる）", () => {
     const base = sampleState();
     const state: WorldState = {
       ...base,
+      abilityLastActivatedAt: base.currentDate,
       characters: [
         {
           ...base.characters[0],
@@ -366,11 +382,11 @@ describe("プレイヤーに見せる範囲（設計書 11章の受け入れ条�
       ],
       pendingDecision: { eventId: "ev-2", question: "このまま隠す？" },
     };
-    // 期待値は toPublicState を使わずに作る：内部の材料（facts・threads・目的・知っている事実・記憶）を除いたもの
+    // 期待値は toPublicState を使わず、内部の材料と能力の記録を除いて作る
     const omit = (o: object, keys: string[]) => Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)));
     const clone = structuredClone(state);
     const expected = {
-      ...omit(clone, ["facts", "threads", "characters"]),
+      ...omit(clone, ["facts", "threads", "characters", "premiseLastSeenTurn", "abilityLastActivatedAt"]),
       characters: clone.characters.map((c) => omit(c, ["goals", "knownFactIds", "memories"])),
     };
     expect(toPublicState(state)).toEqual(expected);

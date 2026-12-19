@@ -170,13 +170,14 @@ export function resolveAction(intent: ActionIntent, state: WorldState, rng: Rng,
 /**
  * 行動の結果を適用し、行動の記録（ID は action-t<次のターン>）を履歴に足す。ターンと日付は変えない。
  * causeEventIds：前のターンの保留中の決断に応じた行動なら、その出来事のID
+ * ruleViolation：世界のルールに反した自由入力（抽選せずに失敗にした）なら true。記録に残して画面に理由を出す
  */
 export function applyAction(
   state: WorldState,
   intent: ActionIntent,
   outcome: ActionOutcome,
   at: string,
-  options: { causeEventIds?: string[] } = {},
+  options: { causeEventIds?: string[]; ruleViolation?: boolean } = {},
 ): { state: WorldState; eventId: string } {
   const turn = state.turn + 1;
   const eventId = `${ACTION_EVENT_ID_PREFIX}t${turn}`;
@@ -189,6 +190,7 @@ export function applyAction(
     category: actionCategory(intent.kind),
     causeEventIds: options.causeEventIds ?? [],
     outcome: outcome.level,
+    ...(options.ruleViolation ? { ruleViolation: true as const } : {}),
   });
   return { state: next, eventId };
 }
