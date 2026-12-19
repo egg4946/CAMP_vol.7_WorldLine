@@ -452,6 +452,20 @@ describe("能力を使う選択肢の具体化（設計書 2026-12-19 試遊の�
 });
 
 describe("buildChoicesPrompt", () => {
+  it("選択肢の指示は4件・役割（能力・目標・自由2件）・abilityRule の意味・goals の作り方を含む（設計書 2026-12-19 試遊2回目）", () => {
+    const { system } = buildChoicesPrompt({ state: sampleState(), persona: samplePersona(), narrative: "物語" });
+    expect(system).toContain("選択肢を4件作る");
+    for (const word of ["能力に関わる", "目標を進める", "やらかし", "require", "optional", "forbid", "none", "goals", "40字以内", "unknownToProtagonist"]) expect(system, word).toContain(word);
+    expect(system).toContain("ルールに反しない使い方");
+    expect(system).not.toContain("選択肢を3件");
+  });
+
+  it("ユーザー部分に abilityRule が入る（省略は none）", () => {
+    const json = (rule?: "require") => jsonOf(buildChoicesPrompt({ state: sampleState(), persona: samplePersona(), narrative: "物語", ...(rule ? { abilityRule: rule } : {}) }).user) as { abilityRule: string };
+    expect(json("require").abilityRule).toBe("require");
+    expect(json().abilityRule).toBe("none");
+  });
+
   it("保留中の決断があれば、その問いを含む", () => {
     const s = sampleState();
     s.pendingDecision = { eventId: "ev-2", question: "友人Aの誘いに乗る？" };

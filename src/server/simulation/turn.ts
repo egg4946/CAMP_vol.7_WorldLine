@@ -9,9 +9,10 @@ import type { AdvanceRequest, TurnStreamEvent } from "@/contracts/schemas";
 import { applyAction, resolveAction, validateIntent } from "@/lib/engine/action";
 import { appendEvent, applyEffects } from "@/lib/engine/apply";
 import { applyCastChanges, leavableCharacterIds } from "@/lib/engine/cast";
+import { abilityChoiceRule } from "@/lib/engine/premise";
 import type { ActionIntent, ActionInterpretation, Choice, EventCandidate, OutcomeLevel, TimeSkip, UserPersona, WorldState } from "@/lib/engine/schema";
 import { selectEvent, type Rng } from "@/lib/engine/scoring";
-import { tidyChoiceLabels, tidyEventCandidates } from "@/lib/engine/tidy";
+import { tidyChoiceLabels, tidyEventCandidates, tidyGoals } from "@/lib/engine/tidy";
 import { addDays, advanceTime, skipDays } from "@/lib/engine/time";
 import { referencedCharacterIds, validateCandidate } from "@/lib/engine/validate";
 import { chooseWorldEventSeed, pickCandidatesDay, pinCandidatesToSeed, shouldTriggerWorldEvent } from "@/lib/engine/world-events";
@@ -219,10 +220,12 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
   // 10. 次の選択肢（保留中の決断があれば、それに答えるもの）。顔ぶれを当てはめた後の状態で作る（加わった人を相手にできる）
   // 文言の末尾の「（talk）」などは、プログラムで取り除く
   // 前のターンの選択肢（選ばれなかったものも）を渡して、同じ案の繰り返しを避ける。
-  const previousChoiceLabels = input.choices.slice(0, 3).map((c) => c.label);
-  const choices = tidyChoiceLabels(
-    (await ai.proposeChoices({ persona, state, narrative, previousChoiceLabels, unknownToProtagonist, signal })).choices,
-  );
+  // 能力の選択肢の決まり（use_ability の必須・任意・禁止）はプログラムが決める。目標は選択肢と一緒に更新し、0件なら前のまま（設計書 2026-12-19 試遊2回目 4・7）
+  const previousChoiceLabels = input.choices.slice(0, 4).map((c) => c.label);
+  const proposed = await ai.proposeChoices({ persona, state, narrative, previousChoiceLabels, unknownToProtagonist, abilityRule: abilityChoiceRule(state), signal });
+  const choices = tidyChoiceLabels(proposed.choices);
+  const goals = tidyGoals(proposed.goals);
+  if (goals.length > 0) state = { ...state, protagonist: { ...state.protagonist, currentGoals: goals } };
 
   return {
     state,

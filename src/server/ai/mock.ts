@@ -228,33 +228,57 @@ export class MockWorldLineAi implements WorldLineAi {
     return { joined: [], left: [] };
   }
 
-  async proposeChoices({ state }: Parameters<WorldLineAi["proposeChoices"]>[0]): Promise<ChoicesOutput> {
+  async proposeChoices({ state, abilityRule }: Parameters<WorldLineAi["proposeChoices"]>[0]): Promise<ChoicesOutput> {
     await sleep(this.delayMs);
     const n = state.turn;
-    // 相談相手は、主人公への信頼がいちばん高い人物（いなければ相手なし）
+    // 相談相手は、主人公への信頼がいちばん高い人物（いなければ一人で様子を見る）
     const confidant = [...state.characters].sort((a, b) => b.trust - a.trust)[0];
     const question = state.pendingDecision?.question;
+    const label = (text: string, answer: string) => (question ? `「${question}」${answer}` : text);
+    const goal = state.protagonist.currentGoals[0];
+    // 4件：能力（require のときだけ発動する）・目標・相談か様子見・やらかし（設計書 2026-12-19 試遊2回目）
     return {
       choices: [
+        abilityRule === "require"
+          ? {
+              id: `c-${n}-ability`,
+              label: label("能力を試してみる", "に、能力を使って応える"),
+              kind: "unexpected",
+              intent: { kind: "use_ability", targetCharacterId: null, factId: null, approach: "careful", summary: "能力を試す" },
+            }
+          : {
+              id: `c-${n}-think`,
+              label: label("能力のことを考える", "について、能力のことを考える"),
+              kind: "persona_aligned",
+              intent: { kind: "other", targetCharacterId: null, factId: null, approach: "careful", summary: "能力のことを考える" },
+            },
         {
-          id: `c-${n}-careful`,
-          label: question ? `「${question}」には、慎重に様子を見る` : "慎重に様子を見る",
+          id: `c-${n}-goal`,
+          label: label(goal ? `目標に向けて動く（${goal}）` : "目標に向けて動く", "に答えつつ、目標に向けて動く"),
           kind: "persona_aligned",
-          intent: { kind: "rest", targetCharacterId: null, factId: null, approach: "careful", summary: "様子を見る" },
+          intent: { kind: "work", targetCharacterId: null, factId: null, approach: "normal", summary: "目標に向けて動く" },
         },
-        {
-          id: `c-${n}-friend`,
-          label: question ? `「${question}」を、信頼できる人に相談する` : "信頼できる人に相談する",
-          kind: "persona_aligned",
-          intent: { kind: "talk", targetCharacterId: confidant?.id ?? null, factId: null, approach: "normal", summary: "信頼できる人に相談する" },
-        },
+        confidant
+          ? {
+              id: `c-${n}-friend`,
+              label: label("信頼できる人に相談する", "を、信頼できる人に相談する"),
+              kind: "persona_aligned",
+              intent: { kind: "talk", targetCharacterId: confidant.id, factId: null, approach: "normal", summary: "信頼できる人に相談する" },
+            }
+          : {
+              id: `c-${n}-careful`,
+              label: label("慎重に様子を見る", "には、慎重に様子を見る"),
+              kind: "persona_aligned",
+              intent: { kind: "rest", targetCharacterId: null, factId: null, approach: "careful", summary: "様子を見る" },
+            },
         {
           id: `c-${n}-bold`,
-          label: question ? `「${question}」に、思い切って応じる` : "思い切って行動に出る",
+          label: label("思い切って行動に出る", "に、思い切って応じる"),
           kind: "unexpected",
           intent: { kind: "other", targetCharacterId: null, factId: null, approach: "bold", summary: "思い切って行動に出る" },
         },
       ],
+      goals: goal ? [goal] : [],
     };
   }
 }

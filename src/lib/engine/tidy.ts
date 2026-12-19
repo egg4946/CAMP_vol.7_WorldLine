@@ -118,6 +118,11 @@ export function tidyChoiceLabels(choices: readonly Choice[]): Choice[] {
   });
 }
 
+/** AIが返した目標を整える：前後の空白を除き、空の項目・重複を捨て、先頭3件にする（設計書 2026-12-19 試遊2回目 7） */
+export function tidyGoals(goals: readonly string[]): string[] {
+  return unique(goals.map((g) => g.trim()).filter((g) => g !== "")).slice(0, 3);
+}
+
 /** 行動の種類は英小文字と _ だけなので、そのまま正規表現に入れてよい */
 function stripKindTag(label: string, kind: string): string {
   return label.replace(new RegExp(`\\s*[（(]\\s*${kind}\\s*[）)]\\s*$`, "i"), "").trim();

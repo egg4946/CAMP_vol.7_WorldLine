@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { applyEffects } from "./apply";
 import { candidate, samplePersona, sampleState } from "./fixtures";
 import type { ActionKind, Choice, WorldEffect } from "./schema";
-import { collapseRepeatedParagraphs, splitParagraphs, tidyChoiceLabels, tidyEventCandidates } from "./tidy";
+import { collapseRepeatedParagraphs, splitParagraphs, tidyChoiceLabels, tidyEventCandidates, tidyGoals } from "./tidy";
 import { validateCandidate } from "./validate";
 
 const threadIds = (effects: WorldEffect[]) => effects.map((e) => (e.type === "open_thread" ? e.thread.id : null));
@@ -209,5 +209,12 @@ describe("splitParagraphs", () => {
 
   it("段落の中の改行と、段落の頭の字下げ（全角の空白）はそのまま。空の段落は除く", () => {
     expect(splitParagraphs("\n\nA。\n「台詞」\n\n\u3000B。\n\n")).toEqual(["A。\n「台詞」", "\u3000B。"]);
+  });
+});
+
+describe("tidyGoals（設計書 2026-12-19 試遊2回目 7）", () => {
+  it("前後の空白・空の項目・重複を除き、3件まで", () => {
+    expect(tidyGoals([" a ", "", "a", "b", "  ", "c", "d"])).toEqual(["a", "b", "c"]);
+    expect(tidyGoals([])).toEqual([]);
   });
 });

@@ -319,14 +319,17 @@ export function buildNarrationPrompt(input: Omit<NarrateTurnInput, "signal">): P
 
 // ───────── 選択肢（proposeChoices） ─────────
 
-const CHOICES_SYSTEM = `あなたは「WorldLine」の選択肢の作り手。描写（narrative）のあと、主人公が次に取る行動の選択肢を3件作る。プレイヤーが思わず選びたくなる案にする。
+const CHOICES_SYSTEM = `あなたは「WorldLine」の選択肢の作り手。描写（narrative）のあと、主人公が次に取る行動の選択肢を4件作る。プレイヤーが思わず選びたくなる案にする。あわせて、描写のあとの主人公の目標（goals）を出す。
 ${ACTION_KINDS}
-- pendingDecision があれば、すべての選択肢をその問いへの答えにする（応じる・断る・別の形で応える など）。この規則を、下の作り方より優先する
+- pendingDecision があれば、すべての選択肢をその問いへの答えにする（4件とも。応じる・断る・別の形で応える など）。この規則を、下の役割より優先する（abilityRule の件数の決まりは守る）
+- 4件の役割：1件目＝能力に関わる案（abilityRule に従う）／2件目＝目標を進める案（goals のどれかに近づく行動。goals が0件なら protagonist.currentGoals）／3件目＝自由な案（描写の最後の引っかかりに応える（主人公が知り得ることだけ）か、persona.interests を活かす）／4件目＝自由な案の「やらかし」（大胆・少し危ない・笑える行動。approach は bold）
+- abilityRule（プログラムが決めた use_ability の決まり）：require＝ちょうど1件を use_ability にする／optional＝決断への答えとして能力を使う案を1件まで出してよい／forbid＝use_ability は出さない（今日はもう能力を使った・使えるか分からない）。決断待ちでなければ、1件目は能力の発動を伴わない、能力に関わる案（聞いた言葉の意味を考える・次にどう使うか確かめる など）／none＝能力の決まりなし（能力が無い世界線。1件目も自由な案）
+- use_ability の案は、ルールに反しない使い方にする（rules を守る。相手を選べない能力なら相手を指定しない・回数の制限を超えない など）
 - persona_aligned（人物像に沿う）と unexpected（普段しないが、ありえる）を両方混ぜる
 - label は具体的に（誰に・どこで・何を）、25字以内を目安に。結果は書かない
 - ${ABILITY_CHOICE_RULE}
-- 3件のうち1件は「やらかし」：大胆・少し危ない・笑える行動（approach は bold）
-- 1件は描写の最後の引っかかりに応える（主人公が知り得ることだけ）。1件は persona.interests を活かす（自然に結べるときだけ）
+- goals：描写のあとの主人公の目標を0〜3件、各40字以内。冒頭の謎・約束・やりかけのことなど、話の糸を残す。片付いた目標は外す。変わらなければ今の目標をそのまま出してよい
+- goals に、unknownToProtagonist（主人公の知らないこと）を入れない
 - recentActions（主人公の最近の行動）・previousChoiceLabels（前に出した選択肢）と同じ場所・同じ行動の案は、言い換えても出さない
 - unknownToProtagonist は主人公のいない場面で起きたこと（主人公は知らない）。それを知っている前提の選択肢にしない
 - 各選択肢に行動の形（intent）を付ける。相手は characters、事実は knownFacts のIDだけ（無ければ null）
@@ -335,9 +338,10 @@ ${ACTION_KINDS}
 - 日本語`;
 
 export function buildChoicesPrompt(
-  input: Pick<ProposeChoicesInput, "state" | "persona" | "narrative"> & Partial<Pick<ProposeChoicesInput, "previousChoiceLabels" | "unknownToProtagonist">>,
+  input: Pick<ProposeChoicesInput, "state" | "persona" | "narrative"> &
+    Partial<Pick<ProposeChoicesInput, "previousChoiceLabels" | "unknownToProtagonist" | "abilityRule">>,
 ): Prompt {
-  const { state, persona, narrative, previousChoiceLabels = [], unknownToProtagonist = null } = input;
+  const { state, persona, narrative, previousChoiceLabels = [], unknownToProtagonist = null, abilityRule = "none" } = input;
   const user = JSON.stringify({
     premise: state.premise,
     rules: state.rules.map((r) => r.description),
@@ -351,6 +355,7 @@ export function buildChoicesPrompt(
     characters: state.characters.map(({ id, name, role, trust }) => ({ id, name, role, trust })),
     knownFacts: knownFacts(state),
     pendingDecision: state.pendingDecision ? { question: state.pendingDecision.question } : null,
+    abilityRule,
     // 同じ案の繰り返しを避けるため、主人公の最近の行動（要約だけ）と前のターンの選択肢を渡す（設計書 2026-12-17 A-4）
     recentActions: state.eventHistory
       .filter((e) => e.outcome !== null)

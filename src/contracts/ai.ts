@@ -52,9 +52,13 @@ export const InitialWorldOutput = z.object({
 });
 export type InitialWorldOutput = z.infer<typeof InitialWorldOutput>;
 
-/** 物語の描写のあとに出す、次の行動の選択肢 */
+/**
+ * 物語の描写のあとに出す、次の行動の選択肢と、描写のあとの主人公の目標（0〜3件。整えて1件以上残れば今の目標と差し替え、0件なら前のまま。
+ * 設計書 2026-12-19 試遊2回目 7）。生成のスキーマでは goals は必須（buildChoicesOutputSchema）
+ */
 export const ChoicesOutput = z.object({
   choices: ChoiceList,
+  goals: z.array(z.string().trim().min(1).max(40)).max(3).default([]),
 });
 export type ChoicesOutput = z.infer<typeof ChoicesOutput>;
 
