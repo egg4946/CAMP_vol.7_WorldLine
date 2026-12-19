@@ -142,7 +142,7 @@ function reactionSeed(state: WorldState, actionEventId: string, targetCharacterI
 
 /**
  * 世界の出来事のタネを決める（カテゴリ・人物・伏線）。
- * 目立つ行動のあとは、確率 REACTION_CHANCE でその行動への反応のタネにする。目立たない行動・行動を渡さないときは今までと同じ
+ * カテゴリの指定があれば、行動への反応やカテゴリの抽選よりも優先する。
  */
 export function chooseWorldEventSeed(
   state: WorldState,
@@ -150,11 +150,13 @@ export function chooseWorldEventSeed(
   actionEventId: string,
   rng: Rng,
   action?: Pick<ActionIntent, "kind" | "approach" | "targetCharacterId">,
+  options?: { category?: EventCategory },
 ): WorldEventSeed {
-  if (action && isConspicuous(action) && rng() < REACTION_CHANCE) {
+  const requestedCategory = options?.category;
+  if (requestedCategory === undefined && action && isConspicuous(action) && rng() < REACTION_CHANCE) {
     return reactionSeed(state, actionEventId, action.targetCharacterId, rng);
   }
-  const category = pickWeighted(EventCategory.options, (c) => categoryWeight(state, persona, c), rng);
+  const category = requestedCategory ?? pickWeighted(EventCategory.options, (c) => categoryWeight(state, persona, c), rng);
 
   const registered = state.characters.filter((c) => c.registeredPersonId !== null);
   let characterIds: string[] = [];

@@ -41,12 +41,12 @@ export function isPremiseDue(start: WorldState): boolean {
 
 /** premise が物語に出たことを記録する（元を変えない） */
 export function markPremiseSeen(state: WorldState, turn: number): WorldState {
-  return { ...structuredClone(state), premiseLastSeenTurn: turn };
+  return { ...state, premiseLastSeenTurn: turn };
 }
 
 /** 能力を実際に発動したことを記録する（元を変えない） */
 export function markAbilityActivated(state: WorldState, at: string): WorldState {
-  return { ...structuredClone(state), abilityLastActivatedAt: at };
+  return { ...state, abilityLastActivatedAt: at };
 }
 
 /**
@@ -55,5 +55,5 @@ export function markAbilityActivated(state: WorldState, at: string): WorldState 
  */
 export function startAbilityRecordIfKnown(start: WorldState, end: WorldState, activated: boolean): WorldState {
   if (end.abilityLastActivatedAt !== undefined || activated || sameLocalDay(start.currentDate, end.currentDate)) return end;
-  return { ...structuredClone(end), abilityLastActivatedAt: null };
+  return { ...end, abilityLastActivatedAt: null };
 }

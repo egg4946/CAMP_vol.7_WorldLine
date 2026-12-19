@@ -620,3 +620,82 @@ describe("runTurn：選択肢の能力の決まりと目標（設計書 2026-12-
     expect((await run(input({ ai: new GoalAi(["  "]) }))).result.state.protagonist.currentGoals).toEqual(before);
   });
 });
+
+describe("runTurn：能力の出番の強制と発動の記録（設計書 2026-12-19 試遊2回目 4）", () => {
+  /** 丸2ターン premise が出ていない（turn 2・最後に出たのは 0）、発動の記録あり、習熟は戻りの影響を受けない 50 */
+  const dueState = (): WorldState => {
+    const s = stateWithPeople();
+    s.turn = 2;
+    s.premiseLastSeenTurn = 0;
+    s.abilityLastActivatedAt = null;
+    s.protagonist.stats.mastery = 50;
+    return s;
+  };
+  const abilityChoice: Choice = {
+    id: "c-ability",
+    label: "そっと時間を止めてみる",
+    kind: "unexpected",
+    intent: { kind: "use_ability", targetCharacterId: null, factId: null, approach: "careful", summary: "そっと時間を止める" },
+  };
+
+  it("能力を使わない行動なら、auto でも world_change のタネで出来事を生成し、採用したら premiseLastSeenTurn を更新・習熟 +2。abilityLastActivatedAt は変えない", async () => {
+    const ai = new SpyAi(oneEvent());
+    const { events, result } = await run(input({ ai, state: dueState(), worldEvent: "auto", timeSkip: "hours" }));
+    expect(ai.calls.proposeEvents).toBe(1);
+    expect(ai.eventInputs[0].seed.category).toBe("world_change");
+    expect(ai.eventInputs[0].seed.reactsToAction).toBe(false);
+    expect(events.some((e) => e.type === "event_selected")).toBe(true);
+    expect(result.state.premiseLastSeenTurn).toBe(3);
+    expect(result.state.protagonist.stats.mastery).toBe(52);
+    expect(result.state.abilityLastActivatedAt).toBeNull();
+  });
+
+  it("強制した world_change の候補がすべて検証で落ちたら、出来事なしで進み、premiseLastSeenTurn は変えない（次のターンにもう一度）", async () => {
+    const ai = new SpyAi(oneEvent({ involvedCharacterIds: ["npc-nobody"] }));
+    const { events, result } = await run(input({ ai, state: dueState(), worldEvent: "auto", timeSkip: "hours" }));
+    expect(ai.calls.proposeEvents).toBe(1);
+    expect(events.some((e) => e.type === "event_selected")).toBe(false);
+    expect(result.state.premiseLastSeenTurn).toBe(0);
+    expect(result.state.protagonist.stats.mastery).toBe(50);
+  });
+
+  it('worldEvent: "never" なら強制しない', async () => {
+    const ai = new SpyAi(oneEvent());
+    const { result } = await run(input({ ai, state: dueState(), worldEvent: "never", timeSkip: "hours" }));
+    expect(ai.calls.proposeEvents).toBe(0);
+    expect(result.state.premiseLastSeenTurn).toBe(0);
+  });
+
+  it("ルール違反でない use_ability の行動なら、premiseLastSeenTurn と abilityLastActivatedAt（行動の日時）を更新し、強制しない", async () => {
+    const ai = new SpyAi(oneEvent());
+    const start = dueState();
+    const { result } = await run(input({ ai, state: start, choices: [abilityChoice], action: { type: "choice", choiceId: "c-ability" }, worldEvent: "auto", timeSkip: "hours", rng: seededRng(3) }));
+    expect(ai.eventInputs.every((i) => i.seed.category !== "world_change" || i.seed.reactsToAction)).toBe(true);
+    expect(result.state.premiseLastSeenTurn).toBe(3);
+    expect(result.state.abilityLastActivatedAt).toBe(start.currentDate);
+    // 今日はもう発動したので、次の選択肢では use_ability を出さない
+    expect(ai.choiceInputs[0].abilityRule).toBe("forbid");
+  });
+
+  it("ルール違反の自由入力（feasible: false）なら、能力が出たことにせず（記録を変えず）、強制も止めない。行動の記録に ruleViolation を残す", async () => {
+    const ai = new SpyAi(oneEvent());
+    const { result } = await run(input({ ai, state: dueState(), action: { type: "free_text", text: "時間を30秒止める" }, worldEvent: "auto", timeSkip: "hours" }));
+    expect(ai.eventInputs[0]?.seed.category).toBe("world_change");
+    expect(result.state.abilityLastActivatedAt).toBeNull();
+    expect(result.state.eventHistory.find((e) => e.id.startsWith("action-") && e.turn === 3)?.ruleViolation).toBe(true);
+  });
+
+  it("古い状態（abilityLastActivatedAt なし）は、日をまたいだターンのあと null（記録を始める）、同じ日なら無いまま（abilityRule は forbid）", async () => {
+    const old = (): WorldState => {
+      const s = dueState();
+      delete s.abilityLastActivatedAt;
+      return s;
+    };
+    const crossed = await run(input({ state: old(), worldEvent: "never", timeSkip: "week" }));
+    expect(crossed.result.state.abilityLastActivatedAt).toBeNull();
+    const ai = new SpyAi();
+    const sameDay = await run(input({ ai, state: old(), worldEvent: "never", timeSkip: "hours" }));
+    expect(sameDay.result.state).not.toHaveProperty("abilityLastActivatedAt");
+    expect(ai.choiceInputs[0].abilityRule).toBe("forbid");
+  });
+});

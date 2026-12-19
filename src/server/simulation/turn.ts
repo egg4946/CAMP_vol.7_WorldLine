@@ -7,9 +7,9 @@ import "server-only";
 import type { z } from "zod";
 import type { AdvanceRequest, TurnStreamEvent } from "@/contracts/schemas";
 import { applyAction, resolveAction, validateIntent } from "@/lib/engine/action";
-import { appendEvent, applyEffects } from "@/lib/engine/apply";
+import { appendEvent, applyEffects, clampScore } from "@/lib/engine/apply";
 import { applyCastChanges, leavableCharacterIds } from "@/lib/engine/cast";
-import { abilityChoiceRule } from "@/lib/engine/premise";
+import { abilityChoiceRule, isPremiseDue, markAbilityActivated, markPremiseSeen, PREMISE_MASTERY_GAIN, startAbilityRecordIfKnown } from "@/lib/engine/premise";
 import type { ActionIntent, ActionInterpretation, Choice, EventCandidate, OutcomeLevel, TimeSkip, UserPersona, WorldState } from "@/lib/engine/schema";
 import { selectEvent, type Rng } from "@/lib/engine/scoring";
 import { tidyChoiceLabels, tidyEventCandidates, tidyGoals } from "@/lib/engine/tidy";
@@ -66,6 +66,7 @@ function usableIntent(intent: ActionIntent, state: WorldState): ActionIntent {
  */
 export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, TurnResult> {
   const { ai, persona, state: start, rng, signal } = input;
+  const nextTurn = start.turn + 1;
   const interpret = async (text: string): Promise<ActionInterpretation> => {
     const result = await ai.interpretAction({ persona, state: start, text, signal });
     return { intent: usableIntent(result.intent, start), feasible: result.feasible };
@@ -98,8 +99,12 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
   const ruleViolation = feasible === false;
   const applied = applyAction(state, intent, outcome, start.currentDate, {
     causeEventIds: respondedDecision ? [respondedDecision.eventId] : [],
+    ruleViolation,
   });
-  state = applied.state;
+  const activated = intent.kind === "use_ability" && !ruleViolation;
+  state = activated
+    ? markAbilityActivated(markPremiseSeen(applied.state, nextTurn), start.currentDate)
+    : applied.state;
   yield { type: "action_resolved", action: { summary: intent.summary, level: outcome.level } };
 
   // 4〜6. 時間の経過と、世界の出来事（日付の順）
@@ -110,13 +115,14 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
   /** 採用した世界の出来事のタネの人物（決断が残るとき、出来事が人物IDを省いても退場させないため） */
   let worldEventSeedIds: string[] = [];
   const mode = input.worldEvent ?? "auto";
+  const premiseDue = !activated && isPremiseDue(start);
   const trigger =
     mode === "always" ||
-    (mode === "auto" && shouldTriggerWorldEvent(state, { days, actionLevel: outcome.level, actionKind: intent.kind, actionApproach: intent.approach }, rng));
+    (mode === "auto" && (premiseDue || shouldTriggerWorldEvent(state, { days, actionLevel: outcome.level, actionKind: intent.kind, actionApproach: intent.approach }, rng)));
 
   if (trigger) {
-    // 目立つ行動のあとは、その行動への反応のタネになりやすい（設計書 2026-12-17 B-1）
-    const seed = chooseWorldEventSeed(state, persona, applied.eventId, rng, intent);
+    // 丸2ターン能力が物語に出ていなければ、行動への反応よりも世界改変起因のタネを優先する
+    const seed = chooseWorldEventSeed(state, persona, applied.eventId, rng, intent, premiseDue ? { category: "world_change" } : undefined);
     const day = pickCandidatesDay(seed, days, rng, start.currentDate);
     const at = addDays(start.currentDate, day);
     const atEvent: WorldState = { ...advanceTime(state, day), currentDate: at };
@@ -137,7 +143,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
     });
     // 新しいIDの衝突と集合の重複は、検証の前にプログラムで整える（設計書 2026-12-15 AI出力の整形）
     // 反応の原因・主人公のいない場面の事実は、AIの出力に任せずプログラムで固定する（設計書 2026-12-17 B-1）
-    const candidates = pinCandidatesToSeed(tidyEventCandidates(atEvent, output.candidates, start.turn + 1), seed, applied.eventId);
+    const candidates = pinCandidatesToSeed(tidyEventCandidates(atEvent, output.candidates, nextTurn), seed, applied.eventId);
     const valid = candidates.filter((c) => validateCandidate(atEvent, persona, c, { seed }).length === 0);
     const picked = selectEvent(valid, atEvent, persona, { rng });
     if (!picked) {
@@ -149,7 +155,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
       worldEventSeedIds = seed.characterIds;
       state = appendEvent(applyEffects(atEvent, worldEvent.effects, worldEvent.id), {
         id: worldEvent.id,
-        turn: start.turn + 1,
+        turn: nextTurn,
         at,
         title: worldEvent.title,
         summary: worldEvent.description,
@@ -157,6 +163,12 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
         causeEventIds: worldEvent.causeEventIds,
         outcome: null,
       });
+      if (worldEvent.category === "world_change") {
+        const stats = state.protagonist.stats;
+        stats.mastery = clampScore(stats.mastery + PREMISE_MASTERY_GAIN);
+        // 物語に出たことだけ記録し、主人公が実際に発動した日時は変えない
+        state = markPremiseSeen(state, nextTurn);
+      }
       yield { type: "event_selected", event: { id: worldEvent.id, title: worldEvent.title, category: worldEvent.category } };
       if (worldEvent.requiresPlayerDecision && worldEvent.decisionQuestion?.trim()) {
         // 決断が必要なら、そこで時間を止める
@@ -171,8 +183,9 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
   }
 
   // 7. ターンを進め、日付を「開始日＋経過日数」にする
-  state.turn = start.turn + 1;
+  state.turn = nextTurn;
   state.currentDate = addDays(start.currentDate, elapsedDays);
+  state = startAbilityRecordIfKnown(start, state, activated);
 
   // 8. 描写
   let narrative = "";

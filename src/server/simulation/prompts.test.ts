@@ -109,6 +109,29 @@ describe("buildInterpretActionPrompt", () => {
   });
 });
 
+describe("buildInterpretActionPrompt：回数・頻度のルールの判定材料（設計書 2026-12-19 試遊2回目 4）", () => {
+  it("ユーザー部分に曜日つきの currentDate と abilityLastActivatedAt（日時・null・不明）、システム部分に判断の仕方が入る", () => {
+    const s = sampleState();
+    s.abilityLastActivatedAt = "2026-12-05T08:00:00+09:00";
+    const p = buildInterpretActionPrompt(s, "時間を止める");
+    expect(p.user).toContain("12月5日（土）");
+    expect(p.user).toContain('"abilityLastActivatedAt":"2026-12-05T08:00:00+09:00"');
+    expect(p.system).toContain("回数・頻度のルールは currentDate と abilityLastActivatedAt で判断する。不明なら回数の制限では false にしない");
+    s.abilityLastActivatedAt = null;
+    expect(buildInterpretActionPrompt(s, "x").user).toContain('"abilityLastActivatedAt":null');
+    delete s.abilityLastActivatedAt;
+    expect(buildInterpretActionPrompt(s, "x").user).toContain('"abilityLastActivatedAt":"不明"');
+    expect(buildInterpretActionPrompt(s, "x").system).toBe(p.system);
+  });
+});
+
+describe("buildWorldEventPrompt：world_change は能力を発動させない", () => {
+  it("システム部分に、発動は主人公の行動だけで、world_change は働き・余波を描く指示がある", () => {
+    const { system } = buildWorldEventPrompt({ state: sampleState(), persona: samplePersona(), seed, at: sampleState().currentDate, action });
+    expect(system).toContain("world_change でも主人公の能力を新たに発動させない（発動は主人公の行動だけ）。premise の働きが周りや生活に出る場面か、これまでの能力の余波を描く");
+  });
+});
+
 describe("buildWorldEventPrompt", () => {
   it("タネの人物は含み、関係のない人物の詳細は含まない", () => {
     const s = sampleState();

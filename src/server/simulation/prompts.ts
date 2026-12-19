@@ -71,12 +71,16 @@ ${ACTION_KINDS}
 - factId：打ち明けるなどの対象の事実（knownFacts のID）。無ければ null
 - reveal は相手と、knownFacts の事実の ID の両方が必須。どちらかが無いなら reveal にしない（talk・other など）
 - summary：ひとことの要約（日本語）
-- feasible は世界のルールに反するかだけで決め、成功しそうかは考えない（rules に反するときだけ false）`;
+- feasible は世界のルールに反するかだけで決め、成功しそうかは考えない（rules に反するときだけ false）
+- 回数・頻度のルールは currentDate と abilityLastActivatedAt で判断する。不明なら回数の制限では false にしない。null は発動を記録していない（回数の制限で拒まない）`;
 
 export function buildInterpretActionPrompt(state: WorldState, text: string): Prompt {
+  const day = describeGameTime(state.currentDate);
   const user = JSON.stringify({
     premise: state.premise,
     rules: state.rules.map((r) => r.description),
+    currentDate: day === null ? state.currentDate : `${state.currentDate} ${day}`,
+    abilityLastActivatedAt: state.abilityLastActivatedAt === undefined ? "不明" : state.abilityLastActivatedAt,
     protagonist: { occupation: state.protagonist.occupation, abilities: state.protagonist.abilities },
     characters: state.characters.map(({ id, name, role }) => ({ id, name, role })),
     knownFacts: knownFacts(state),
@@ -91,6 +95,7 @@ const WORLD_EVENT_SYSTEM = `あなたは「WorldLine」の世界シミュレー�
 - カテゴリは seed.category、人物は characters（タネの人物）だけ。seed.thread があれば、それを進めるか解決する
 - カテゴリの意味：protagonist＝主人公自身に起きること／world_change＝premise が働く、またはその余波が周りや生活に出ること（premise は主人公に起きた非現実的な出来事・能力）／relationship＝人と人の関係の変化／society＝学校・職場・街・ニュースなど社会の動き／daily＝日常の小さな出来事／accident＝思いがけない事故や偶然／past_effect＝過去の出来事や選択が今になって効いてくること
 - premise 以外の不思議な現象は、どのカテゴリでも起こさない（時間が戻る・物が勝手に動く・水が逆に流れる など。現実に起こりうることか、premise の働きだけ）
+- world_change でも主人公の能力を新たに発動させない（発動は主人公の行動だけ）。premise の働きが周りや生活に出る場面か、これまでの能力の余波を描く
 - recentEvents と同じ物・同じ話題を繰り返さない（seed.thread を進めるときを除く）
 - seed.withoutProtagonist が true なら、主人公のいない登場人物どうしの場面にする（主人公はまだ知らない）
 - thisTurnAction（主人公の行動と結果）を受けてよい。原因にした出来事のIDは causeEventIds に書く

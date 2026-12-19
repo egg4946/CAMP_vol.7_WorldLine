@@ -350,3 +350,16 @@ describe("配役：身近な人が1人だけのとき（設計書 2026-12-19 試
     expect(counts.none).toBeGreaterThan(0);
   });
 });
+
+describe("chooseWorldEventSeed（カテゴリの指定。設計書 2026-12-19 試遊2回目 4）", () => {
+  it("category を指定すると、目立つ行動のあとでも反応のタネにせず、そのカテゴリにする", () => {
+    const s = sampleState();
+    s.characters.push(...charactersFromPeople(samplePersona().people));
+    const bold = { kind: "use_ability", approach: "bold", targetCharacterId: null } as const;
+    for (let i = 0; i < 100; i++) {
+      const seed = chooseWorldEventSeed(s, samplePersona(), "action-t3", seededRng(i), bold, { category: "world_change" });
+      expect(seed.category, String(i)).toBe("world_change");
+      expect(seed.reactsToAction, String(i)).toBe(false);
+    }
+  });
+});

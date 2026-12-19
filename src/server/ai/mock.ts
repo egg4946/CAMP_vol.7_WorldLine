@@ -163,13 +163,14 @@ export class MockWorldLineAi implements WorldLineAi {
     }
     if (thread) effects.push({ type: "resolve_thread", threadId: thread.id });
 
+    const aftermath = seed.category === "world_change" ? `「${state.premise}」の余波が、身近な暮らしに残っている。` : "";
     const scene = seed.withoutProtagonist ? `あなたのいないところで、${names}があなたの様子について話していた。` : `${names}が、あなたの「${action.intent.summary}」をきっかけに動き出す。`;
     return {
       candidates: [
         {
           id: `mock-ev-${n}-a`,
           title: seed.withoutProtagonist ? `${names}の会話` : `${names}の変化`,
-          description: scene,
+          description: aftermath + scene,
           category: seed.category,
           causeEventIds,
           relatedPersonaFactIds: personaFactIds,
@@ -184,7 +185,7 @@ export class MockWorldLineAi implements WorldLineAi {
           ? {
               id: `mock-ev-${n}-b`,
               title: `${names}の相談`,
-              description: `${names}が、あなたのいないところで何かを相談していた。`,
+              description: `${aftermath}${names}が、あなたのいないところで何かを相談していた。`,
               category: seed.category,
               causeEventIds,
               relatedPersonaFactIds: [],
@@ -197,7 +198,7 @@ export class MockWorldLineAi implements WorldLineAi {
           : {
               id: `mock-ev-${n}-b`,
               title: `${names}からの誘い`,
-              description: `${names}が、自分の目的のために主人公に声をかけてくる。`,
+              description: `${aftermath}${names}が、自分の目的のために主人公に声をかけてくる。`,
               category: seed.category,
               causeEventIds,
               relatedPersonaFactIds: [],
