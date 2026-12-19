@@ -28,6 +28,8 @@ const MAX_PEOPLE = 8;
 type Load =
   | { kind: "consent" }
   | { kind: "declined" }
+  /** 送り先（getHealth）を確かめられず、同意を求められなかった。入力も送信もさせず、同意の確かめからやり直す */
+  | { kind: "consent_failed"; error: unknown }
   | { kind: "loading" }
   | { kind: "ready"; original: Persona | null }
   | { kind: "failed"; error: unknown };
@@ -70,8 +72,16 @@ export function PersonaFormScreen() {
     async (signal?: AbortSignal) => {
       // フォームを出す前に同意を求める（設計書 5.2 の1）
       setLoad({ kind: "consent" });
-      if (!(await ensureConsent())) return setLoad({ kind: "declined" });
+      let agreed: boolean;
+      try {
+        agreed = await ensureConsent();
+      } catch (error) {
+        // 送り先を確かめる通信の失敗・契約違反。「読み込んでいます…」のままにしない
+        if (!signal?.aborted) setLoad({ kind: "consent_failed", error });
+        return;
+      }
       if (signal?.aborted) return;
+      if (!agreed) return setLoad({ kind: "declined" });
       await loadPersona(signal);
     },
     [ensureConsent, loadPersona],
@@ -79,13 +89,9 @@ export function PersonaFormScreen() {
 
   useEffect(() => {
     const controller = new AbortController();
-    void ensureConsent().then((agreed) => {
-      if (controller.signal.aborted) return;
-      if (!agreed) return setLoad({ kind: "declined" });
-      return loadPersona(controller.signal);
-    });
+    void Promise.resolve().then(() => start(controller.signal));
     return () => controller.abort();
-  }, [ensureConsent, loadPersona]);
+  }, [start]);
 
   const update = <K extends keyof PersonaFormValues>(key: K, value: PersonaFormValues[K]) => {
     setValues((v) => ({ ...v, [key]: value }));
@@ -171,6 +177,10 @@ export function PersonaFormScreen() {
         </div>
       </Panel>
     );
+  }
+  if (load.kind === "consent_failed") {
+    // どの操作も、同意の確かめからやり直す（同意を確かめないまま入力欄を出さない）
+    return <ErrorNotice error={load.error} place="persona" onAction={(a) => (a === "reload_page" ? window.location.reload() : void start())} />;
   }
   if (load.kind === "failed") {
     // 読み込みの失敗は、読み込みをやり直す（送信には回さない。original が無いまま作成を送らないように）
