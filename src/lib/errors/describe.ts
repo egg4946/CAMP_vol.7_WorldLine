@@ -3,6 +3,7 @@
  */
 import { ApiClientError, type ApiClientErrorCode } from "@/lib/api/client";
 import { ScreenApiUnavailableError } from "@/lib/screen-api";
+import { ConsentCheckError } from "./consent-check";
 import { ConsentMissingError } from "./consent-missing";
 
 export type ErrorPlace = "turn" | "create" | "update_persona" | "persona" | "world" | "other";
@@ -45,6 +46,12 @@ const server = (message: string, action: ErrorAction): ErrorDescription => ({ me
 export function describeError(error: unknown, place: ErrorPlace): ErrorDescription | null {
   if (isAbortError(error)) return null;
   if (error instanceof ScreenApiUnavailableError) return own(error.message, "none");
+  // 送る前に送り先を確かめられなかった：何も送っていないので、結果不明にしない。
+  // 文言は問い合わせの失敗に合わせ、次の手はいつも「もう一度」（入力を残したまま、同意の確かめからやり直す）
+  if (error instanceof ConsentCheckError) {
+    const reason = describeError(error.reason, "other");
+    return reason && own(reason.message, "retry");
+  }
   if (error instanceof ConsentMissingError) return own(error.message, place === "turn" ? "retry_same_request" : "retry");
 
   const code: ApiClientErrorCode = error instanceof ApiClientError ? error.code : "INVALID_RESPONSE";

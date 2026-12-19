@@ -9,6 +9,7 @@ import { endpoints, type EndpointId } from "@/contracts/endpoints";
 import type { HealthResponse } from "@/contracts/schemas";
 import type { KeyValueStore } from "@/lib/browser-storage";
 import { consentText } from "@/lib/copy";
+import { ConsentCheckError } from "@/lib/errors/consent-check";
 
 export type AiProvider = z.infer<typeof HealthResponse>["aiProvider"];
 
@@ -47,7 +48,17 @@ export async function consentedCall<T>(
   ensure: () => Promise<boolean>,
   call: () => T | Promise<T>,
 ): Promise<T | "declined"> {
-  if (CONSENT_REQUIRED_ENDPOINTS.includes(endpointId) && !(await ensure())) return "declined";
+  if (CONSENT_REQUIRED_ENDPOINTS.includes(endpointId)) {
+    let agreed: boolean;
+    try {
+      agreed = await ensure();
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") throw error;
+      // 送り先の問い合わせの失敗は、本来のリクエストを送る前の失敗（結果不明として扱わせない）
+      throw new ConsentCheckError(error);
+    }
+    if (!agreed) return "declined";
+  }
   return call();
 }
 

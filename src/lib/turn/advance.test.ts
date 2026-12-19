@@ -50,6 +50,16 @@ function deps(stream: ReturnType<typeof fakeStream>["stream"], overrides: Partia
 }
 
 describe("runAdvance", () => {
+  it("始める前に中断済みなら、画面を「進めている」にせず、送らずに中断を投げる（同意を確かめている間に画面を離れた）", async () => {
+    const { stream, inputs } = fakeStream([OK]);
+    const controller = new AbortController();
+    controller.abort();
+    const d = deps(stream, { signal: controller.signal });
+    await expect(runAdvance(pending(), d.deps)).rejects.toMatchObject({ name: "AbortError" });
+    expect(d.onView).not.toHaveBeenCalled();
+    expect(inputs).toHaveLength(0);
+  });
+
   it("REQUEST_IN_PROGRESS が2回のあと成功 → 3回送り、3回とも body が完全に同じ", async () => {
     const { stream, inputs } = fakeStream([inProgress(), inProgress(), OK]);
     const view = await runAdvance(pending(), deps(stream).deps);

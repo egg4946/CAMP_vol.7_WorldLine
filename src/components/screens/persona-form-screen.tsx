@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useConsent, useConsentedCall } from "@/components/consent/consent-provider";
 import { ErrorNotice } from "@/components/error-notice";
 import { Button } from "@/components/ui/button";
@@ -87,8 +87,12 @@ export function PersonaFormScreen() {
     [ensureConsent, loadPersona],
   );
 
+  // 今の表示（離れると止まり、戻ると新しくなる。Next.js は離れた画面を隠して残すので、部品が外れたかでは分からない）
+  const visit = useRef<AbortController | null>(null);
+
   useEffect(() => {
     const controller = new AbortController();
+    visit.current = controller;
     void Promise.resolve().then(() => start(controller.signal));
     return () => controller.abort();
   }, [start]);
@@ -125,15 +129,18 @@ export function PersonaFormScreen() {
     if (Object.keys(found).length > 0) return;
 
     setSending(true);
+    // 送った画面の表示。保存中に「タイトルへ戻る」などで離れていたら、遅れて返った応答で画面を移らない（保存はされている）
+    const sentFrom = visit.current;
+    const stillHere = () => sentFrom !== null && sentFrom === visit.current && !sentFrom.signal.aborted;
     try {
       if (original) {
         const body = toUpdatePersonaBody(original, values);
         if (body === null) return router.push("/me");
         const result = await consentedCall("updatePersona", () => updatePersona(original.id, body));
-        if (result !== "declined") router.push("/me");
+        if (result !== "declined" && stillHere()) router.push("/me");
       } else {
         const result = await consentedCall("createPersona", () => createPersona(toCreatePersonaBody(values)));
-        if (result !== "declined") router.push("/me");
+        if (result !== "declined" && stillHere()) router.push("/me");
       }
     } catch (error) {
       if (isAbort(error)) return;

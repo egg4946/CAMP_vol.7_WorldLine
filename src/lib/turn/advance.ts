@@ -77,6 +77,8 @@ export async function runAdvance(
 ): Promise<AdvanceView> {
   let retries = 0;
   for (;;) {
+    // 同意を確かめている間などに画面を離れていたら、画面を「進めている」に戻さずに止める
+    deps.signal?.throwIfAborted();
     let view: AdvanceView = { ...initialView(), phase: "running" };
     deps.onView(view);
     try {
