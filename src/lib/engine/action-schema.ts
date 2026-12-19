@@ -28,12 +28,19 @@ export function buildActionIntentSchema(state: WorldState) {
 export function buildChoicesOutputSchema(state: WorldState) {
   const choice = z.object({
     id: EntityId.describe("英数字ID（この中で重複しない）"),
-    label: Choice.shape.label,
+    // 画面に出す文字列：前後の空白を取り除いてから、空でないこと・上限以内を確かめる（初期の選択肢と同じ）
+    label: z.string().trim().min(1).max(100),
     kind: Choice.shape.kind,
     intent: buildActionIntentSchema(state),
   });
   return z.object({
-    choices: z.array(choice).min(2).max(4).refine(hasUniqueIds, { message: "選択肢のIDが重複しています" }),
+    choices: z
+      .array(choice)
+      .min(2)
+      .max(4)
+      .refine(hasUniqueIds, { message: "選択肢のIDが重複しています" })
+      // プレイヤーには行動の形が見えないので、同じ文言で別の行動を選ばせない（生成時の検証で弾けば、gateway の作り直しに回る）
+      .refine((cs) => new Set(cs.map((c) => c.label)).size === cs.length, { message: "同じ文言の選択肢があります" }),
   });
 }
 
