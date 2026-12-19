@@ -265,6 +265,8 @@ async function insertTurn(save: SaveTarget, body: AdvanceBody, result: TurnResul
     });
     await tx.world.update({ where: { id: worldId }, data: { updatedAt: node.createdAt } });
     await tx.turnRequestLock.deleteMany({ where: { id: lockId } });
+    // 書き込みが別の保存（同じ世界線の行）を待つ間に切断されていたら、コミットせずに取り消す
+    signal?.throwIfAborted();
     return node;
   });
 }

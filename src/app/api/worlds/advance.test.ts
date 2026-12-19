@@ -549,6 +549,33 @@ describe("advanceWorldNode：生成を待つ間に人物像の項目が否定さ
     expect(await nodesOf(world.id)).toHaveLength(1);
     expect(await locksOf(world.id)).toEqual([]);
   });
+
+  it("世界線の更新日時の書き込みが別の保存を待つ間に切断されても、コミットせずに何も保存しない（目印も消す）", async () => {
+    const { world, root } = await newWorld();
+    const controller = new AbortController();
+    const entered = gate();
+    const release = gate();
+    const original = ai.proposeChoices.bind(ai);
+    vi.spyOn(ai, "proposeChoices").mockImplementationOnce(async (input) => {
+      entered.open();
+      await release.opened;
+      return original(input);
+    });
+    const running = advance(world.id, root.id, { requestId: randomUUID(), action: { type: "choice", choiceId: root.choices[0].id } }, { signal: controller.signal });
+    await entered.opened;
+    await prisma.$transaction(async (tx) => {
+      // 同じ世界線の別のターンの保存（世界線の行を更新している）
+      await tx.world.update({ where: { id: world.id }, data: { updatedAt: new Date() } });
+      const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      release.open();
+      await waitUntilBlockedBy(pid);
+      controller.abort();
+    });
+    const { events } = await running;
+    expect(events!.at(-1)?.type).toBe("error");
+    expect(await nodesOf(world.id)).toHaveLength(1);
+    expect(await locksOf(world.id)).toEqual([]);
+  });
 });
 
 describe("advanceWorldNode：ストリームを始める前に確かめること", () => {
