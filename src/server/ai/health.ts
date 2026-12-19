@@ -86,3 +86,32 @@ async function checkLmStudio(fetchImpl: typeof fetch): Promise<Status> {
   if (!models.some((m) => m.id === configuredModel)) return result("MODEL_NOT_FOUND", loaded);
   return result(loaded.includes(configuredModel) ? "READY" : "MODEL_NOT_LOADED", loaded);
 }
+
+/** 接続の確認の結果を覚えておく時間（同意の確認で送るたびに呼ばれるため。設計書 2026-12-19 試遊2回目 13） */
+export const HEALTH_CACHE_MS = 60_000;
+
+const healthCache = new Map<LlmProvider, { at: number; status: Status }>();
+
+/**
+ * checkLlm の結果を、サービスごとに HEALTH_CACHE_MS だけ覚えておく。
+ * 覚えるのは READY のときだけ（つながらない・設定が違うなどは、直ったらすぐ使えるように毎回確かめる）
+ */
+export async function checkLlmCached(provider: LlmProvider, options: { now?: number; fetchImpl?: typeof fetch } = {}): Promise<Status> {
+  const now = options.now ?? Date.now();
+  const hit = healthCache.get(provider);
+  if (hit && now - hit.at < HEALTH_CACHE_MS) return hit.status;
+  const status = await checkLlm(provider, options.fetchImpl);
+  if (status.llm === "READY") healthCache.set(provider, { at: now, status });
+  else healthCache.delete(provider);
+  return status;
+}
+
+/** テスト用：覚えた結果を消す */
+export function clearLlmHealthCache(): void {
+  healthCache.clear();
+}
+
+/** 誰にでも返す形にする。本番では使えるモデルの一覧を返さない（形は変えない） */
+export function forPublic(status: Status, nodeEnv: string | undefined): Status {
+  return nodeEnv === "production" ? { ...status, availableModels: [] } : status;
+}
