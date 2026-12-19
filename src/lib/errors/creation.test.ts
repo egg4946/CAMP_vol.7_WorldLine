@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiClientError, type ApiClientErrorCode } from "@/lib/api/client";
 import { ScreenApiUnavailableError, type Persona, type WorldSummary } from "@/lib/screen-api";
+import { ConsentCheckError } from "./consent-check";
 import { CANDIDATE_CLOCK_MARGIN_MS, factCandidates, isUnknownCreationResult, worldCandidates } from "./creation";
 
 const SENT_AT = new Date("2026-12-06T10:00:00.000Z");
@@ -62,6 +63,11 @@ describe("isUnknownCreationResult", () => {
 
   it("準備中（ScreenApiUnavailableError）は送っていないので false", () => {
     expect(isUnknownCreationResult(new ScreenApiUnavailableError())).toBe(false);
+  });
+
+  it("同意の確かめ（送り先の問い合わせ）の失敗は、作成のリクエストを送っていないので false", () => {
+    expect(isUnknownCreationResult(new ConsentCheckError(err("NETWORK_ERROR")))).toBe(false);
+    expect(isUnknownCreationResult(new ConsentCheckError(err("INVALID_RESPONSE")))).toBe(false);
   });
 
   it("ApiClientError 以外の想定外のエラーは true（契約違反と同じ扱い）", () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiClientError, type ApiClientErrorCode } from "@/lib/api/client";
 import { ScreenApiUnavailableError } from "@/lib/screen-api";
+import { ConsentCheckError } from "./consent-check";
 import { ConsentMissingError } from "./consent-missing";
 import { actionLabel, describeError, type ErrorPlace } from "./describe";
 
@@ -111,6 +112,21 @@ describe("describeError（設計書 8 の表）", () => {
 
   it("ScreenApiUnavailableError → この機能は準備中です。 / none", () => {
     expect(describeError(new ScreenApiUnavailableError(), "other")).toEqual({ message: "この機能は準備中です。", action: "none", showServerMessage: false });
+  });
+
+  it("同意の確かめの失敗（ConsentCheckError）は、どこでも送る前の失敗として出す（「作成できたか分かりません」にしない）", () => {
+    for (const place of PLACES) {
+      expect(describeError(new ConsentCheckError(err("NETWORK_ERROR")), place)).toEqual({
+        message: "サーバーにつながりませんでした",
+        action: "retry",
+        showServerMessage: false,
+      });
+      expect(describeError(new ConsentCheckError(err("INVALID_RESPONSE")), place)).toEqual({
+        message: "うまく表示できませんでした",
+        action: "reload_page",
+        showServerMessage: false,
+      });
+    }
   });
 
   it("turn：ConsentMissingError → もう一度同意が必要です / retry_same_request", () => {

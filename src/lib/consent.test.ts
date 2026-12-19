@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { endpoints, type EndpointId } from "@/contracts/endpoints";
+import { ApiClientError } from "@/lib/api/client";
 import { memoryStore } from "@/lib/browser-storage";
+import { ConsentCheckError } from "@/lib/errors/consent-check";
 import { consentText } from "@/lib/copy";
 import { CONSENT_KEY, CONSENT_REQUIRED_ENDPOINTS, consentVersion, consentedCall, createConsentGate, hasConsent, recordConsent } from "./consent";
 
@@ -69,6 +71,15 @@ describe("consentedCall", () => {
     const ensure = vi.fn(async () => false);
     await expect(consentedCall("getWorld", ensure, () => "ok")).resolves.toBe("ok");
     expect(ensure).not.toHaveBeenCalled();
+  });
+
+  it("同意の確かめ（送り先の問い合わせ）が失敗したら call を呼ばず、送る前の失敗（ConsentCheckError）として投げる", async () => {
+    const call = vi.fn(() => "sent");
+    const cause = new ApiClientError("NETWORK_ERROR", "x", null);
+    const thrown = await consentedCall("createWorld", async () => Promise.reject(cause), call).catch((e: unknown) => e);
+    expect(thrown).toBeInstanceOf(ConsentCheckError);
+    expect((thrown as ConsentCheckError).reason).toBe(cause);
+    expect(call).not.toHaveBeenCalled();
   });
 
   it("2回呼べば ensure も2回呼ぶ（送り直しのたびに確かめる）", async () => {
