@@ -695,3 +695,49 @@ describe("描写：行動の相手に初めて会う場面", () => {
     expect(stranger.action.targetIsCharacter).toBe(false);
   });
 });
+
+describe("試遊2回目の指示（設計書 2026-12-19 試遊2回目 2・5・6・9・10）", () => {
+  const worldEventSystem = () => buildWorldEventPrompt({ state: sampleState(), persona: samplePersona(), seed, at: sampleState().currentDate, action }).system;
+  const initialSystem = () => buildInitialWorldPrompt({ persona: samplePersona(), title: "t", premise: "p", rules: [], startDate: "2026-12-19T09:00:00+09:00" }).system;
+
+  it("世界の出来事：カテゴリの意味を渡し、premise 以外の不思議な現象を起こさせない", () => {
+    const system = worldEventSystem();
+    for (const category of ["protagonist", "world_change", "relationship", "society", "daily", "accident", "past_effect"]) expect(system, category).toContain(category);
+    expect(system).toContain("premise が働く、またはその余波");
+    expect(system).toContain("premise 以外の不思議な現象は、どのカテゴリでも起こさない");
+  });
+
+  it("世界の出来事：recentEvents と同じ物・同じ話題を繰り返さない（伏線を進めるときを除く）", () => {
+    expect(worldEventSystem()).toContain("recentEvents と同じ物・同じ話題を繰り返さない");
+  });
+
+  it("描写：最後の段落の場所は、曜日・時間帯に自然な場所にする", () => {
+    const { system } = buildNarrationPrompt(narration());
+    expect(system).toContain("その曜日・時間帯にあなたがいて自然な場所");
+    expect(system).toContain("深夜・早朝は原則自宅");
+  });
+
+  it("描写：能力を回数や条件の説明つきで呼ばない", () => {
+    expect(buildNarrationPrompt(narration()).system).toContain("回数や条件の説明を付けて呼ばない");
+  });
+
+  it("初期の世界：能力は15字以内の短い名前にし、回数・条件はルールに書く", () => {
+    const system = initialSystem();
+    expect(system).toContain("15字以内の短い名前");
+    expect(system).toContain("回数・条件は名前に入れない");
+  });
+
+  it("初期の世界・顔ぶれの変化：関係の説明に、その時点から数える時間の言葉を書かない", () => {
+    const cast = buildCastChangePrompt({ state: sampleState(), narrative: "n", worldEvent: null, unknownToProtagonist: null, leavableIds: [] }).system;
+    for (const system of [initialSystem(), cast]) expect(system).toContain("今朝・さっき・昨日");
+  });
+});
+
+describe("人物像の推測の件数（設計書 2026-12-19 試遊2回目 3）", () => {
+  it("known が3件未満なら3件ほどを目安にし、根拠が薄ければ0件でよい", () => {
+    const { system } = buildPersonaInferencePrompt(samplePersona());
+    expect(system).toContain("known が3件未満なら、3件ほどを目安に");
+    expect(system).toContain("0件でよい");
+    expect(system).not.toContain("新しく推測できることが無ければ空");
+  });
+});

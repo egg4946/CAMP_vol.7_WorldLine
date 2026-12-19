@@ -89,6 +89,9 @@ export function buildInterpretActionPrompt(state: WorldState, text: string): Pro
 
 const WORLD_EVENT_SYSTEM = `あなたは「WorldLine」の世界シミュレーター。現実のユーザーが主人公の、非現実的な出来事が起きた世界で、プログラムが決めたタネ（seed）に沿った出来事を1件書く。
 - カテゴリは seed.category、人物は characters（タネの人物）だけ。seed.thread があれば、それを進めるか解決する
+- カテゴリの意味：protagonist＝主人公自身に起きること／world_change＝premise が働く、またはその余波が周りや生活に出ること（premise は主人公に起きた非現実的な出来事・能力）／relationship＝人と人の関係の変化／society＝学校・職場・街・ニュースなど社会の動き／daily＝日常の小さな出来事／accident＝思いがけない事故や偶然／past_effect＝過去の出来事や選択が今になって効いてくること
+- premise 以外の不思議な現象は、どのカテゴリでも起こさない（時間が戻る・物が勝手に動く・水が逆に流れる など。現実に起こりうることか、premise の働きだけ）
+- recentEvents と同じ物・同じ話題を繰り返さない（seed.thread を進めるときを除く）
 - seed.withoutProtagonist が true なら、主人公のいない登場人物どうしの場面にする（主人公はまだ知らない）
 - thisTurnAction（主人公の行動と結果）を受けてよい。原因にした出来事のIDは causeEventIds に書く
 - seed.reactsToAction が true なら、thisTurnAction のあと（currentDate の時点）に、人や世界がどう気づき・反応したかを書く（目撃・噂・疑い・ニュース など）。行動の場面そのものは書き直さない。成否（level）と矛盾させない。characters が空なら、架空の目撃者を作らず、その行動から自然に残る痕跡（物の位置・記録・ニュース など）で描く。thisTurnAction.choiceLabel があれば、それが主人公のしようとした具体的な行動（成否は level が正。label のとおりに成し遂げたことにしない）
@@ -173,7 +176,8 @@ const NARRATION_SYSTEM = `あなたは「WorldLine」の語り手。プログラ
 - recentEvents の kind が action のものは主人公がした行動。levelLabel（成否）のとおりに扱い、失敗した行動を成し遂げたことにしない
 - recentEvents の kind が world_event のものは、主人公が知っているか分からない。それを根拠に、主人公が思い出す・知っている描写にしない
 - premise の出来事は導入ですでに描いた。それが起きた瞬間を描き直さない
-- 能力は protagonist.abilities の呼び方のまま書く（言い換えない）
+- 能力は protagonist.abilities の呼び方のまま書く（言い換えない）。回数や条件の説明を付けて呼ばない（「1日1回だけ聞こえる力」のようにしない）
+- 最後の段落（time.end）の場所は、その曜日・時間帯にあなたがいて自然な場所にする。深夜・早朝は原則自宅。日をまたいだら、前の場面の場所にとどまり続けない
 - protagonistCues（あなたの様子）・attitudeCues（人のあなたへの態度）は、このターン全体（行動・時間の経過・出来事）で変わったことの手がかり。すべてを行動の結果として語らない。言葉をそのまま写さず、表情・体調・しぐさ・周りの反応として場面に描く。数値やその増減は本文に書かない
 - 地の文は常体（だ・である）。主人公を指すときは必ず「あなた」（「私」「僕」にしない）。台詞の中の一人称や敬語は自由
 - 350〜500字（500字を超えない）。最後は登場人物のひとことか、気になる小さな引っかかりで終える。「次に何をすべきか考える」のような締めや選択肢は書かない
@@ -367,6 +371,7 @@ const CAST_CHANGE_SYSTEM = `あなたは「WorldLine」の登場人物の記録�
 - unknownToProtagonist（主人公のいない場面）にだけ出た人は joined に入れない
 - name は本文での呼び名そのまま。名前が無ければ本文での呼び方（例：隣の席の学生）。「相手」「その人」「彼」「彼女」のような代名詞は name にしない。characters にいる人を、別の呼び方で入れ直さない
 - role・relationship・goals は、本文から無理なく言えることだけ。relationship は、どこで・どう知り合ったか
+- relationship に、今朝・さっき・昨日 のような、その時点から数える時間の言葉を書かない（あとで読んでも正しい書き方にする）
 - evidence は、その人とあなたが会っている本文の一節を、そのまま短く引用する（60字まで）。evidence には name の文字をそのまま含める（name の入らない台詞だけの引用にしない）
 - left：leavableCharacters のうち、もう物語に戻らない退場（引っ越し・転校・転職・関係を断つ など）が narrative か worldEvent にはっきり書かれた人だけ
 - 「帰っていった」「席を立った」のように、その場を離れただけの人は left に入れない
@@ -393,7 +398,8 @@ const PERSONA_INFERENCE_SYSTEM = `あなたは「WorldLine」の人物像の推�
 - カテゴリ（category）：basic（基本情報）/ daily（日常生活）/ ability（能力・経験）/ value（価値観）/ relation（人間関係）/ tendency（行動傾向）
 - 各項目は、プロフィールから無理なく言えることを、ひとこと（200文字以内）で書く。決めつけや、他人を特定できる内容は書かない
 - known（すでにある項目）と doNotInfer（本人が否定した項目）と同じ内容や言い換えは出さない
-- 最大6件。新しく推測できることが無ければ空
+- 最大6件。known が3件未満なら、3件ほどを目安に、職業・興味・大事にしていることから控えめな推測を出す
+- 根拠が薄いとき・doNotInfer の言い換えしか思いつかないときは、無理に作らず0件でよい
 - 日本語`;
 
 /** 人物像の推測。否定した項目は「推測しないもの」（doNotInfer）としてだけ渡す。身近な人は渡さない（設計書 2026-12-05 5.2） */
@@ -430,6 +436,8 @@ const INITIAL_WORLD_SYSTEM = `あなたは「WorldLine」の世界の作り手�
 ${ACTION_KINDS}
 - protagonist：出来事の直後の主人公（職業・所持金（扱わないなら null）・能力・今の目標）
 - protagonist.abilities の能力の名前は premise の言葉を使う。別の言葉に言い換えない（例：「心の声」を「心音」にしない）
+- 能力の名前は15字以内の短い名前にする（例：「心の声を聞く力」）。回数・条件は名前に入れない（それはルールに書いてある）
+- 人物の relationship（関係の説明）に、今朝・さっき・昨日 のような、その時点から数える時間の言葉を書かない（あとで読んでも正しい書き方にする）
 - people（身近な人）は、すでに登場人物としている。characters には入れない
 - characters：身近な人以外の人物を必ず1〜5人（0人にしない）。ID は npc-1 から順に重複なく。各人物は自分の目的（goals）を持つ
 - facts：世界の事実（秘密を含む）を最大10件。ID は fact-1 から順。knownByProtagonist は主人公が知っているか。人物の knownFactIds は、その人が知っている事実のID
