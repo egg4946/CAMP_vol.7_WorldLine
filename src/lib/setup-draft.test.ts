@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CreateWorldRequest } from "@/contracts/schemas";
 import type { WorldSetupProposal } from "@/lib/screen-api";
-import { draftFromProposal, hasRuleErrors, isSentDraft, keepsUnknownDraft, markCreateSent, matchesDraft, SetupDraftSchema, toCreateWorldBody, validateDraft } from "./setup-draft";
+import { draftFromProposal, hasRuleErrors, isSentDraft, keepsDraftOnPickAgain, keepsUnknownDraft, markCreateSent, matchesDraft, SetupDraftSchema, toCreateWorldBody, validateDraft } from "./setup-draft";
 
 const PREMISE = "明日から10秒間だけ時間を止められるようになる";
 const OWNER = { personaId: "p-1", source: "fake" } as const;
@@ -129,6 +129,18 @@ describe("keepsUnknownDraft", () => {
     expect(keepsUnknownDraft(sent, PREMISE, { ...OWNER, personaId: "p-2" })).toBe(false);
     expect(keepsUnknownDraft(sent, PREMISE, { ...OWNER, source: "real" })).toBe(false);
     expect(keepsUnknownDraft(null, PREMISE, OWNER)).toBe(false);
+  });
+});
+
+describe("keepsDraftOnPickAgain", () => {
+  it("作成の結果が不明な下書きは、「もしもを選び直す」では消さない（同じもしもを選び直したら結果の確かめに戻す）", () => {
+    const sent = markCreateSent(draftFromProposal(PREMISE, proposal, OWNER), new Date("2026-12-09T10:00:00.000Z"));
+    expect(keepsDraftOnPickAgain(sent)).toBe(true);
+  });
+
+  it("作成を送っていない下書き・下書きなしなら消す", () => {
+    expect(keepsDraftOnPickAgain(draftFromProposal(PREMISE, proposal, OWNER))).toBe(false);
+    expect(keepsDraftOnPickAgain(null)).toBe(false);
   });
 });
 

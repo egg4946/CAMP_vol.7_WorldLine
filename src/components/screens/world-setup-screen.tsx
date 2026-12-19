@@ -18,6 +18,7 @@ import {
   draftFromProposal,
   hasRuleErrors,
   isSentDraft,
+  keepsDraftOnPickAgain,
   keepsUnknownDraft,
   markCreateSent,
   matchesDraft,
@@ -196,7 +197,8 @@ export function WorldSetupScreen() {
 
   const pickAgain = () => {
     sessionStore().remove(PREMISE_KEY);
-    sessionStore().remove(SETUP_DRAFT_KEY);
+    // 作成の結果が不明な下書きは残す（同じもしもを選び直したら、choosePremise が結果の確かめに戻す。別のもしもなら、そこで消す）
+    if (!keepsDraftOnPickAgain(readJson(sessionStore(), SETUP_DRAFT_KEY, SetupDraftSchema))) sessionStore().remove(SETUP_DRAFT_KEY);
     setPremise(null);
     setDraft(null);
     setPhase({ kind: "pick" });
