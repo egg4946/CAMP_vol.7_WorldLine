@@ -50,9 +50,13 @@ describe("advanceTime", () => {
     expect(advanceTime(s, 0)).toEqual(s);
   });
 
-  it("365日進めても、初期値0と100のどちらからでも、すべての数値が5〜95に収まる整数", () => {
+  it("365日進めても、初期値0と100のどちらからでも、すべての数値が5〜95に収まる整数（信頼は下がるだけなので、0からは上がらない）", () => {
     for (const start of [0, 100]) {
       const next = WorldState.parse(advanceTime(withAll(start), 365));
+      if (start === 0) {
+        for (const c of next.characters) expect(c.trust).toBe(0);
+        next.characters = [];
+      }
       for (const n of numbers(next)) {
         expect(Number.isInteger(n)).toBe(true);
         expect(n).toBeGreaterThanOrEqual(5);
@@ -96,6 +100,21 @@ describe("advanceTime", () => {
       expect(n, `index ${i}`).not.toBe(s0[i]);
       expect(Math.abs(n - b[i]), `index ${i}: ${n} vs ${b[i]}`).toBeLessThanOrEqual(3);
     });
+  });
+
+  it("信頼は、50より高いときだけゆっくり下がり、50以下は変わらない（会っていない人の信頼は上がらない。設計書 2026-12-19 試遊2回目 8）", () => {
+    const s = sampleState();
+    s.characters = s.characters.slice(0, 1);
+    s.characters.push({ ...s.characters[0], id: "npc-50" }, { ...s.characters[0], id: "npc-40" });
+    [80, 50, 40].forEach((t, i) => (s.characters[i].trust = t));
+    for (const days of [1, 30, 365]) {
+      const next = advanceTime(s, days);
+      expect(next.characters[0].trust).toBeLessThanOrEqual(80);
+      expect(next.characters[0].trust).toBeGreaterThanOrEqual(50);
+      expect(next.characters[1].trust).toBe(50);
+      expect(next.characters[2].trust).toBe(40);
+    }
+    expect(advanceTime(s, 30).characters[0].trust).toBeLessThan(80);
   });
 
   it("同じ状態・同じ日数なら、結果は同じ（再現できる）", () => {
