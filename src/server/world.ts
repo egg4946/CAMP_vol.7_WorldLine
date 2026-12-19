@@ -382,6 +382,7 @@ export function toPublicState(state: WorldState): PublicWorldStateResponse {
       category: e.category,
       causeEventIds: [...e.causeEventIds],
       outcome: e.outcome,
+      ...(e.ruleViolation ? { ruleViolation: true as const } : {}),
     })),
     pendingDecision: state.pendingDecision === null ? null : { eventId: state.pendingDecision.eventId, question: state.pendingDecision.question },
   };

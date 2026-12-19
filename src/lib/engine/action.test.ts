@@ -190,6 +190,14 @@ describe("resolveAction", () => {
 });
 
 describe("applyAction", () => {
+  it("ルール違反の行動の記録には ruleViolation が付き、ふつうの行動には付かない（設計書 2026-12-19 試遊2回目 11）", () => {
+    const s = sampleState();
+    const i = intent({ kind: "use_ability" });
+    const outcome = resolveAction(i, s, () => 0, { feasible: false });
+    expect(applyAction(s, i, outcome, s.currentDate, { ruleViolation: true }).state.eventHistory.at(-1)?.ruleViolation).toBe(true);
+    expect(applyAction(s, i, outcome, s.currentDate).state.eventHistory.at(-1)).not.toHaveProperty("ruleViolation");
+  });
+
   it("履歴に action-t3 を足し、outcome を持ち、カテゴリは actionCategory、ターンと日付は変えない", () => {
     const s = sampleState();
     const i = intent({ kind: "help" });
