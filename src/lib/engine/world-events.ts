@@ -3,6 +3,7 @@
  * AIはタネに沿って出来事を書くだけ。
  */
 import { getCloseness } from "./relations";
+import { addDays, localHour } from "./time";
 import { CATEGORY_INTENSITY, categoryCounts, type Rng } from "./scoring";
 import { EventCategory, type ActionIntent, type ActionKind, type Character, type EventCandidate, type OutcomeLevel, type UserPersona, type WorldState } from "./schema";
 
@@ -91,6 +92,8 @@ const RECENT = 5;
 const WITHOUT_PROTAGONIST_CHANCE = 0.25;
 /** 登録した人を選ぶ確率（残りは全員から選ぶ） */
 const REGISTERED_PREFERENCE = 0.8;
+/** 身近な人がちょうど1人のとき、その人が選ばれる確率（行動への反応のタネには使わない） */
+export const SINGLE_REGISTERED_CHANCE = 0.5;
 /** 未解決の伏線があるとき、それを進める確率 */
 const THREAD_CHANCE = 0.7;
 
@@ -161,6 +164,11 @@ export function chooseWorldEventSeed(
     const [a, b] = pickRegisteredPair(state, registered, rng);
     characterIds = [a.id, b.id];
     withoutProtagonist = true;
+  } else if (registered.length === 1) {
+    // 身近な人が1人だけなら、その人が選ばれるのは半分。外れたら登録していない人物だけから選び、いなければ人物なし（設計書 2026-12-19 試遊2回目 5）
+    const others = state.characters.filter((c) => c.registeredPersonId === null);
+    if (rng() < SINGLE_REGISTERED_CHANCE) characterIds = [registered[0].id];
+    else if (others.length > 0) characterIds = [others[Math.floor(rng() * others.length)].id];
   } else if (state.characters.length > 0) {
     const pool = registered.length > 0 && rng() < REGISTERED_PREFERENCE ? registered : state.characters;
     characterIds = [pool[Math.floor(rng() * pool.length)].id];
@@ -181,10 +189,23 @@ export function chooseWorldEventSeed(
 }
 
 /** 出来事が起きる日（開始から何日後か。0〜days、6時間刻み） */
-export function pickEventDay(days: number, rng: Rng): number {
+export function pickEventDay(days: number, rng: Rng, start?: string): number {
   if (days <= 0) return 0;
-  return Math.min(days, Math.floor(rng() * (days * 4 + 1)) / 4);
+  if (start === undefined) return Math.min(days, Math.floor(rng() * (days * 4 + 1)) / 4);
+  // 開始日時があれば、昼の時間帯（8〜22時）に入る枠だけから選ぶ。無ければ最初の枠（設計書 2026-12-19 試遊2回目 6）
+  const slots: number[] = [];
+  for (let k = 0; k / 4 <= days; k++) if (isDaytime(addDays(start, k / 4))) slots.push(k / 4);
+  if (slots.length === 0) return 0;
+  return slots[Math.floor(rng() * slots.length)];
 }
+
+/** 出来事を起こしてよい時間帯（8時〜22時前） */
+function isDaytime(iso: string): boolean {
+  const h = localHour(iso);
+  return h !== null && h >= DAY_START_HOUR && h < DAY_END_HOUR;
+}
+const DAY_START_HOUR = 8;
+const DAY_END_HOUR = 22;
 
 /**
  * タネの決まりを、AIの候補に保存の前にプログラムで当てはめる（AIの出力に任せない。設計書 2026-12-17）。
@@ -200,6 +221,9 @@ export function pinCandidatesToSeed(candidates: EventCandidate[], seed: WorldEve
 }
 
 /** 出来事が起きる日（ターンの開始から何日後か）。反応のタネは行動の直後、それ以外は期間の中から抽選する */
-export function pickCandidatesDay(seed: WorldEventSeed, days: number, rng: Rng): number {
-  return seed.reactsToAction ? Math.min(days, REACTION_EVENT_DAY) : pickEventDay(days, rng);
+export function pickCandidatesDay(seed: WorldEventSeed, days: number, rng: Rng, start?: string): number {
+  if (!seed.reactsToAction) return pickEventDay(days, rng, start);
+  const day = Math.min(days, REACTION_EVENT_DAY);
+  // 反応の時刻が夜中になるなら、行動と同じ時刻にする
+  return start !== undefined && !isDaytime(addDays(start, day)) ? 0 : day;
 }

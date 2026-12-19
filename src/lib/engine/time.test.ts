@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { sampleState } from "./fixtures";
 import { WorldState } from "./schema";
-import { addDays, advanceTime, describeElapsed, skipDays } from "./time";
+import { addDays, advanceTime, describeElapsed, localHour, sameLocalDay, skipDays } from "./time";
 
 /** 状態の数値をすべて並べる（主人公の数値・信頼・親しさ） */
 function numbers(state: WorldState): number[] {
@@ -124,5 +124,14 @@ describe("describeElapsed", () => {
       [400, "約1年と1か月"],
     ];
     for (const [days, text] of cases) expect(describeElapsed(days), String(days)).toBe(text);
+  });
+});
+
+describe("localHour・sameLocalDay（文字どおりに読む）", () => {
+  it("時刻と日付を、時差を変換せずに読む", () => {
+    expect(localHour("2026-12-21T03:00:00+09:00")).toBe(3);
+    expect(localHour("壊れた値")).toBeNull();
+    expect(sameLocalDay("2026-12-21T03:00:00+09:00", "2026-12-21T23:00:00+09:00")).toBe(true);
+    expect(sameLocalDay("2026-12-21T23:00:00+09:00", "2026-12-22T00:00:00+09:00")).toBe(false);
   });
 });

@@ -24,6 +24,21 @@ export function addDays(iso: string, days: number): string {
   return new Date(time + offsetMs).toISOString().replace(/\.\d{3}Z$/, offset[0]);
 }
 
+const LOCAL_DATE_TIME = /^(\d{4}-\d{2}-\d{2})T(\d{2}):/;
+
+/** ISO 8601 の日時に書かれている「時」（時差を変換せず、文字どおりに読む）。形が違えば null */
+export function localHour(iso: string): number | null {
+  const m = LOCAL_DATE_TIME.exec(iso);
+  return m ? Number(m[2]) : null;
+}
+
+/** 2つの日時が、書かれている日付（文字どおり）で同じ日か */
+export function sameLocalDay(a: string, b: string): boolean {
+  const x = LOCAL_DATE_TIME.exec(a);
+  const y = LOCAL_DATE_TIME.exec(b);
+  return x !== null && y !== null && x[1] === y[1];
+}
+
 /** 半分だけ中間へ戻るまでの日数（体力・気力は早く、信用・習熟・信頼・親しさはゆっくり） */
 const HALF_LIFE: Record<Stat, number> = { stamina: 5, morale: 10, reputation: 180, mastery: 240 };
 const TRUST_HALF_LIFE = 200;

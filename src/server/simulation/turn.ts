@@ -116,7 +116,7 @@ export async function* runTurn(input: TurnInput): AsyncGenerator<TurnProgress, T
   if (trigger) {
     // 目立つ行動のあとは、その行動への反応のタネになりやすい（設計書 2026-12-17 B-1）
     const seed = chooseWorldEventSeed(state, persona, applied.eventId, rng, intent);
-    const day = pickCandidatesDay(seed, days, rng);
+    const day = pickCandidatesDay(seed, days, rng, start.currentDate);
     const at = addDays(start.currentDate, day);
     const atEvent: WorldState = { ...advanceTime(state, day), currentDate: at };
     const output = await ai.proposeEvents({
