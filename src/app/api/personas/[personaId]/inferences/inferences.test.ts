@@ -3,7 +3,7 @@
  * AIは差し替える（.env が groq でも本物のLLMを呼ばない）。DBは本物を使う。
  */
 // テストの道具を最初に読み込む（テスト用のDBが無いとき、@/server/db より先にここで止めるため）
-import { actAs, newPlayerWithPersona, routeContext, waitUntilBlockedBy } from "@/server/testing/api";
+import { actAs, consentHeaders, newPlayerWithPersona, routeContext, waitUntilBlockedBy } from "@/server/testing/api";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Persona } from "@/contracts/schemas";
 import { AiError } from "@/server/ai/errors";
@@ -33,7 +33,7 @@ afterAll(async () => {
 });
 
 async function inferFor(personaId: string, init: RequestInit = {}) {
-  const req = new Request(`http://localhost/api/personas/${personaId}/inferences`, { method: "POST", ...init });
+  const req = new Request(`http://localhost/api/personas/${personaId}/inferences`, { method: "POST", ...init, headers: { ...consentHeaders(), ...(init.headers as Record<string, string> | undefined) } });
   const res = await POST(req, routeContext({ personaId }));
   return { res, json: await res.json() };
 }
@@ -165,9 +165,10 @@ describe("悪用への備え", () => {
   it("Cookie の付かないPOST（別サイトのフォームなど）は 404 で、AIを呼ばない（AIの利用枠を使わせない）", async () => {
     const { persona } = await newPlayerWithPersona();
     actAs(null);
+    // 同意のヘッダーは付けて、Cookie の扱いだけを確かめる（別サイトのフォームは独自のヘッダーを付けられないので、実際はヘッダーでも止まる）
     const req = new Request(`http://localhost/api/personas/${persona.id}/inferences`, {
       method: "POST",
-      headers: { "Content-Type": "text/plain" },
+      headers: { ...consentHeaders(), "Content-Type": "text/plain" },
       body: "x=y",
     });
     const res = await POST(req, routeContext({ personaId: persona.id }));

@@ -3,7 +3,7 @@
  * 世界線は B-5 の createWorld で作る。AIは mock に差し替え、必要なところだけ止めたり失敗させたりする。
  */
 // テストの道具を最初に読み込む（テスト用のDBが無いとき、@/server/db より先にここで止めるため）
-import { actAs, jsonRequest, newPlayerWithPersona, routeContext, waitUntilBlockedBy } from "@/server/testing/api";
+import { actAs, consentHeaders, jsonRequest, newPlayerWithPersona, routeContext, waitUntilBlockedBy } from "@/server/testing/api";
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TurnStreamEvent, WorldDetail, WorldListResponse, WorldNode } from "@/contracts/schemas";
@@ -58,7 +58,7 @@ async function newWorld() {
 function advanceRequest(worldId: string, nodeId: string, body: unknown, init: { contentType?: string; signal?: AbortSignal } = {}) {
   return new Request(`http://localhost/api/worlds/${worldId}/nodes/${nodeId}/advance`, {
     method: "POST",
-    headers: { "Content-Type": init.contentType ?? "application/json" },
+    headers: { ...consentHeaders(), "Content-Type": init.contentType ?? "application/json" },
     body: JSON.stringify(body),
     signal: init.signal,
   });
@@ -579,6 +579,19 @@ describe("advanceWorldNode：生成を待つ間に人物像の項目が否定さ
 });
 
 describe("advanceWorldNode：ストリームを始める前に確かめること", () => {
+  it("同意した送り先が今の送り先と違えば、ストリームを始めずに 428 CONSENT_REQUIRED（AIを呼ばず、処理中の目印も作らない）", async () => {
+    const { world, root } = await newWorld();
+    const narrate = vi.spyOn(ai, "narrateTurn");
+    const req = advanceRequest(world.id, root.id, { requestId: randomUUID(), action: { type: "choice", choiceId: root.choices[0].id } });
+    req.headers.delete("x-worldline-consent");
+    const res = await advancePOST(req, routeContext({ worldId: world.id, nodeId: root.id }));
+    expect(res.status).toBe(428);
+    expect((await res.json()).error.code).toBe("CONSENT_REQUIRED");
+    expect(narrate).not.toHaveBeenCalled();
+    expect(await locksOf(world.id)).toEqual([]);
+    expect(await nodesOf(world.id)).toHaveLength(1);
+  });
+
   it("進める元のターンに無い選択肢は、ストリームを始めずに 409 CONFLICT（AIを呼ばない）", async () => {
     const { world, root } = await newWorld();
     const narrate = vi.spyOn(ai, "narrateTurn");

@@ -4,7 +4,8 @@
  * （設計書 2026-12-19-cloud-llm-design.md の 5。文言を変えたら v の数字を上げる）。
  */
 import type { z } from "zod";
-import type { EndpointId } from "@/contracts/endpoints";
+import type { EndpointDefinition } from "@/contracts/endpoint";
+import { endpoints, type EndpointId } from "@/contracts/endpoints";
 import type { HealthResponse } from "@/contracts/schemas";
 import type { KeyValueStore } from "@/lib/browser-storage";
 import { consentText } from "@/lib/copy";
@@ -18,21 +19,22 @@ export function consentVersion(provider: AiProvider): string {
   return `consent-v2:${provider}`;
 }
 
-/** 本人の入力か人物像をAIに送るAPI。画面からは必ず同意を確かめてから呼ぶ */
-export const CONSENT_REQUIRED_ENDPOINTS: readonly EndpointId[] = [
-  "createPersona",
-  "updatePersona",
-  "inferPersonaFacts",
-  "createPersonaFact",
-  "updatePersonaFact",
-  "createWorldSetup",
-  "createWorld",
-  "advanceWorldNode",
-];
+/**
+ * 本人の入力か人物像をAIに送るAPI（契約の consent: "required"）。画面からは必ず同意を確かめてから呼ぶ。
+ * 送るときは、同意した版をヘッダー（CONSENT_HEADER）に付ける。サーバーが今の送り先の版と照らし合わせる
+ */
+export const CONSENT_REQUIRED_ENDPOINTS: readonly EndpointId[] = (Object.values(endpoints) as EndpointDefinition[])
+  .filter((e) => e.consent === "required")
+  .map((e) => e.id as EndpointId);
 
 /** 今の送り先の版の同意の記録があるときだけ true */
 export function hasConsent(store: KeyValueStore, version: string): boolean {
   return store.get(CONSENT_KEY) === version;
+}
+
+/** 記録している同意の版（リクエストのヘッダーに付ける）。無ければ null */
+export function recordedConsent(store: KeyValueStore): string | null {
+  return store.get(CONSENT_KEY);
 }
 
 export function recordConsent(store: KeyValueStore, version: string): void {

@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { defineEndpoint } from "@/contracts/endpoint";
+import { CONSENT_HEADER, defineEndpoint } from "@/contracts/endpoint";
 import { ApiErrorBody } from "@/contracts/errors";
+import { consentVersion } from "@/lib/consent";
+import { aiProvider } from "@/server/ai/config";
 import { AiError } from "@/server/ai/errors";
 import { ApiError } from "./api-error";
 import { route, streamRoute } from "./route";
@@ -466,5 +468,49 @@ describe("streamRoute()", () => {
     expect(got).toHaveLength(1);
     expect(got[0].error?.code).toBe("INTERNAL_ERROR");
     spy.mockRestore();
+  });
+});
+
+describe("同意が要るAPI（契約の consent: \"required\"）", () => {
+  const consented = defineEndpoint({ ...thing, id: "testConsented", consent: "required" });
+  const consentedStream = defineEndpoint({ ...stream, id: "testConsentedStream", consent: "required" });
+  const withConsent = (req: Request, value: string | null) => {
+    const headers = new Headers(req.headers);
+    if (value !== null) headers.set(CONSENT_HEADER, value);
+    return new Request(req.url, { method: req.method, headers, body: req.body, duplex: "half" } as RequestInit);
+  };
+  const current = () => consentVersion(aiProvider());
+
+  it("同意の版が無い・今の送り先と違えば、ハンドラーを呼ばずに 428 CONSENT_REQUIRED", async () => {
+    const handler = vi.fn(async () => ({ id: "x", name: "a", count: 1 }));
+    const POST = route(consented, handler);
+    for (const value of [null, "consent-v2:some-other-provider"]) {
+      const res = await POST(withConsent(post({ name: "a" }), value), ctx({ thingId: "t1" }));
+      expect(res.status).toBe(428);
+      expect((await res.json()).error.code).toBe("CONSENT_REQUIRED");
+    }
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("今の送り先の版に同意していれば、ハンドラーを呼ぶ", async () => {
+    const POST = route(consented, async ({ body }) => ({ id: "x", ...body }));
+    const res = await POST(withConsent(post({ name: "a" }), current()), ctx({ thingId: "t1" }));
+    expect(res.status).toBe(201);
+  });
+
+  it("同意の要らないAPIは、ヘッダーが無くても呼ぶ", async () => {
+    const POST = route(thing, async ({ body }) => ({ id: "x", ...body }));
+    expect((await POST(post({ name: "a" }), ctx({ thingId: "t1" }))).status).toBe(201);
+  });
+
+  it("ストリームでは、始める前に JSON の 428 で返す（ハンドラーを呼ばない）", async () => {
+    const handler = vi.fn(async () => events([{ type: "done" }]));
+    const POST = streamRoute(consentedStream, handler);
+    const res = await POST(new Request("http://localhost/api/streams", { method: "POST" }));
+    expect(res.status).toBe(428);
+    expect((await res.json()).error.code).toBe("CONSENT_REQUIRED");
+    expect(handler).not.toHaveBeenCalled();
+    const ok = await POST(new Request("http://localhost/api/streams", { method: "POST", headers: { [CONSENT_HEADER]: current() } }));
+    expect(ok.status).toBe(200);
   });
 });

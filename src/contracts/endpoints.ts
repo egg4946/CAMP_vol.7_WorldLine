@@ -54,6 +54,7 @@ export const endpoints = {
   // ───── 人物像 ─────
   createPersona: defineEndpoint({
     id: "createPersona",
+    consent: "required",
     availability: "available",
     player: "issue",
     method: "post",
@@ -78,6 +79,7 @@ export const endpoints = {
   }),
   updatePersona: defineEndpoint({
     id: "updatePersona",
+    consent: "required",
     availability: "available",
     player: "required",
     method: "patch",
@@ -91,6 +93,7 @@ export const endpoints = {
   }),
   inferPersonaFacts: defineEndpoint({
     id: "inferPersonaFacts",
+    consent: "required",
     availability: "available",
     player: "required",
     method: "post",
@@ -105,6 +108,7 @@ export const endpoints = {
   }),
   createPersonaFact: defineEndpoint({
     id: "createPersonaFact",
+    consent: "required",
     availability: "available",
     player: "required",
     method: "post",
@@ -118,6 +122,7 @@ export const endpoints = {
   }),
   updatePersonaFact: defineEndpoint({
     id: "updatePersonaFact",
+    consent: "required",
     availability: "available",
     player: "required",
     method: "patch",
@@ -133,6 +138,7 @@ export const endpoints = {
   // ───── 世界線の作成 ─────
   createWorldSetup: defineEndpoint({
     id: "createWorldSetup",
+    consent: "required",
     availability: "available",
     player: "required",
     method: "post",
@@ -146,6 +152,7 @@ export const endpoints = {
   }),
   createWorld: defineEndpoint({
     id: "createWorld",
+    consent: "required",
     availability: "available",
     player: "required",
     method: "post",
@@ -197,6 +204,7 @@ export const endpoints = {
   }),
   advanceWorldNode: defineEndpoint({
     id: "advanceWorldNode",
+    consent: "required",
     availability: "available",
     player: "required",
     method: "post",

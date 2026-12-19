@@ -13,6 +13,7 @@ import { unstable_rethrow } from "next/navigation";
 import { connection } from "next/server";
 import { z } from "zod";
 import {
+  CONSENT_HEADER,
   errorCodesOf,
   missingBeforeSuccess,
   streamErrorCodesOf,
@@ -23,6 +24,8 @@ import {
   type EndpointResponse,
 } from "@/contracts/endpoint";
 import type { ErrorCode } from "@/contracts/errors";
+import { consentVersion } from "@/lib/consent";
+import { aiProvider } from "@/server/ai/config";
 import { ApiError, toApiError } from "./api-error";
 
 type JsonEndpoint = EndpointDefinition & { response: { kind: "json" } };
@@ -90,6 +93,16 @@ async function parseInput<E extends EndpointDefinition>(
 }
 
 /**
+ * 同意が要るAPI（契約の consent: "required"）なら、本人が同意した送り先の版（CONSENT_HEADER）が今の送り先の版と同じかを確かめる。
+ * 違えば（無ければ）ハンドラーを呼ばない（AIに送らない・何も保存しない）。同意のダイアログを出している間に送り先が変わった場合などを防ぐ
+ */
+function checkConsent(endpoint: EndpointDefinition, request: Request): void {
+  if (endpoint.consent !== "required") return;
+  if (request.headers.get(CONSENT_HEADER) === consentVersion(aiProvider())) return;
+  throw new ApiError("CONSENT_REQUIRED", "AIの送り先への同意を確かめられませんでした。今の送り先の説明を読んで、同意し直してください。");
+}
+
+/**
  * 契約に書かれていないエラーコードは INTERNAL_ERROR に置き換える。
  * allowed を渡すと、その一覧で判定する（ストリームの途中では、開始前にだけ返すコードを除いた一覧を使う）
  */
@@ -114,6 +127,7 @@ export function route<E extends JsonEndpoint>(
     await connection();
     try {
       const input = await parseInput(endpoint, request, context);
+      checkConsent(endpoint, request);
       const result = await handler(input);
       const parsed = endpoint.response.schema.safeParse(result);
       if (!parsed.success) {
@@ -161,6 +175,7 @@ export function streamRoute<E extends SseEndpoint>(
     let events: AsyncIterable<EndpointResponse<E>>;
     try {
       const input = await parseInput(endpoint, request, context);
+      checkConsent(endpoint, request);
       events = await handler(input);
     } catch (error) {
       unstable_rethrow(error);

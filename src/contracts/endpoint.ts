@@ -9,6 +9,12 @@ import { COMMON_ERRORS, type ErrorCode } from "./errors";
 
 export type HttpMethod = "get" | "post" | "patch" | "delete";
 
+/**
+ * 本人が同意したAIの送り先の版を送るヘッダー（consent: "required" のエンドポイントで必須）。
+ * 値は同意の版（src/lib/consent.ts の consentVersion。例：consent-v2:openai）
+ */
+export const CONSENT_HEADER = "x-worldline-consent";
+
 type JsonResponse = {
   kind: "json";
   status: 200 | 201;
@@ -70,17 +76,23 @@ export type EndpointDefinition = {
    * VALIDATION_ERROR は入力（params/query/body）があるエンドポイントに自動で追加される
    */
   errors: readonly ErrorCode[];
+  /**
+   * required：本人の入力か人物像を外部のAIに送る。リクエストに、本人が同意した送り先の版を CONSENT_HEADER で付ける。
+   * サーバーは処理の前に今の送り先の版と照らし合わせ、違えば（無ければ）AIを呼ばずに CONSENT_REQUIRED を返す（自動で追加される。ストリームでは開始前だけ）
+   */
+  consent?: "required";
 };
 
 export function defineEndpoint<const E extends EndpointDefinition>(endpoint: E): E {
   return endpoint;
 }
 
-/** このエンドポイントが返しうるエラーコード（共通エラーを含む）。入力がある場合だけ VALIDATION_ERROR を含む */
+/** このエンドポイントが返しうるエラーコード（共通エラーを含む）。入力がある場合だけ VALIDATION_ERROR、同意が要る場合だけ CONSENT_REQUIRED を含む */
 export function errorCodesOf(e: EndpointDefinition): ErrorCode[] {
   const hasInput = Boolean(e.params || e.query || e.body);
   const common = COMMON_ERRORS.filter((c) => c !== "VALIDATION_ERROR" || hasInput);
-  return [...new Set<ErrorCode>([...common, ...e.errors])];
+  const consent: ErrorCode[] = e.consent === "required" ? ["CONSENT_REQUIRED"] : [];
+  return [...new Set<ErrorCode>([...common, ...consent, ...e.errors])];
 }
 
 /**
@@ -96,7 +108,8 @@ export function missingBeforeSuccess(e: EndpointDefinition, seen: readonly strin
 
 /** ストリームの error イベントで返しうるエラーコード（開始前にだけ返すコードを除く）。JSONのエンドポイントは errorCodesOf と同じ */
 export function streamErrorCodesOf(e: EndpointDefinition): ErrorCode[] {
-  const preStreamOnly = e.response.kind === "sse" ? (e.response.preStreamOnlyErrors ?? []) : [];
+  // 同意の照合は処理の前（ストリームを始める前）にだけ行う
+  const preStreamOnly: readonly ErrorCode[] = e.response.kind === "sse" ? [...(e.response.preStreamOnlyErrors ?? []), "CONSENT_REQUIRED"] : [];
   return errorCodesOf(e).filter((code) => !preStreamOnly.includes(code));
 }
 

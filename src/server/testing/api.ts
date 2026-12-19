@@ -17,6 +17,9 @@
  * テーブルを消さずに、テストごとに新しいプレイヤーを作って、そのプレイヤーのデータだけを見る。
  * DBを使うテストファイルは、このファイルを最初に読み込む（@/server/db より先に。DBの設定が無いときに、ここで分かりやすく止めるため）
  */
+import { CONSENT_HEADER } from "@/contracts/endpoint";
+import { consentVersion } from "@/lib/consent";
+import { aiProvider } from "@/server/ai/config";
 import { PLAYER_COOKIE } from "@/server/player-cookie";
 import { cookieJar } from "./cookie-jar";
 import { TEST_DATABASE_HELP } from "./test-database";
@@ -46,10 +49,16 @@ export function issuedPlayerId(): string | undefined {
   return cookieJar.issued.find((c) => c.name === PLAYER_COOKIE)?.value;
 }
 
+/** 今の送り先（AI_PROVIDER）に同意済みのヘッダー。同意が要るAPI（契約の consent: "required"）に付ける */
+export function consentHeaders(): Record<string, string> {
+  return { [CONSENT_HEADER]: consentVersion(aiProvider()) };
+}
+
+/** 同意済みのヘッダーを付ける（同意が要らないAPIでは使われない） */
 export function jsonRequest(method: string, path: string, body?: unknown): Request {
   return new Request(`http://localhost${path}`, {
     method,
-    headers: body === undefined ? {} : { "Content-Type": "application/json" },
+    headers: { ...consentHeaders(), ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 }

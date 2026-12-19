@@ -39,6 +39,18 @@
           }
         ],
         "x-availability": "available",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-worldline-consent",
+            "schema": {
+              "type": "string",
+              "description": "本人が同意したAIの送り先の版（例：consent-v2:openai）。今の送り先と違えば CONSENT_REQUIRED"
+            },
+            "required": true,
+            "description": "本人が同意したAIの送り先の版（例：consent-v2:openai）。今の送り先と違えば CONSENT_REQUIRED"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -82,6 +94,42 @@
                           "type": "string",
                           "enum": [
                             "VALIDATION_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "CONSENT_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CONSENT_REQUIRED"
                           ]
                         },
                         "message": {
@@ -166,6 +214,16 @@
               "maxLength": 100
             },
             "required": true
+          },
+          {
+            "in": "header",
+            "name": "x-worldline-consent",
+            "schema": {
+              "type": "string",
+              "description": "本人が同意したAIの送り先の版（例：consent-v2:openai）。今の送り先と違えば CONSENT_REQUIRED"
+            },
+            "required": true,
+            "description": "本人が同意したAIの送り先の版（例：consent-v2:openai）。今の送り先と違えば CONSENT_REQUIRED"
           }
         ],
         "requestBody": {
@@ -297,6 +355,42 @@
               }
             }
           },
+          "428": {
+            "description": "CONSENT_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CONSENT_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
           "500": {
             "description": "INTERNAL_ERROR",
             "content": {
@@ -359,6 +453,16 @@
               "maxLength": 100
             },
             "required": true
+          },
+          {
+            "in": "header",
+            "name": "x-worldline-consent",
+            "schema": {
+              "type": "string",
+              "description": "本人が同意したAIの送り先の版（例：consent-v2:openai）。今の送り先と違えば CONSENT_REQUIRED"
+            },
+            "required": true,
+            "description": "本人が同意したAIの送り先の版（例：consent-v2:openai）。今の送り先と違えば CONSENT_REQUIRED"
           }
         ],
         "requestBody": {
@@ -454,6 +558,42 @@
               }
             }
           },
+          "428": {
+            "description": "CONSENT_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CONSENT_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
           "500": {
             "description": "INTERNAL_ERROR",
             "content": {
@@ -526,6 +666,16 @@
               "maxLength": 100
             },
             "required": true
+          },
+          {
+            "in": "header",
+            "name": "x-worldline-consent",
+            "schema": {
+              "type": "string",
+              "description": "本人が同意したAIの送り先の版（例：consent-v2:openai）。今の送り先と違えば CONSENT_REQUIRED"
+            },
+            "required": true,
+            "description": "本人が同意したAIの送り先の版（例：consent-v2:openai）。今の送り先と違えば CONSENT_REQUIRED"
           }
         ],
         "requestBody": {
@@ -621,6 +771,42 @@
               }
             }
           },
+          "428": {
+            "description": "CONSENT_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CONSENT_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
           "500": {
             "description": "INTERNAL_ERROR",
             "content": {
@@ -684,6 +870,16 @@
               "maxLength": 100
             },
             "required": true
+          },
+          {
+            "in": "header",
+            "name": "x-worldline-consent",
+            "schema": {
+              "type": "string",
+              "description": "本人が同意したAIの送り先の版（例：consent-v2:openai）。今の送り先と違えば CONSENT_REQUIRED"
+            },
+            "required": true,
+            "description": "本人が同意したAIの送り先の版（例：consent-v2:openai）。今の送り先と違えば CONSENT_REQUIRED"
           }
         ],
         "responses": {
@@ -747,6 +943,42 @@
                           "type": "string",
                           "enum": [
                             "NOT_FOUND"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "CONSENT_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CONSENT_REQUIRED"
                           ]
                         },
                         "message": {
@@ -1125,6 +1357,18 @@
           }
         ],
         "x-availability": "available",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-worldline-consent",
+            "schema": {
+              "type": "string",
+              "description": "本人が同意したAIの送り先の版（例：consent-v2:openai）。今の送り先と違えば CONSENT_REQUIRED"
+            },
+            "required": true,
+            "description": "本人が同意したAIの送り先の版（例：consent-v2:openai）。今の送り先と違えば CONSENT_REQUIRED"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1196,6 +1440,42 @@
                           "type": "string",
                           "enum": [
                             "NOT_FOUND"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "CONSENT_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CONSENT_REQUIRED"
                           ]
                         },
                         "message": {
@@ -1476,6 +1756,18 @@
           }
         ],
         "x-availability": "available",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-worldline-consent",
+            "schema": {
+              "type": "string",
+              "description": "本人が同意したAIの送り先の版（例：consent-v2:openai）。今の送り先と違えば CONSENT_REQUIRED"
+            },
+            "required": true,
+            "description": "本人が同意したAIの送り先の版（例：consent-v2:openai）。今の送り先と違えば CONSENT_REQUIRED"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -1547,6 +1839,42 @@
                           "type": "string",
                           "enum": [
                             "NOT_FOUND"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "CONSENT_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CONSENT_REQUIRED"
                           ]
                         },
                         "message": {
@@ -2090,6 +2418,16 @@
               "maxLength": 100
             },
             "required": true
+          },
+          {
+            "in": "header",
+            "name": "x-worldline-consent",
+            "schema": {
+              "type": "string",
+              "description": "本人が同意したAIの送り先の版（例：consent-v2:openai）。今の送り先と違えば CONSENT_REQUIRED"
+            },
+            "required": true,
+            "description": "本人が同意したAIの送り先の版（例：consent-v2:openai）。今の送り先と違えば CONSENT_REQUIRED"
           }
         ],
         "requestBody": {
@@ -2208,6 +2546,42 @@
                           "enum": [
                             "CONFLICT",
                             "REQUEST_IN_PROGRESS"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "CONSENT_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "CONSENT_REQUIRED"
                           ]
                         },
                         "message": {
