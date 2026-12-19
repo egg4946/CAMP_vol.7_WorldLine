@@ -111,14 +111,23 @@ async function runSetup(ai: WorldLineAi, provider: AiProvider): Promise<boolean>
 }
 
 async function main(): Promise<number> {
-  const provider = aiProvider();
-  const meter = scriptMeter(provider, { structured: 3, narrative: 0 });
-  if (meter.kind === "unpriced") {
-    console.error("モデルの単価が分からないので送りませんでした。");
+  let provider: AiProvider;
+  let meter: ReturnType<typeof scriptMeter>;
+  let ai: WorldLineAi;
+  try {
+    provider = aiProvider();
+    meter = scriptMeter(provider, { structured: 3, narrative: 0 });
+    if (meter.kind === "unpriced") {
+      console.error("モデルの単価が分からないので送りませんでした。");
+      return 1;
+    }
+    ai = getWorldLineAi();
+  } catch (error) {
+    const code = error instanceof AiError ? error.code : error instanceof Error ? error.name : "UNKNOWN";
+    console.error(`AIの初期化に失敗しました（${code}）。AIの設定と測定予算の記録を確認してください。`);
     return 1;
   }
 
-  const ai = getWorldLineAi();
   let success: boolean;
   if (meter.kind === "metered") {
     const result = await metered(meter, () => runSetup(ai, provider));
