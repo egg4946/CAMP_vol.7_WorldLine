@@ -519,6 +519,29 @@ describe("悪用への備え", () => {
     expect(spy.mock.calls[0][0].persona.facts.find((f) => f.id === fact.id)?.status).toBe("rejected");
   });
 
+  it("AIに渡した項目が生成を待つ間に修正されたら（同じIDで内容が変わる）、古い内容の生成結果を保存しない", async () => {
+    const { persona, playerId } = await newPlayerWithPersona();
+    const fact = await prisma.personaFact.create({
+      data: { personaId: persona.id, category: "daily", content: "夜型の生活", source: "AI_INFERENCE", status: "UNCONFIRMED" },
+    });
+    // 項目の「修正する」（updatePersonaFact の edit）と同じ書き換え
+    duringGeneration(() => prisma.personaFact.update({ where: { id: fact.id }, data: { content: "朝型の生活", source: "USER", status: "CONFIRMED" } }));
+
+    const { res, json } = await createWorld(worldRequest(persona.id));
+    expect(res.status).toBe(502);
+    expect(json.error.code).toBe("AI_INVALID_OUTPUT");
+    expect(await prisma.world.count({ where: { playerId } })).toBe(0);
+  });
+
+  it("AIに渡した項目が生成を待つ間に「合っている」になっただけなら（内容は同じ）、作り直させない", async () => {
+    const { persona } = await newPlayerWithPersona();
+    const fact = await prisma.personaFact.create({
+      data: { personaId: persona.id, category: "daily", content: "夜型の生活", source: "AI_INFERENCE", status: "UNCONFIRMED" },
+    });
+    duringGeneration(() => prisma.personaFact.update({ where: { id: fact.id }, data: { status: "CONFIRMED" } }));
+    expect((await createWorld(worldRequest(persona.id))).res.status).toBe(201);
+  });
+
   it("回答と同じ内容の項目（未確認・確認済み）が生成を待つ間に否定されても、世界線も回答も保存しない", async () => {
     for (const status of ["UNCONFIRMED", "CONFIRMED"] as const) {
       const { persona, playerId } = await newPlayerWithPersona();

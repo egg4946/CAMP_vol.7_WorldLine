@@ -493,6 +493,62 @@ describe("advanceWorldNode：生成を待つ間に人物像の項目が否定さ
     expect(await nodesOf(world.id)).toHaveLength(1);
     expect(await locksOf(world.id)).toEqual([]);
   });
+
+
+  it("保存が人物像のロックを待つ間に修正されても（同じIDで内容が変わる）、ロックのあとで読み直して気づく（何も保存しない）", async () => {
+    const { world, root, persona } = await newWorld();
+    const fact = await prisma.personaFact.create({ data: { personaId: persona.id, category: "daily", content: "夜型の生活", source: "AI_INFERENCE", status: "UNCONFIRMED" } });
+    const entered = gate();
+    const release = gate();
+    const original = ai.proposeChoices.bind(ai);
+    vi.spyOn(ai, "proposeChoices").mockImplementationOnce(async (input) => {
+      entered.open();
+      await release.opened;
+      return original(input);
+    });
+    const running = advance(world.id, root.id, { requestId: randomUUID(), action: { type: "choice", choiceId: root.choices[0].id } });
+    await entered.opened;
+    await prisma.$transaction(async (tx) => {
+      // 項目の修正（updatePersonaFact の edit）と同じく、人物像の行を先に更新してから項目を変える
+      await tx.persona.update({ where: { id: persona.id }, data: { updatedAt: new Date() } });
+      const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      release.open();
+      await waitUntilBlockedBy(pid);
+      await tx.personaFact.update({ where: { id: fact.id }, data: { content: "朝型の生活", source: "USER", status: "CONFIRMED" } });
+    });
+    const { events } = await running;
+    const last = events!.at(-1);
+    expect(last?.type === "error" && last.error.code).toBe("AI_INVALID_OUTPUT");
+    expect(await nodesOf(world.id)).toHaveLength(1);
+    expect(await locksOf(world.id)).toEqual([]);
+  });
+
+  it("保存が人物像のロックを待つ間に切断されたら、ロックのあとで気づいて何も保存しない（目印も消す）", async () => {
+    const { world, root, persona } = await newWorld();
+    const controller = new AbortController();
+    const entered = gate();
+    const release = gate();
+    const original = ai.proposeChoices.bind(ai);
+    vi.spyOn(ai, "proposeChoices").mockImplementationOnce(async (input) => {
+      entered.open();
+      await release.opened;
+      return original(input);
+    });
+    const running = advance(world.id, root.id, { requestId: randomUUID(), action: { type: "choice", choiceId: root.choices[0].id } }, { signal: controller.signal });
+    await entered.opened;
+    await prisma.$transaction(async (tx) => {
+      await tx.persona.update({ where: { id: persona.id }, data: { updatedAt: new Date() } });
+      const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      release.open();
+      await waitUntilBlockedBy(pid);
+      // 保存がロックを待っている間に、画面を離れた
+      controller.abort();
+    });
+    const { events } = await running;
+    expect(events!.at(-1)?.type).toBe("error");
+    expect(await nodesOf(world.id)).toHaveLength(1);
+    expect(await locksOf(world.id)).toEqual([]);
+  });
 });
 
 describe("advanceWorldNode：ストリームを始める前に確かめること", () => {

@@ -279,3 +279,18 @@ export function nextFactTimes(existing: ReadonlyArray<{ createdAt: Date }>, coun
   const latest = Math.max(now.getTime(), ...existing.map((f) => f.createdAt.getTime() + 1));
   return Array.from({ length: count }, (_, i) => new Date(latest + i));
 }
+
+/**
+ * AIに渡した項目（IDと内容）のどれかが、生成を待つ間に否定されたか、修正で内容が変わったか（保存の直前に、ロックしてから読み直した項目で確かめる）。
+ * 「合っている」になっただけ（内容は同じ）なら変わっていない。渡した項目が見つからなければ、変わったものとして扱う
+ */
+export function changedSinceSent(
+  sent: ReadonlyMap<string, string>,
+  current: ReadonlyArray<{ id: string; content: string; status: PersonaFactStatus }>,
+): boolean {
+  const byId = new Map(current.map((f) => [f.id, f]));
+  return [...sent].some(([id, content]) => {
+    const now = byId.get(id);
+    return !now || now.status === PersonaFactStatus.REJECTED || now.content !== content;
+  });
+}

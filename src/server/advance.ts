@@ -13,13 +13,13 @@ import { randomUUID } from "node:crypto";
 import type { z } from "zod";
 import type { AdvanceRequest, TurnStreamEvent } from "@/contracts/schemas";
 import { Prisma } from "@/generated/prisma/client";
-import { PersonaFactStatus, TimeSkip as DbTimeSkip } from "@/generated/prisma/enums";
+import { TimeSkip as DbTimeSkip } from "@/generated/prisma/enums";
 import { Choice as StoredChoice, WorldState, type TimeSkip } from "@/lib/engine/schema";
 import type { Rng } from "@/lib/engine/scoring";
 import type { WorldLineAi } from "@/server/ai/port";
 import { prisma } from "@/server/db";
 import { ApiError } from "@/server/http/api-error";
-import { findOwnedPersona, toUserPersona } from "@/server/persona";
+import { changedSinceSent, findOwnedPersona, toUserPersona } from "@/server/persona";
 import { runTurn, type TurnResult } from "@/server/simulation/turn";
 import { NODE_SELECT, toWorldNode } from "@/server/world";
 
@@ -144,9 +144,9 @@ export async function advanceWorldNode(
     // 人物像は今のもの（ゲーム内の出来事では書き換えない）
     const persona = toUserPersona(await findOwnedPersona(playerId, world.personaId));
     const state = WorldState.parse(parent.state);
-    // AIに渡す項目（否定した項目はプロンプトに入らない）。待つ間に否定されたかを、保存のときに見分けるために覚えておく
-    const passedToAi = new Set(persona.facts.filter((f) => f.status !== "rejected").map((f) => f.id));
-    const save: SaveTarget = { worldId, parentId: parent.id, playerId, personaId: persona.id, passedToAi, lockId };
+    // AIに渡す項目と内容（否定した項目はプロンプトに入らない）。待つ間に否定・修正されたかを、保存のときに見分けるために覚えておく
+    const passedToAi = new Map(persona.facts.filter((f) => f.status !== "rejected").map((f) => [f.id, f.content]));
+    const save: SaveTarget = { worldId, parentId: parent.id, playerId, personaId: persona.id, passedToAi, lockId, signal: options.signal };
     return turnStream({ save, body, persona, state, choices, previousNarrative: parent.narrative, options });
   } catch (error) {
     await releaseLock(lockId);
@@ -160,9 +160,11 @@ type SaveTarget = {
   parentId: string;
   playerId: string;
   personaId: string;
-  /** AIに渡した人物像の項目のID */
-  passedToAi: Set<string>;
+  /** AIに渡した人物像の項目のIDと内容 */
+  passedToAi: Map<string, string>;
   lockId: string;
+  /** 切断の合図（人物像のロックを待ったあとにも確かめる） */
+  signal?: AbortSignal;
 };
 
 async function* turnStream(input: {
@@ -230,20 +232,21 @@ async function saveTurn(save: SaveTarget, body: AdvanceBody, result: TurnResult)
 }
 
 async function insertTurn(save: SaveTarget, body: AdvanceBody, result: TurnResult) {
-  const { worldId, parentId, playerId, personaId, passedToAi, lockId } = save;
+  const { worldId, parentId, playerId, personaId, passedToAi, lockId, signal } = save;
   return prisma.$transaction(async (tx) => {
     // 項目を変える処理（否定・修正・追加・推測）はどれも先に人物像の行を更新・ロックするので、
     // ここで共有ロックを取れば、それらと保存の順番が決まる（人物像は書き換えないので FOR SHARE で足りる）
     const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM personas WHERE id = ${personaId} AND player_id = ${playerId} FOR SHARE`;
     // ストリームの途中なので NOT_FOUND は返せない（持ち主を変えるAPIは無いので、起きないはずのこと）
     if (locked.length === 0) throw new Error("advanceWorldNode：保存のときに人物像が見つかりませんでした");
-    // AIに渡した項目を、待つ間に本人が否定していたら（別のタブでの「違う」など）、生成結果は否定された人物像を使っているかもしれない。
-    // 否定した人物像を物語に使わないため、結果を捨てて何も保存しない（画面は「同じリクエストでもう一度」で扱い、作り直せばその項目を使わない）
-    const rejected = await tx.personaFact.count({
-      where: { personaId, id: { in: [...passedToAi] }, status: PersonaFactStatus.REJECTED },
-    });
-    if (rejected > 0) {
-      throw new ApiError("AI_INVALID_OUTPUT", "ターンを進めている間に、人物像の項目が「違う」に変わりました。その項目を使わずに作り直すので、もう一度進めてください。");
+    // ロックを待つ間に切断されていたら保存しない（同じ requestId で再試行すると、新しく処理する）
+    signal?.throwIfAborted();
+    // AIに渡した項目を、待つ間に本人が否定・修正していたら（別のタブでの「違う」「修正する」など）、
+    // 生成結果は否定された・古い内容の人物像を使っているかもしれない。
+    // 否定・修正した人物像を物語に使わないため、結果を捨てて何も保存しない（画面は「同じリクエストでもう一度」で扱い、作り直せば今の内容を使う）
+    const current = await tx.personaFact.findMany({ where: { personaId, id: { in: [...passedToAi.keys()] } }, select: { id: true, content: true, status: true } });
+    if (changedSinceSent(passedToAi, current)) {
+      throw new ApiError("AI_INVALID_OUTPUT", "ターンを進めている間に、人物像の項目が「違う」か修正に変わりました。今の内容で作り直すので、もう一度進めてください。");
     }
     const node = await tx.worldNode.create({
       data: {
