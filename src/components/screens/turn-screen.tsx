@@ -31,6 +31,7 @@ import { advanceWorldNode, apiModeOf, getWorld, getWorldNode, type WorldDetail, 
 import { initialView, runAdvance, type AdvanceView } from "@/lib/turn/advance";
 import { clearTurnHandoff, loadTurnNode, peekTurnHandoff, setTurnHandoff } from "@/lib/turn/handoff";
 import { clearPending, loadPending, newPending, savePending, type PendingAdvance } from "@/lib/turn/pending";
+import { createSendTracker, showPendingNotice } from "@/lib/turn/send-tracker";
 import { statDeltas, trustDeltas, trustOf, type Stats, type Trust } from "@/lib/turn/stat-delta";
 import { bannerFor, latestNodeIdOf } from "@/lib/turn/tree";
 import { turnResultOf } from "@/lib/turn/turn-result";
@@ -71,6 +72,9 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
   const [view, setView] = useState<AdvanceView>(initialView);
   // このターンから送った（または再読み込み前に送っていた）入力一式。「前の行動の結果を取りに行く」に使う
   const [pending, setPending] = useState<PendingAdvance | null>(null);
+  // 送り始めてから進み始めるまで（同意の確認のあいだも）。今の送信だけが解除できる（設計書 2026-12-19 試遊2回目 1）
+  const [sendTracker] = useState(createSendTracker);
+  const [sending, setSending] = useState(false);
   const [selectedChoiceId, setSelectedChoiceId] = useState<string | null>(null);
   const advanceAbort = useRef<AbortController | null>(null);
   const consentedCall = useConsentedCall();
@@ -104,10 +108,12 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
       setView(initialView());
       setSelectedChoiceId(null);
       setPending(null);
+      sendTracker.reset();
+      setSending(false);
       return load(controller.signal);
     });
     return () => controller.abort();
-  }, [load]);
+  }, [load, sendTracker]);
 
   // 表示が確定したあとで受け渡しを消す（読むだけの peek と分ける）
   useEffect(() => {
@@ -131,6 +137,8 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
     advanceAbort.current?.abort();
     const controller = new AbortController();
     advanceAbort.current = controller;
+    const sendId = sendTracker.start();
+    setSending(true);
     try {
       const result = await consentedCall("advanceWorldNode", () =>
         runAdvance(p, {
@@ -157,6 +165,9 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
       }
     } catch (e) {
       if (!isAbort(e)) setView((v) => ({ ...v, phase: "failed", text: "", outcome: null, eventTitle: null, tentative: false, error: e }));
+    } finally {
+      // 成功・失敗・同意を断った・中断のどれでも。古い送信の終わりは、新しい送信の表示を解除しない
+      if (sendTracker.finish(sendId)) setSending(false);
     }
   };
 
@@ -293,7 +304,7 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
 
           <div className="flex flex-col gap-3 border-t border-border pt-4">
             {advanceUnavailable && <p className="text-sm text-muted-foreground">行動して進めるのは準備中です。</p>}
-            {!advanceUnavailable && pending && view.phase === "idle" && (
+            {!advanceUnavailable && showPendingNotice({ pending: pending !== null, phase: view.phase, sending }) && (
               <div className="flex flex-wrap items-center gap-2 rounded-lg border border-accent/50 bg-accent/10 p-3 text-sm">
                 <span className="flex-1">前に選んだ行動の結果が、まだ届いていません。</span>
                 <Button size="sm" className="font-dot" onClick={resend}>
@@ -307,7 +318,7 @@ export function TurnScreen({ worldId, nodeId }: { worldId: string; nodeId: strin
               <ChoiceList
                 choices={node.choices}
                 pendingDecision={state.pendingDecision}
-                disabled={advanceUnavailable || running}
+                disabled={advanceUnavailable || running || sending}
                 selectedChoiceId={selectedChoiceId}
                 onChoose={(choiceId) => choose({ type: "choice", choiceId })}
                 onFreeText={(text) => choose({ type: "free_text", text })}
