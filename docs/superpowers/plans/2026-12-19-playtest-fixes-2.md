@@ -22,17 +22,35 @@
 - 各タスクの最後に `npm run typecheck`・`npm run lint`・`npm test` を通してからコミットする。コミットの末尾に `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`
 - ブランチは `fix/playtest-2`（設計書のコミット済み）
 
-## 設計書から実装で決めたこと（実行前に人間が確認する）
+## 設計書から実装で決めたこと（2026-12-19 人間のレビューで直した版）
 
-- **能力を「今日使ったか」の記録**：設計書は `premiseLastSeenTurn`（整数）だけを挙げているが、「同じゲーム内の日に出たか」を判定するには日時が要る（行動の記録には行動の種類が残らない）。そこで内部の状態に `premiseLastSeenAt`（ISO の日時、任意）も足す。どちらも公開の状態には出さない
-- **最初の選択肢では能力を使う案を出さない**：導入で premise が起きた（多くの世界線で、導入の場面で能力が働く）ので、初期の世界は `premiseLastSeenTurn = 0`・`premiseLastSeenAt = startDate` で始め、最初の選択肢は「能力に関わる、発動を伴わない案」にする（設計書の「今日はもう出た」の扱いを導入にも当てはめる）。能力を試したい人は自由入力で書ける（ルール違反はAIが判定する）
-- **古い状態**：`premiseLastSeenAt` が無ければ「今日はまだ」（使える）とみなす。`premiseLastSeenTurn` が無ければ 0
+能力は「物語に出た」と「実際に発動した」を分けて追う。
+
+- **出番の間隔**：`premiseLastSeenTurn`（任意の整数。無ければ 0＝導入で出た）。ルール違反でない use_ability の行動と、採用した `world_change` の出来事の両方で更新する。強制の判定（丸2ターン）だけに使う
+- **同じ日の発動**：`abilityLastActivatedAt`（任意。ISO の日時か null）。**ルール違反でない use_ability の行動だけ**で更新する（`world_change` の余波では更新しない＝その日の分を消費しない）
+  - 値が日時：その日（文字どおりの日付）はもう発動した。別の日なら使える
+  - null：記録を始めてから発動していない（使える）
+  - 無い（undefined）：分からない（古い状態）。「使える」と断定しない
+- **新しい世界線**：`buildInitialWorld` は `premiseLastSeenTurn: 0`・`abilityLastActivatedAt: null`（導入では発動したと記録しない）
+- **古い世界線**：`abilityLastActivatedAt` が無い状態でターンを進め、ターンの終わりの日付が始めの日付と違い、そのターンに発動が無ければ、null にする（次の日からは分かるので記録を始める）
+- **世界の出来事は能力を発動させない**：発動は主人公の行動（use_ability）だけ。`world_change` は premise の働きが周りや生活に出る場面か、これまでの能力の余波を描く。プログラムは出来事の本文から発動を読み取れないので、こう決めて「同じ日の発動」の記録とずらさない。そのため、設計書の「世界の出来事のAIに abilityAvailable を渡す」はやめる（渡す必要が無くなる）
+- **選択肢の能力の決まり**（`abilityChoiceRule`）
+
+  | 状態 | 決断待ちでない | 決断待ち |
+  |---|---|---|
+  | 能力が無い | `none`（決まりなし） | `none` |
+  | 今日まだ（null か別の日） | `require`（use_ability ちょうど1件） | `optional`（0〜1件。4件すべて問いへの答え） |
+  | 今日もう発動・分からない | `forbid`（0件。1件は発動しない能力の案） | `forbid`（0件） |
+
+- **最初の選択肢**：初期の世界の生成スキーマで use_ability を出させない（能力があれば1件は発動しない能力の案）。これは選択肢を抑えるだけで、発動の記録とは別
+- **自由入力の読み替え**：AIにゲーム内の日時（曜日つき）と `abilityLastActivatedAt`（日時・null・"不明"）を渡し、回数・頻度のルールに反するかを判定させる
 
 ## Review Focus
 
-- 保存済みの古い世界線（`premiseLastSeen*`・`ruleViolation` が無い状態）を読み込んで、そのまま次のターンへ進められる → Task 9 にテスト
-- 保留中の決断があるターンは、4件すべてが問いへの答えで、能力の決まり（use_ability の必須・禁止）を使わない → Task 11 にテスト
-- 自由入力の能力がルール違反だったときは、能力が出たことにしない（`premiseLastSeen*` を変えず、強制も止めない） → Task 13 にテスト
+- 保存済みの古い世界線（`premiseLastSeenTurn`・`abilityLastActivatedAt`・`ruleViolation` が無い状態）を読み込んで、そのまま次のターンへ進められ、use_ability を必須にしない → Task 9・13 にテスト
+- 保留中の決断があるターンは、4件すべてが問いへの答えで、今日もう発動した能力の案は出さない（`forbid`）、まだなら任意（`optional`） → Task 9・11 にテスト
+- 自由入力の能力がルール違反だったときは、能力が出たことにしない（`premiseLastSeenTurn`・`abilityLastActivatedAt` を変えず、強制も止めない） → Task 13 にテスト
+- `world_change` の出来事を採用しても、その日の能力は使えるまま（`abilityLastActivatedAt` は変わらない） → Task 13 にテスト
 - 夜に「数時間」進めた（21:00 から 0.25日）とき、8〜22時の枠が1つしかなくても出来事の時刻が決まる → Task 3 にテスト
 - 送っている途中にもう一度押す・すぐ別のターンへ移る → 古い送信の終わりが新しい表示を解除しない（Task 1 にテスト）
 
@@ -286,64 +304,76 @@ it("接続の確認は60秒キャッシュし、過ぎたら取り直す", async
 - [ ] **Step 4: Run** → PASS。開発サーバー（`web-mock`）で人物の欄の見た目を確かめる
 - [ ] **Step 5: Commit** `fix: 人物像の推測が空になりにくくし、空のときの案内と関係の最近の変化を出す`
 
-**段2の終わり（ここで出せる）**：typecheck・lint・test を通し、`npm run build` が通ることを確かめる。人間に「段1・2だけでPRを出してサーバーを入れ替えるか」を聞く。
+**段2の終わり（ここで出せる）**：typecheck・lint・test と `npm run build` を通し、その時点のコミットを記録に残す（段3が間に合わなければ、そこまでで PR を出せる）。人間の承認済みなので止まらずに段3へ進む。
 
 ## 段3：契約・内部の状態を変える
 
-### Task 9: 能力の出番の記録と、ルール違反の記録（エンジン・契約）（#4・#11）
+必須の引数を足すコミットでは、その引数を使う呼び出し元（`src/server/simulation/turn.ts`・`scripts/try-probe.mts`・`scripts/try-simulation.mts`・`scripts/try-turn.mts`・テスト）も同じコミットで直す（型が壊れた途中のコミットを作らない。`scripts/*.mts` も typecheck の対象）。
+
+### Task 9: 能力の出番・発動の記録と、ルール違反の記録（エンジン・契約）（#4・#11）
 
 **Files:**
 - Create: `src/lib/engine/premise.ts`
-- Test: `src/lib/engine/premise.test.ts`、`src/lib/engine/action.test.ts`
-- Modify: `src/lib/engine/schema.ts`（`WorldState`・`EventRecord`）、`src/lib/engine/action.ts`（`applyAction`）、`src/lib/engine/relations.ts`（`buildInitialWorld`）、`src/server/world.ts`（`toPublicState`）、`src/contracts/schemas.ts`（必要なら）、`docs/openapi.json`（生成）
+- Test: `src/lib/engine/premise.test.ts`、`src/lib/engine/action.test.ts`、`src/lib/engine/relations.test.ts`、`src/server/world.test.ts`
+- Modify: `src/lib/engine/schema.ts`（`WorldState`・`EventRecord`）、`src/lib/engine/action.ts`（`applyAction`）、`src/lib/engine/relations.ts`（`buildInitialWorld`）、`src/server/world.ts`（`toPublicState`）、`docs/openapi.json`（生成）
 
 **Interfaces:**
 - Produces（`schema.ts`）：
-  - `WorldState` に `premiseLastSeenTurn: z.number().int().min(0).optional()`・`premiseLastSeenAt: z.string().optional()`（公開しない）
+  - `WorldState` に `premiseLastSeenTurn: z.number().int().min(0).optional()`・`abilityLastActivatedAt: z.string().nullable().optional()`（どちらも公開しない）
   - `EventRecord` に `ruleViolation: z.literal(true).optional()`（true のときだけ入れる）
 - Produces（`premise.ts`）：
-  - `type AbilityChoiceRule = "require" | "forbid" | "none"`
-  - `abilityAvailableAt(state: WorldState, at: string): boolean`（`premiseLastSeenAt` が無ければ true。あれば `!sameLocalDay(premiseLastSeenAt, at)`）
+  - `type AbilityStatus = "available" | "used" | "unknown"`
+  - `abilityStatusAt(state: WorldState, at: string): AbilityStatus`（undefined → unknown、null → available、日時 → `sameLocalDay(値, at)` なら used、違えば available）
+  - `type AbilityChoiceRule = "require" | "optional" | "forbid" | "none"`
+  - `abilityChoiceRule(state: WorldState): AbilityChoiceRule`（「設計書から実装で決めたこと」の表のとおり。日付は `state.currentDate`）
   - `isPremiseDue(start: WorldState): boolean`（`start.turn - (start.premiseLastSeenTurn ?? 0) >= 2`）
-  - `markPremiseSeen(state: WorldState, turn: number, at: string): WorldState`（元を変えない）
-  - `abilityChoiceRule(state: WorldState): AbilityChoiceRule`（abilities が空・保留中の決断ありなら `"none"`、`abilityAvailableAt(state, state.currentDate)` なら `"require"`、そうでなければ `"forbid"`）
+  - `markPremiseSeen(state: WorldState, turn: number): WorldState`・`markAbilityActivated(state: WorldState, at: string): WorldState`（どちらも元を変えない）
+  - `startAbilityRecordIfKnown(start: WorldState, end: WorldState, activated: boolean): WorldState`（end の `abilityLastActivatedAt` が undefined・`activated` が false・`!sameLocalDay(start.currentDate, end.currentDate)` なら null にした複製、それ以外は end のまま）
   - 定数 `PREMISE_MASTERY_GAIN = 2`
-- Produces（`action.ts`）：`applyAction(state, intent, outcome, at, options?: { causeEventIds?: string[]; ruleViolation?: boolean })`。`ruleViolation` が true なら行動の記録に `ruleViolation: true`
-- Produces（`relations.ts`）：`buildInitialWorld` の状態に `premiseLastSeenTurn: 0`・`premiseLastSeenAt: input.startDate`
+- Produces（`action.ts`）：`applyAction(state, intent, outcome, at, options?: { causeEventIds?: string[]; ruleViolation?: boolean })`。`ruleViolation` が true なら行動の記録に `ruleViolation: true`（任意の引数なので呼び出し元は壊れない）
+- Produces（`relations.ts`）：`buildInitialWorld` の状態に `premiseLastSeenTurn: 0`・`abilityLastActivatedAt: null`
 
 - [ ] **Step 1: Write the failing tests**
 
 ```ts
 // premise.test.ts
-it("同じ日に出ていれば使えない・別の日なら使える・記録が無ければ使える", () => {
-  const s = markPremiseSeen(base, 1, "2026-12-19T09:00:00+09:00");
-  expect(abilityAvailableAt(s, "2026-12-19T21:00:00+09:00")).toBe(false);
-  expect(abilityAvailableAt(s, "2026-12-20T09:00:00+09:00")).toBe(true);
-  expect(abilityAvailableAt(base, "2026-12-19T09:00:00+09:00")).toBe(true);
+it("abilityStatusAt：記録なしは unknown、null は available、同じ日は used、別の日は available", () => {
+  expect(abilityStatusAt(base, "2026-12-19T09:00:00+09:00")).toBe("unknown");
+  expect(abilityStatusAt({ ...base, abilityLastActivatedAt: null }, "2026-12-19T09:00:00+09:00")).toBe("available");
+  const used = markAbilityActivated(base, "2026-12-19T09:00:00+09:00");
+  expect(abilityStatusAt(used, "2026-12-19T21:00:00+09:00")).toBe("used");
+  expect(abilityStatusAt(used, "2026-12-20T09:00:00+09:00")).toBe("available");
 });
-it("丸2ターン出ていなければ isPremiseDue", () => {
+it("abilityChoiceRule の表", () => {
+  // 能力なし → none（決断待ちでも）
+  // available・決断なし → require / available・決断待ち → optional
+  // used・決断なし → forbid / used・決断待ち → forbid / unknown → forbid
+});
+it("isPremiseDue：丸2ターン出ていなければ true、古い状態は 0 とみなす", () => {
   expect(isPremiseDue({ ...base, turn: 2, premiseLastSeenTurn: 0 })).toBe(true);
   expect(isPremiseDue({ ...base, turn: 1, premiseLastSeenTurn: 0 })).toBe(false);
-  expect(isPremiseDue({ ...base, turn: 2 })).toBe(true); // 古い状態は 0 とみなす
+  expect(isPremiseDue({ ...base, turn: 2 })).toBe(true);
 });
-it("abilityChoiceRule", () => {
-  // 能力なし → none、保留中の決断 → none、今日まだ → require、今日もう出た → forbid
+it("startAbilityRecordIfKnown：古い状態で日をまたぎ、発動が無ければ null にする", () => {
+  // 日をまたいだ・発動なし → null / 同じ日 → undefined のまま / 発動あり → end のまま / すでに記録あり → end のまま
 });
 it("古い状態（新しい項目なし）も WorldState として読める", () => {
-  const { premiseLastSeenTurn, premiseLastSeenAt, ...old } = fixtureState;
-  expect(WorldState.parse(old)).toBeTruthy();
+  const { premiseLastSeenTurn, abilityLastActivatedAt, ...old } = fixtureState;
+  expect(WorldState.safeParse(old).success).toBe(true);
 });
 // action.test.ts
-it("ルール違反の行動の記録には ruleViolation が付き、ふつうの行動には付かない", () => { /* applyAction の結果の eventHistory.at(-1) */ });
+it("ルール違反の行動の記録には ruleViolation が付き、ふつうの行動には付かない", () => {});
+// relations.test.ts
+it("新しい世界線は premiseLastSeenTurn 0・abilityLastActivatedAt null で始まる", () => {});
+// world.test.ts
+it("公開の状態に ruleViolation は出て、premiseLastSeenTurn・abilityLastActivatedAt は出ない", () => {});
 ```
 
-（`toPublicState` のテストに、`ruleViolation` が公開の状態に出て、`premiseLastSeen*` が出ないことを足す。`buildInitialWorld` のテストに初期値を足す）
-
-- [ ] **Step 2: Run** `npx vitest run src/lib/engine src/server/world` → FAIL
+- [ ] **Step 2: Run** `npx vitest run src/lib/engine src/server/world.test.ts` → FAIL
 - [ ] **Step 3: Implement**（上の Interfaces どおり。`toPublicState` の eventHistory に `...(e.ruleViolation ? { ruleViolation: true as const } : {})`）
 - [ ] **Step 4: `npm run openapi`** で `docs/openapi.json` を作り直す
 - [ ] **Step 5: Run** `npm test` → PASS（openapi の鮮度も）
-- [ ] **Step 6: Commit**（`docs/openapi.json` も一緒に）`feat(engine): 能力の出番とルール違反を記録する`
+- [ ] **Step 6: Commit**（`docs/openapi.json` も一緒に）`feat(engine): 能力の出番・発動とルール違反を記録する`
 
 ### Task 10: ルール違反の理由を結果の欄に出す（#11）
 
@@ -357,52 +387,53 @@ it("ルール違反の行動の記録には ruleViolation が付き、ふつう�
 
 - [ ] **Step 1: Write the failing test**：行動の記録に `ruleViolation: true` があるターンで `turnResultOf(...).ruleViolation === true`、無ければ false
 - [ ] **Step 2: Run** → FAIL
-- [ ] **Step 3: Implement**：結果の欄で、成否の札の横（行動の文の下）に `RULE_VIOLATION_NOTE` を添える
+- [ ] **Step 3: Implement**：結果の欄で、行動の文の下に `RULE_VIOLATION_NOTE` を添える
 - [ ] **Step 4: Run** → PASS
 - [ ] **Step 5: Commit** `feat(ui): ルール違反で失敗したとき、結果の欄に理由を出す`
 
 ### Task 11: ターン後の選択肢を4件・能力の決まり・目標つきにする（#4・#5・#7）
 
 **Files:**
-- Modify: `src/contracts/ai.ts`（`ChoicesOutput`）、`src/lib/engine/action-schema.ts`（`buildChoicesOutputSchema`）、`src/lib/engine/tidy.ts`、`src/server/ai/port.ts`（`ProposeChoicesInput`）、`src/server/ai/llm.ts`、`src/server/ai/mock.ts`、`src/server/simulation/prompts.ts`（`CHOICES_SYSTEM`・`buildChoicesPrompt`）
-- Test: `src/lib/engine/action-schema.test.ts`、`src/lib/engine/tidy.test.ts`、`src/server/ai/mock.test.ts`、`src/server/simulation/prompts.test.ts`
+- Modify: `src/contracts/ai.ts`（`ChoicesOutput`）、`src/lib/engine/action-schema.ts`（`buildChoicesOutputSchema`）、`src/lib/engine/tidy.ts`、`src/server/ai/port.ts`（`ProposeChoicesInput`）、`src/server/ai/llm.ts`、`src/server/ai/mock.ts`、`src/server/simulation/prompts.ts`（`CHOICES_SYSTEM`・`buildChoicesPrompt`）、**呼び出し元**：`src/server/simulation/turn.ts`（`abilityRule: abilityChoiceRule(state)` を渡し、返った goals を `tidyGoals` して1件以上なら `currentGoals` を差し替える）、`scripts/try-probe.mts`（`abilityRule: abilityChoiceRule(state)`）
+- Test: `src/lib/engine/action-schema.test.ts`、`src/lib/engine/tidy.test.ts`、`src/server/ai/mock.test.ts`、`src/server/simulation/prompts.test.ts`、`src/server/simulation/turn.test.ts`
 
 **Interfaces:**
 - Consumes：`AbilityChoiceRule`・`abilityChoiceRule`（Task 9）
 - Produces：
   - `ChoicesOutput = z.object({ choices: ChoiceList, goals: z.array(z.string().trim().min(1).max(40)).max(3) })`
-  - `buildChoicesOutputSchema(state: WorldState, options: { abilityRule: AbilityChoiceRule })`：choices は**ちょうど4件**、すべて `validateIntent(intent, state)` が空、かつ相手が要る行動（talk・reveal・help・confront）に相手がいる、文言が重ならない。`abilityRule` が `"require"` なら use_ability がちょうど1件、`"forbid"` なら0件。goals は上の形
-  - `ProposeChoicesInput` に `abilityRule: AbilityChoiceRule`
+  - `buildChoicesOutputSchema(state: WorldState, options: { abilityRule: AbilityChoiceRule })`：choices は**ちょうど4件**、すべて `validateIntent(intent, state)` が空、かつ相手が要る行動（talk・reveal・help・confront）に相手がいる、文言が重ならない。use_ability の件数：`require` はちょうど1、`optional` は0〜1、`forbid` は0、`none` は問わない。goals は上の形
+  - `ProposeChoicesInput` に `abilityRule: AbilityChoiceRule`（必須）
   - `tidyGoals(goals: string[]): string[]`（trim・空を捨てる・重複を捨てる・先頭3件）
 
 - [ ] **Step 1: Write the failing tests**
 
 ```ts
 // action-schema.test.ts
-it("4件ちょうどでないと弾く", () => { /* 3件の出力が safeParse で失敗 */ });
-it("require のとき use_ability が1件でないと弾く・forbid のとき1件でもあれば弾く・none はどちらでもよい", () => {});
-it("保留中の決断があるときは none（4件すべて問いへの答えでよい。use_ability の数を問わない）", () => {
-  expect(abilityChoiceRule({ ...stateWithAbility, pendingDecision: { eventId: "e", question: "q" } })).toBe("none");
-});
+it("4件ちょうどでないと弾く", () => {});
+it("use_ability の件数：require は1件、optional は0〜1件、forbid は0件、none は問わない", () => {});
 it("相手が要る行動に相手がいない選択肢は弾く", () => {});
 it("goals は0〜3件・各40字以内", () => {});
 // tidy.test.ts
 it("tidyGoals は空白・空・重複を除き3件まで", () => expect(tidyGoals([" a ", "", "a", "b", "c", "d"])).toEqual(["a", "b", "c"]));
 // mock.test.ts
-it("mock の選択肢は4件で、require なら use_ability が1件、forbid なら0件。goals を返す", () => {});
+it("mock の選択肢は4件で、require なら use_ability が1件、それ以外は0件。goals を返し、生成スキーマを通る", () => {});
 // prompts.test.ts
-it("選択肢の指示は4件・役割（能力・目標・自由2件）・abilityRule の意味・ルールに反しない使い方・goals の作り方を含む", () => {});
+it("選択肢の指示は4件・役割（能力・目標・自由2件）・abilityRule の4つの意味・ルールに反しない使い方・goals の作り方を含む", () => {});
 it("buildChoicesPrompt のユーザー部分に abilityRule が入る", () => {});
+// turn.test.ts
+it("proposeChoices に渡る abilityRule はターンの終わりの状態から決まる", () => {});
+it("goals: [\"x\"] なら currentGoals が [\"x\"]、goals: [] なら前の目標のまま", () => {});
 ```
 
 - [ ] **Step 2: Run** → FAIL
 - [ ] **Step 3: Implement**
-  - `CHOICES_SYSTEM` を設計書の「選択肢の作り方」に合わせて書き直す（4件の役割、`abilityRule`：require＝1件は use_ability（ルールに反しない使い方）／forbid＝use_ability は出さず、1件は能力の発動を伴わない能力に関わる案／none＝能力の決まりなし。goals：描写のあとの主人公の目標0〜3件・各40字以内、主人公が知らないこと（unknownToProtagonist）を入れない、2件目の案は goals（0件なら currentGoals）のどれかを進める）
+  - `CHOICES_SYSTEM` を設計書の「選択肢の作り方」に合わせて書き直す（4件の役割、`abilityRule`：require＝1件は use_ability（ルールに反しない使い方）／optional＝決断への答えとして能力を使う案を1件まで出してよい／forbid＝use_ability は出さず、決断待ちでなければ1件は発動しない能力の案／none＝能力の決まりなし。goals：描写のあとの主人公の目標0〜3件・各40字以内、主人公が知らないこと（unknownToProtagonist）を入れない、2件目の案は goals（0件なら currentGoals）のどれかを進める）
   - `buildChoicesPrompt` のユーザー部分に `abilityRule` を入れる
   - `llm.ts` の `proposeChoices` は `buildChoicesOutputSchema(input.state, { abilityRule: input.abilityRule })`
-  - `mock.ts` の `proposeChoices` は4件（`abilityRule === "require"` なら1件を use_ability、それ以外は use_ability なし）と `goals`（例：`["${最初の目標}"]`）を返す
-- [ ] **Step 4: Run** → PASS
-- [ ] **Step 5: `npm run openapi`**（ai.ts が openapi に出ないなら差分なし）→ typecheck・lint・test → Commit `feat(ai): 選択肢を4件にし、能力の案と目標の更新を加える`
+  - `mock.ts` の `proposeChoices` は4件（`require` なら1件を use_ability）と `goals`（`currentGoals` の先頭1件）
+  - `turn.ts`：`previousChoiceLabels` は `input.choices.slice(0, 4)`
+- [ ] **Step 4: Run** → PASS。`npm run typecheck`（scripts も含む）が通る
+- [ ] **Step 5: `npm run openapi`**（ai.ts が openapi に出ないなら差分なし）→ lint・test → Commit `feat(ai): 選択肢を4件にし、能力の案と目標の更新を加える`
 
 ### Task 12: 最初の選択肢も4件・能力は発動しない案（#4）
 
@@ -411,66 +442,68 @@ it("buildChoicesPrompt のユーザー部分に abilityRule が入る", () => {}
 - Test: `src/lib/engine/initial-world-schema.test.ts`、`src/server/ai/mock.test.ts`、`src/server/simulation/prompts.test.ts`
 
 - [ ] **Step 1: Write the failing tests**
-  - 生成のスキーマ：choices がちょうど4件、`isUsable` を通るものが4件（1件でも捨てられる出力は弾く）、`protagonist.abilities` が空でなければ use_ability を含む出力を弾く
-  - 指示：「最初の選択肢を4件」「能力があれば、1件は能力に関わる、発動を伴わない案（導入で今日の分は出たとみなす）」
-  - mock の初期の世界は4件で、すべて使える
+  - 生成のスキーマ：choices がちょうど4件、`isUsable` を通るものが4件（1件でも捨てられる出力は弾く）、use_ability を含む出力を弾く
+  - 指示：「最初の選択肢を4件」「use_ability は出さない。能力があれば、1件は能力に関わる、発動を伴わない案」
+  - mock の初期の世界は4件で、すべて使え、use_ability が無い
 - [ ] **Step 2: Run** → FAIL
 - [ ] **Step 3: Implement**（`superRefine` に足す。今の「使える選択肢が2件」の検証は「4件すべて使える」に置き換える）
 - [ ] **Step 4: Run** → PASS
-- [ ] **Step 5: Commit** `feat(ai): 最初の選択肢も4件にし、導入では能力を発動しない案にする`
+- [ ] **Step 5: Commit** `feat(ai): 最初の選択肢も4件にし、能力は発動しない案にする`
 
-### Task 13: ターンの組み立てに組み込む（#4・#7）
+### Task 13: 能力の出番の強制と、自由入力の判定材料（#4）
 
 **Files:**
-- Modify: `src/server/simulation/turn.ts`、`src/lib/engine/world-events.ts`（`chooseWorldEventSeed` にカテゴリの指定）、`src/server/ai/port.ts`（`ProposeEventsInput`）、`src/server/simulation/prompts.ts`（`buildWorldEventPrompt`・`WORLD_EVENT_SYSTEM`）、`src/server/ai/mock.ts`
+- Modify: `src/server/simulation/turn.ts`、`src/lib/engine/world-events.ts`（`chooseWorldEventSeed` にカテゴリの指定。任意の引数）、`src/server/simulation/prompts.ts`（`INTERPRET_SYSTEM`・`buildInterpretActionPrompt`・`WORLD_EVENT_SYSTEM`）
 - Test: `src/server/simulation/turn.test.ts`、`src/lib/engine/world-events.test.ts`、`src/server/simulation/prompts.test.ts`
 
 **Interfaces:**
-- Consumes：Task 9 の `premise.ts`、Task 11 の `tidyGoals`・`abilityRule`
-- Produces：
-  - `chooseWorldEventSeed(state, persona, actionEventId, rng, action?, options?: { category?: EventCategory })`（category があれば反応のタネにせず、そのカテゴリにする）
-  - `ProposeEventsInput` に `abilityAvailable: boolean`（出来事の日について）
+- Consumes：Task 9 の `premise.ts`
+- Produces：`chooseWorldEventSeed(state, persona, actionEventId, rng, action?, options?: { category?: EventCategory })`（category があれば反応のタネにせず、そのカテゴリにする。任意の引数なので `try-simulation.mts` は変えずに通る）
 
 - [ ] **Step 1: Write the failing tests**（mock の AI と固定の乱数で `runTurn` を最後まで回す）
-  - 丸2ターン出ていない状態（`turn: 2`, `premiseLastSeenTurn: 0`）で、能力を使わない選択肢を選ぶと、`worldEvent: "auto"` でも `proposeEvents` が呼ばれ、そのタネのカテゴリが `world_change`。採用されたら `premiseLastSeenTurn === 3`、習熟が +2（時間の戻りの分は別に計算して比べる）
-  - 同じ状態で、mock の候補がすべて検証で落ちる（タネの外の人物を指す候補だけを返す AI を差し込む）と、出来事は無く、`premiseLastSeenTurn` は 0 のまま
+  - 丸2ターン出ていない状態（`turn: 2`, `premiseLastSeenTurn: 0`, `abilityLastActivatedAt: null`）で能力を使わない選択肢を選ぶと、`worldEvent: "auto"` でも `proposeEvents` が呼ばれ、タネのカテゴリが `world_change`。採用されたら `premiseLastSeenTurn === 3`、習熟が +2（時間の戻りの分は別に計算して比べる）、`abilityLastActivatedAt` は null のまま
+  - 同じ状態で、候補がすべて検証で落ちる（タネの外の人物を指す候補だけを返す AI を差し込む）と、出来事は無く、`premiseLastSeenTurn` は 0 のまま
   - `worldEvent: "never"` なら強制しない
-  - ルール違反でない use_ability の行動（`feasible: true`）なら `premiseLastSeen*` を更新し、強制しない。ルール違反（`feasible: false`）なら更新せず、強制は止めない
-  - `proposeChoices` に渡る `abilityRule` が、ターンの終わりの状態から `abilityChoiceRule` で決まる（同じ日に能力を使ったターンのあとは `"forbid"`）
-  - `proposeChoices` が `goals: ["x"]` を返せば `currentGoals` が `["x"]`、`goals: []` なら前の目標のまま
-  - 世界の出来事の指示：「abilityAvailable が false の world_change は、追加の発動ではなく、すでに起きた能力の余波を描く」が入り、ユーザー部分に `abilityAvailable` が入る
+  - ルール違反でない use_ability の行動なら `premiseLastSeenTurn` と `abilityLastActivatedAt`（行動の日時）を更新し、強制しない。ルール違反（`feasible: false`）なら両方とも更新せず、強制は止めない
+  - 古い状態（`abilityLastActivatedAt` なし）で日をまたいだターンのあとは null、同じ日なら無いまま（`proposeChoices` に渡る abilityRule は `forbid`）
+  - 読み替えの指示：ユーザー部分に `currentDate`（曜日つき）と `abilityLastActivatedAt`（日時・null・"不明"）が入り、システム部分に「回数・頻度のルールは currentDate と abilityLastActivatedAt で判断する。不明なら回数の制限では false にしない」が入る
+  - 世界の出来事の指示：「world_change でも主人公の能力を新たに発動させない（発動は主人公の行動だけ）。premise の働きが周りや生活に出る場面か、これまでの能力の余波を描く」
 - [ ] **Step 2: Run** `npx vitest run src/server/simulation src/lib/engine/world-events.test.ts` → FAIL
 - [ ] **Step 3: Implement（`runTurn`）**
-  1. 行動のあと：`intent.kind === "use_ability" && !ruleViolation` なら `state = markPremiseSeen(state, start.turn + 1, start.currentDate)`。`applyAction` に `ruleViolation` を渡す
-  2. `const premiseDue = isPremiseDue(start) && !seenThisTurn`。`trigger = mode === "always" || (mode === "auto" && (premiseDue || shouldTriggerWorldEvent(...)))`
+  1. 行動のあと：`const activated = intent.kind === "use_ability" && !ruleViolation`。activated なら `markPremiseSeen(state, start.turn + 1)` と `markAbilityActivated(state, start.currentDate)`。`applyAction` に `ruleViolation` を渡す
+  2. `const premiseDue = isPremiseDue(start) && !activated`。`trigger = mode === "always" || (mode === "auto" && (premiseDue || shouldTriggerWorldEvent(...)))`
   3. タネ：`chooseWorldEventSeed(state, persona, applied.eventId, rng, intent, premiseDue ? { category: "world_change" } : undefined)`
-  4. `proposeEvents` に `abilityAvailable: abilityAvailableAt(atEvent, at)`
-  5. 採用した出来事が `world_change` なら、効果を当てたあとに `markPremiseSeen(…, start.turn + 1, at)` と習熟 `+PREMISE_MASTERY_GAIN`（`applyEffects` の `change_stat` で丸める）
-  6. 選択肢：`proposeChoices({ …, abilityRule: abilityChoiceRule(state) })`、返った `goals` を `tidyGoals` して1件以上なら `state.protagonist.currentGoals` を差し替える。`previousChoiceLabels` は `input.choices.slice(0, 4)`
-  - `mock.ts` の `proposeEvents` は `world_change` のタネにも同じ形で候補を返す（今のままで足りるか確かめる）
-- [ ] **Step 4: Run** → PASS。`npm test` 全体も通す
-- [ ] **Step 5: Commit** `feat(turn): 能力が丸2ターン出なければ world_change を生成し、目標を毎ターン更新する`
+  4. 採用した出来事が `world_change` なら、効果を当てたあとに `markPremiseSeen(…, start.turn + 1)` と習熟 `+PREMISE_MASTERY_GAIN`（`applyEffects` の `change_stat` で丸める）。`abilityLastActivatedAt` は変えない
+  5. 時間を進めたあと（選択肢を作る前）：`state = startAbilityRecordIfKnown(start, state, activated)`
+  - `mock.ts` の `proposeEvents` が `world_change` のタネにも候補を返すことを確かめる（今のままで足りるはず）
+- [ ] **Step 4: Run** → PASS。`npm run typecheck`・`npm test` 全体も通す
+- [ ] **Step 5: Commit** `feat(turn): 能力が丸2ターン出なければ world_change を生成し、自由入力の判定に発動の記録を渡す`
 
 ### Task 14: 測定の経路を予算の記録で包む
 
 **Files:**
 - Create: `src/server/measure/script-meter.ts`
 - Test: `src/server/measure/script-meter.test.ts`
-- Modify: `scripts/try-turn.mts`、`scripts/try-turn-cases.mts`、`scripts/try-setup.mts`、`src/server/simulation/try-turn.test.ts`（ケースの一覧）、`docs/setup.md`
+- Modify: `scripts/try-turn.mts`、`scripts/try-turn-cases.mts`、`scripts/try-setup.mts`、try-turn のケースのテスト（あれば）、`docs/setup.md`
 
 **Interfaces:**
-- Produces：`scriptMeter(provider: LlmProvider | "mock", calls: number): { ledger: BudgetLedger; modelId: string; reserveYen: number } | null`（gemini・openai なら `BudgetLedger.open(DEFAULT_LEDGER_PATH, provider)` と、`estimateCallYen(modelId, structured.maxTokens) × calls`。それ以外は null）
-- ケース `premise`：`baseState` を `turn: 2`・`premiseLastSeenTurn: 0` にし、能力を使わない選択肢を選び、`timeSkip: "day"`、`worldEvent: "auto"`（強制で world_change が生成される）。採用された出来事のカテゴリと本文を出す
+- Produces：
+  - `scriptReserveYen(input: { modelId: string; structuredMaxTokens: number; attemptsPerStructured: number; structuredCalls: number; narrativeMaxTokens: number; narrativeCalls: number }): number | null`（`estimateCallYen(modelId, structuredMaxTokens) × attemptsPerStructured × structuredCalls + estimateCallYen(modelId, narrativeMaxTokens) × narrativeCalls`。どちらかの単価が分からなければ null）
+  - `scriptMeter(provider: AiProviderName, calls: { structured: number; narrative: number }): { kind: "free" } | { kind: "unpriced" } | { kind: "metered"; ledger: BudgetLedger; modelId: string; reserveYen: number }`（gemini・openai は `BudgetLedger.open(DEFAULT_LEDGER_PATH, provider)` と `scriptReserveYen`（`attemptsPerStructured = config.structured.repairAttempts + 1`）。単価が分からなければ unpriced。mock・groq・lmstudio は free）
+- 予約の数（作り直し込み）：
+  - try:turn の1ターン：構造化3回（世界の出来事・顔ぶれ・選択肢）×最大2試行＝6試行＋描写1回。選択肢から進めるケースは、選択肢の行動の形が `validateIntent` を通ることを始める前に確かめる（通らないと読み替えの呼び出しが増え、予約を超える）。自由入力のケース（heavy）は構造化4回
+  - try:setup の1回：構造化3回（推測・世界の提案・初期の世界）×最大2試行
+- ケース `premise`：`baseState` を `turn: 2`・`premiseLastSeenTurn: 0`・`abilityLastActivatedAt: null` にし、能力を使わない選択肢を選び、`timeSkip: "day"`、`worldEvent: "auto"`。採用された出来事のカテゴリと本文を出す。**429 のやり直しをしない**（`premise` は 429 を失敗として記録して終える）
 
-- [ ] **Step 1: Write the failing tests**：`scriptMeter("mock", 6)` が null、`scriptMeter("openai", 6)` の `reserveYen` が1回分の6倍。try-turn のケースの一覧に `premise` があり、mock で回すと world_change の出来事が採用される
+- [ ] **Step 1: Write the failing tests**：`scriptReserveYen` が「構造化1回の見積もり×2×3＋描写1回の見積もり」と一致する／単価の無いモデルで null／`scriptMeter("mock", …)` が free。try-turn のケースの一覧に `premise` があり、mock で回すと world_change の出来事が採用される
 - [ ] **Step 2: Run** → FAIL
-- [ ] **Step 3: Implement**：`try-turn.mts`・`try-setup.mts` の1回ごとの実行を、`scriptMeter` が null でなければ `metered` で包む（予算が足りなければ送らずに「予算の残りが足りない」と出して終える）。最後に予算の残りを出す。`docs/setup.md` の「`try:turn` は予算の記録を通らないので使わない」を「予算の記録を通る。課金したサービスでは回数を決めて使う」に直す
+- [ ] **Step 3: Implement**：`try-turn.mts`・`try-setup.mts` の1回ごとの実行を、metered なら `metered` で包む（予約が取れなければ送らずに「予算の残りが足りない」と出して終える。unpriced なら最初に「単価が分からないので送らない」と出して終了コード 1）。最後に予算の残りを出す。`docs/setup.md` の「`try:turn` は予算の記録を通らないので使わない」を「予算の記録を通る（作り直し込みで予約し、単価が分からなければ送らない）。課金したサービスでは回数を決めて使う」に直す
 - [ ] **Step 4: Run** → PASS。mock で `npm run try:turn -- premise` と `npm run try:setup` が動く
 - [ ] **Step 5: Commit** `chore(measure): try:turn・try:setup を予算の記録で包み、能力の出来事のケースを足す`
 
 ### Task 15: 実機と画面で確かめ、サーバーを入れ替える
 
 - [ ] **Step 1:** `npm run typecheck`・`npm run lint`・`npm test` → すべて通る
-- [ ] **Step 2: 実機（`AI_PROVIDER=openai`）**：`npm run try:setup` を1回（能力が短い名前か・最初の選択肢が4件で use_ability が無いか・推測の件数）、`npm run try:turn -- premise 2`（world_change が採用されたか・premise 以外の超常現象が無いか・選択肢4件と目標）。費用と予算の残りを記録する
+- [ ] **Step 2: 実機（`AI_PROVIDER=openai`）**：`npm run try:setup` を1回（能力が短い名前か・最初の選択肢が4件で use_ability が無いか・推測の件数）、`npm run try:turn -- premise 2`（429 のやり直しなし。world_change が採用されたか・premise 以外の超常現象が無いか・選択肢4件と目標）。費用と予算の残りを記録する
 - [ ] **Step 3: 本番のビルド**（`npm run build`）を `npm run start` で動かし、ブラウザで4〜5ターン遊ぶ：1のちらつきが消えた・4件の選択肢・目標が変わる・2ターン能力が出ないと出来事で出る・ルール違反の理由・木を大きく見る・背景。費用はリハーサル分として数える
 - [ ] **Step 4:** 結果を人間に報告し、PR とサーバーの入れ替えの許可を取る（入れ替えは：古い `npm run start` を止める → `npm run build` → `npm run start`）
