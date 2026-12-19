@@ -12,7 +12,8 @@ services:
     volumes:
       - worldline-pg:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U worldline -d worldline"]
+      # TCP で確かめる（初回の初期化中は、ソケットだけで待ち受ける一時的なサーバーが動くため、ソケットの確認だと早すぎる）
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U worldline -d worldline"]
       interval: 5s
       timeout: 5s
       retries: 10
