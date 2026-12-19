@@ -11,27 +11,38 @@
  *   reaction … 選択肢から目立つ行動（能力を大胆に使う）、1週間進め、世界の出来事を必ず起こす。固定の乱数の種で、出来事は行動への反応になる。
  *              描写の全文・選択肢・採用された出来事を出す（描写の質を見るため。回数によらず毎回同じ最初の状態から始まる）。
  *              ターンの完走とは別に「反応の採用」を数え、反応の出来事が採用されなかった回があれば終了コードを 1 にする
+ *   premise … 丸2ターン出番がなかった能力の出来事が採用されるか確かめる。採用されなければ失敗、429でもやり直さない
  *
- * normal・heavy で429になったら、結果を「失敗」として記録してから、Retry-After の秒数だけ待って同じターンを1回だけやり直す
+ * normal・heavy・reaction で429になったら、結果を「失敗」として記録してから、Retry-After の秒数だけ待って同じターンを1回だけやり直す
  * （やり直しの結果は別に記録し、最初の失敗を隠さない）。待つ秒数が分からない429は、やり直さずに記録して終了する。
  * 出力には、例外をまるごと出さない（コードと自分のメッセージだけ。入力や生成文を含みうるため。設計書 8.1）。
  */
 import "dotenv/config";
-import type { Choice, WorldState } from "@/lib/engine/schema";
+import { validateIntent } from "@/lib/engine/action";
+import type { WorldState } from "@/lib/engine/schema";
 import type { WorldEventSeed } from "@/lib/engine/world-events";
 import { AiError } from "@/server/ai/errors";
 import type { WorldLineAi } from "@/server/ai/port";
 import { aiProvider, getWorldLineAi } from "@/server/ai/provider";
-import { runTurn, type TurnInput, type TurnResult } from "@/server/simulation/turn";
-import { baseState, firstChoices, turnInput as caseInput, type CaseName } from "./try-turn-cases.mjs";
+import type { BudgetLedger } from "@/server/measure/budget";
+import { metered } from "@/server/measure/metered";
+import { scriptMeter } from "@/server/measure/script-meter";
+import { runTurn, type TurnResult } from "@/server/simulation/turn";
+import { baseState, firstChoices, turnInput, type CaseName } from "./try-turn-cases.mjs";
 
 const caseArg = process.argv[2];
-if (caseArg !== "normal" && caseArg !== "heavy" && caseArg !== "reaction" && caseArg !== "streak") {
-  console.error("使い方: npm run try:turn -- <normal|heavy|reaction|streak> [回数] [ターンの間の秒数]");
+if (caseArg !== "normal" && caseArg !== "heavy" && caseArg !== "reaction" && caseArg !== "premise" && caseArg !== "streak") {
+  console.error("使い方: npm run try:turn -- <normal|heavy|reaction|premise|streak> [回数] [ターンの間の秒数]");
   process.exit(2);
 }
 const runs = Number(process.argv[3] ?? (caseArg === "streak" ? 20 : 1));
 const gapSeconds = Number(process.argv[4] ?? 0);
+if (!Number.isSafeInteger(runs) || runs < 1 || !Number.isFinite(gapSeconds) || gapSeconds < 0) {
+  console.error("回数には1以上の整数、間隔には0以上の秒数を指定してください");
+  process.exit(2);
+}
+const provider = aiProvider();
+let ledger: BudgetLedger | undefined;
 
 // ───────── AI呼び出しごとの使用量と時間を記録する ─────────
 
@@ -107,24 +118,32 @@ function recorded(ai: WorldLineAi): WorldLineAi {
 
 // ───────── ケース（入力は try-turn-cases.mts） ─────────
 
-function turnInput(name: CaseName, state: WorldState, choices: Choice[], seed: number): TurnInput {
-  return caseInput(name, recorded(getWorldLineAi()), state, choices, seed);
-}
-
 type TurnReport =
   | { ok: true; result: TurnResult; worldEvent: boolean; ms: number; afterNarrativeMs: number | null }
   | { ok: false; code: string; message: string; retryAfter: number | null; ms: number };
 
-async function playTurn(input: TurnInput): Promise<TurnReport> {
+async function playTurn(input: ReturnType<typeof turnInput>): Promise<TurnReport> {
   currentCalls = [];
   currentCall = null;
   lastLimitLine = null;
   lastSeed = null;
   narrativeEndedAt = null;
   const started = Date.now();
-  let worldEvent = false;
-  try {
-    const gen = runTurn(input);
+  const fail = (code: string, message: string, retryAfter: number | null = null): TurnReport =>
+    ({ ok: false, code, message, retryAfter, ms: Date.now() - started });
+
+  // 無効な選択肢は runTurn が読み替えるため、予約した構造化呼び出しの回数を超えてしまう。
+  const { action } = input;
+  if (action.type === "choice") {
+    const choice = input.choices.find((c) => c.id === action.choiceId);
+    if (!choice || validateIntent(choice.intent, input.state).length > 0) {
+      return fail("INVALID_CHOICE", "今の状態で使えない選択肢のため送信しません");
+    }
+  }
+
+  const run = async (): Promise<TurnReport> => {
+    let worldEvent = false;
+    const gen = runTurn({ ...input, ai: recorded(getWorldLineAi()) });
     for (;;) {
       const next = await gen.next();
       if (next.done) {
@@ -133,13 +152,32 @@ async function playTurn(input: TurnInput): Promise<TurnReport> {
       }
       if (next.value.type === "event_selected") worldEvent = true;
     }
+  };
+
+  try {
+    const meter = scriptMeter(provider, { structured: action.type === "free_text" ? 4 : 3, narrative: 1 });
+    if (meter.kind === "free") return await run();
+    if (meter.kind === "unpriced") return fail("UNPRICED", "単価が分からないので送信しません");
+    ledger = meter.ledger;
+    const result = await metered(meter, run);
+    if (result.status === "budget") return fail("BUDGET", "予算の残りが足りないので送信しません");
+    if (result.status === "error") throw result.error;
+    return result.value;
   } catch (error) {
     const code = error instanceof AiError ? error.code : error instanceof Error ? error.name : "UNKNOWN";
     const message = error instanceof AiError ? error.message : "予期しないエラー";
     // 待つ秒数は表示文を解析せず、数値のまま受け取る（小数もある）
     const retryAfter = error instanceof AiError ? error.retryAfterSeconds : null;
-    return { ok: false, code, message, retryAfter, ms: Date.now() - started };
+    return fail(code, message, retryAfter);
   }
+}
+
+function budgetBlocked(report: TurnReport): boolean {
+  return !report.ok && (report.code === "BUDGET" || report.code === "UNPRICED");
+}
+
+function printBudget() {
+  if (ledger) console.log(`\n測定の予算の残り（${provider}）: ${ledger.remaining.toFixed(2)}円`);
 }
 
 /**
@@ -178,7 +216,7 @@ function reactionAdopted(start: WorldState, result: TurnResult): boolean {
   return lastSeed?.reactsToAction === true && adoptedEvent(start, result) !== undefined;
 }
 
-/** 描写の質を見るための詳しい出力：描写の全文・次の選択肢・採用された出来事（reaction のケース） */
+/** 描写の質を見るための詳しい出力：描写の全文・次の選択肢・採用された出来事 */
 function printDetails(start: WorldState, result: TurnResult) {
   const event = adoptedEvent(start, result);
   console.log("  --- 採用された世界の出来事 ---");
@@ -187,6 +225,7 @@ function printDetails(start: WorldState, result: TurnResult) {
   } else {
     const hours = (Date.parse(event.at) - Date.parse(start.currentDate)) / 3_600_000;
     console.log(`  タイトル：${event.title}`);
+    console.log(`  カテゴリ：${event.category}`);
     console.log(`  要約：${event.summary}`);
     console.log(`  原因：${event.causeEventIds.join(", ") || "なし"} / 日時：${event.at}（開始から${hours}時間後）`);
   }
@@ -239,18 +278,20 @@ function printReport(label: string, report: TurnReport, start?: WorldState) {
 
 const sleep = (seconds: number) => new Promise((resolve) => setTimeout(resolve, seconds * 1000));
 
-console.log(`AI_PROVIDER=${aiProvider()} / ケース ${caseArg} / ${runs}回${gapSeconds > 0 ? ` / 間隔 ${gapSeconds}秒` : ""}`);
+console.log(`AI_PROVIDER=${provider} / ケース ${caseArg} / ${runs}回${gapSeconds > 0 ? ` / 間隔 ${gapSeconds}秒` : ""}`);
 
 if (caseArg === "streak") {
   let state = baseState();
   let choices = firstChoices;
   let played = 0;
+  let blocked = false;
   for (let i = 1; i <= runs; i++) {
     const name: CaseName = i % 2 === 1 ? "normal" : "heavy";
     const report = await playTurn(turnInput(name, state, choices, i));
     printReport(`連続 ${i}ターン目（${name}）`, report);
     if (!report.ok) {
       // 最初の429（または失敗）で終了し、やり直さない
+      blocked = budgetBlocked(report);
       break;
     }
     played++;
@@ -258,33 +299,41 @@ if (caseArg === "streak") {
     choices = report.result.choices;
   }
   console.log(`\n続けて遊べたターン数：${played}`);
-  process.exit(0);
+  printBudget();
+  process.exit(blocked ? 1 : 0);
 }
 
 let ok = 0;
-// reaction のケースは、ターンの完走とは別に、反応の出来事が採用された回数を数える（完走しても、反応が落ちていれば失敗）
-let reacted = 0;
+// 出来事の確認ケースは、ターンの完走とは別に目的の出来事が採用された回数を数える。
+let adopted = 0;
+const adoptionLabel = caseArg === "reaction" ? "反応の採用" : caseArg === "premise" ? "能力の出来事の採用" : null;
 for (let i = 1; i <= runs; i++) {
   if (i > 1 && gapSeconds > 0) await sleep(gapSeconds);
-  const start = baseState();
-  const report = await playTurn(turnInput(caseArg, start, firstChoices, i));
-  printReport(`試行 ${i}/${runs}`, report, caseArg === "reaction" ? start : undefined);
+  const input = turnInput(caseArg, baseState(), firstChoices, i);
+  const report = await playTurn(input);
+  printReport(`試行 ${i}/${runs}`, report, adoptionLabel ? input.state : undefined);
   if (report.ok) {
     ok++;
-    if (caseArg === "reaction" && reactionAdopted(start, report.result)) reacted++;
+    if (caseArg === "reaction" && reactionAdopted(input.state, report.result)) adopted++;
+    if (caseArg === "premise" && adoptedEvent(input.state, report.result)?.category === "world_change") adopted++;
     continue;
   }
+  if (budgetBlocked(report)) break;
   if (report.code !== "AI_BUSY") continue;
+  if (caseArg === "premise") break;
   if (report.retryAfter === null) {
     console.log("→ 待つ秒数が分からない429のため、やり直さずに終了します");
     break;
   }
   console.log(`→ ${report.retryAfter}秒待って、同じターンを1回だけやり直します（上の失敗はそのまま記録）`);
   await sleep(report.retryAfter);
-  const retryStart = baseState();
-  const retry = await playTurn(turnInput(caseArg, retryStart, firstChoices, i));
-  printReport(`試行 ${i}/${runs}（やり直し）`, retry, caseArg === "reaction" ? retryStart : undefined);
+  // 乱数の種も戻し、やり直しの分は別に予算を確保する。
+  const retryInput = turnInput(caseArg, baseState(), firstChoices, i);
+  const retry = await playTurn(retryInput);
+  printReport(`試行 ${i}/${runs}（やり直し）`, retry, adoptionLabel ? retryInput.state : undefined);
+  if (budgetBlocked(retry)) break;
 }
 console.log(`\n成功 ${ok}/${runs}（やり直しの成功は数えない）`);
-if (caseArg === "reaction") console.log(`反応の採用 ${reacted}/${runs}`);
-process.exit(ok === runs && (caseArg !== "reaction" || reacted === runs) ? 0 : 1);
+if (adoptionLabel) console.log(`${adoptionLabel} ${adopted}/${runs}`);
+printBudget();
+process.exit(ok === runs && (!adoptionLabel || adopted === runs) ? 0 : 1);

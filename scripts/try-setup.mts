@@ -15,7 +15,9 @@ import { buildInitialWorld } from "@/lib/engine/relations";
 import type { UserPersona } from "@/lib/engine/schema";
 import { AiError } from "@/server/ai/errors";
 import type { WorldLineAi } from "@/server/ai/port";
-import { aiProvider, getWorldLineAi } from "@/server/ai/provider";
+import { aiProvider, getWorldLineAi, type AiProvider } from "@/server/ai/provider";
+import { metered } from "@/server/measure/metered";
+import { scriptMeter } from "@/server/measure/script-meter";
 
 // ───────── AI呼び出しの使用量を記録する（gateway のログから。本文は含まない） ─────────
 
@@ -55,66 +57,99 @@ async function measured<T>(label: string, fn: () => Promise<T>): Promise<T> {
     const message = error instanceof AiError ? error.message : "予期しないエラー";
     // 失敗した呼び出しも、試行数・使用量・所要時間を残す（最初の失敗を隠さない）
     console.error(`\n=== ${label}: 失敗 ${code}: ${message} / ${elapsed()} / ${usageSummary()} ===`);
-    process.exit(1);
+    throw error;
   }
 }
 
-// ───────── 実行 ─────────
+async function runSetup(ai: WorldLineAi, provider: AiProvider): Promise<boolean> {
+  const persona = samplePersona();
+  const { premise, currentDate } = sampleState();
+  console.log(`AI_PROVIDER=${provider} / premise「${premise}」`);
 
-// AIの初期化（設定の読み込み）も例外処理に含める。設定の誤りでも、スタックではなく自分のメッセージだけを出す
-let ai: WorldLineAi;
-let provider: string;
+  const inferred = await measured("人物像の推測（inferPersonaFacts）", () => ai.inferPersonaFacts({ persona }));
+  console.log(`  推測した項目 ${inferred.facts.length}件：${inferred.facts.map((f) => f.category).join("・") || "なし"}`);
+
+  const proposal = await measured("世界線の提案（proposeWorldSetup）", () => ai.proposeWorldSetup({ persona, premise }));
+  console.log(`  タイトル「${proposal.title}」 / ルール ${proposal.rules.length}件 / 質問 ${proposal.questions.length}問`);
+
+  // 提案を編集せずに、そのまま作成リクエストへ渡せること（画面は提案をそのまま送れる。設計書 2026-12-05 5.3）
+  const request = CreateWorldRequest.safeParse({
+    personaId: persona.id,
+    title: proposal.title,
+    premise,
+    rules: proposal.rules,
+    answers: proposal.questions.map((q) => ({ questionText: q.text, answer: q.options[0] })),
+  });
+  console.log(`  作成リクエストにそのまま渡せるか：${request.success ? "はい" : "いいえ"}`);
+  if (!request.success) {
+    console.error("→ 失敗: 提案を作成リクエストにそのまま渡せません");
+    return false;
+  }
+
+  // 各質問の最初の選択肢を回答として、人物像の項目（本人の入力・確認済み）に足す（createWorld と同じ扱い）
+  const answered: UserPersona = {
+    ...persona,
+    facts: [
+      ...persona.facts,
+      ...proposal.questions.map((q, i) => ({ id: `answer-${i + 1}`, category: "tendency" as const, content: `${q.text} → ${q.options[0]}`, source: "user" as const, status: "confirmed" as const })),
+    ],
+  };
+  const rules = proposal.rules.map((r, i) => ({ id: `rule-${i + 1}`, description: r.description }));
+  const setup = { persona: answered, title: proposal.title, premise, rules, startDate: currentDate };
+  const initial = await measured("初期の世界（createInitialWorld）", () => ai.createInitialWorld(setup));
+  const { state, choices } = buildInitialWorld(initial, setup);
+  const invalid = choices.filter((c) => validateIntent(c.intent, state).length > 0);
+  console.log(`  追加の人物 ${initial.characters.length}人 / 事実 ${initial.facts.length}件 / 選択肢 ${choices.length}件（検証を通らない行動の形 ${invalid.length}件）`);
+  console.log(`  能力：${state.protagonist.abilities.join("・") || "なし"} / 能力を使う選択肢 ${choices.filter((c) => c.intent.kind === "use_ability").length}件`);
+  console.log(`  導入文（先頭100文字）：${initial.openingNarrative.slice(0, 100).replace(/\n/g, " ")}`);
+
+  if (invalid.length > 0) {
+    console.error("→ 失敗: 検証を通らない選択肢があります");
+    return false;
+  }
+  return true;
+}
+
+async function main(): Promise<number> {
+  const provider = aiProvider();
+  const meter = scriptMeter(provider, { structured: 3, narrative: 0 });
+  if (meter.kind === "unpriced") {
+    console.error("モデルの単価が分からないので送りませんでした。");
+    return 1;
+  }
+
+  const ai = getWorldLineAi();
+  let success: boolean;
+  if (meter.kind === "metered") {
+    const result = await metered(meter, () => runSetup(ai, provider));
+    if (result.status === "budget") {
+      console.error("予算の残りが足りないので送りませんでした。");
+    } else {
+      const unknown = result.unknownCalls
+        ? ` / 使用量不明 ${result.unknownCalls}件（予約額 ${meter.reserveYen.toFixed(3)}円を計上）`
+        : "";
+      console.log(`費用（分かっている分）: ${result.yen2026.toFixed(3)}円（1月以降 ${result.yen2027.toFixed(3)}円）${unknown}`);
+    }
+    console.log(`測定の予算の残り: ${meter.ledger.remaining.toFixed(2)}円`);
+    if (result.status === "error") throw result.error;
+    success = result.status === "ok" && result.value;
+  } else {
+    success = await runSetup(ai, provider);
+  }
+
+  if (!success) return 1;
+  console.log("\n成功：3つとも契約と検証を通りました");
+  return 0;
+}
+
+let exitCode: number;
 try {
-  provider = aiProvider();
-  ai = getWorldLineAi();
+  exitCode = await main();
 } catch (error) {
   const code = error instanceof AiError ? error.code : error instanceof Error ? error.name : "UNKNOWN";
-  console.error(`AIの初期化に失敗しました（${code}）。.env の AI_PROVIDER と、その接続先の設定を確認してください。`);
-  process.exit(1);
+  console.error(`測定に失敗しました（${code}）。AIの設定と測定予算の記録を確認してください。`);
+  exitCode = 1;
+} finally {
+  console.info = originalInfo;
 }
-const persona: UserPersona = samplePersona();
-const premise = sampleState().premise;
-console.log(`AI_PROVIDER=${provider} / premise「${premise}」`);
-
-const inferred = await measured("人物像の推測（inferPersonaFacts）", () => ai.inferPersonaFacts({ persona }));
-console.log(`  推測した項目 ${inferred.facts.length}件：${inferred.facts.map((f) => f.category).join("・") || "なし"}`);
-
-const proposal = await measured("世界線の提案（proposeWorldSetup）", () => ai.proposeWorldSetup({ persona, premise }));
-console.log(`  タイトル「${proposal.title}」 / ルール ${proposal.rules.length}件 / 質問 ${proposal.questions.length}問`);
-
-// 提案を編集せずに、そのまま作成リクエストへ渡せること（画面は提案をそのまま送れる。設計書 2026-12-05 5.3）
-const request = CreateWorldRequest.safeParse({
-  personaId: persona.id,
-  title: proposal.title,
-  premise,
-  rules: proposal.rules,
-  answers: proposal.questions.map((q) => ({ questionText: q.text, answer: q.options[0] })),
-});
-console.log(`  作成リクエストにそのまま渡せるか：${request.success ? "はい" : "いいえ"}`);
-if (!request.success) {
-  console.error("→ 失敗: 提案を作成リクエストにそのまま渡せません");
-  process.exit(1);
-}
-
-// 各質問の最初の選択肢を回答として、人物像の項目（本人の入力・確認済み）に足す（createWorld と同じ扱い）
-const answered: UserPersona = {
-  ...persona,
-  facts: [
-    ...persona.facts,
-    ...proposal.questions.map((q, i) => ({ id: `answer-${i + 1}`, category: "tendency" as const, content: `${q.text} → ${q.options[0]}`, source: "user" as const, status: "confirmed" as const })),
-  ],
-};
-const rules = proposal.rules.map((r, i) => ({ id: `rule-${i + 1}`, description: r.description }));
-const setup = { persona: answered, title: proposal.title, premise, rules, startDate: sampleState().currentDate };
-const initial = await measured("初期の世界（createInitialWorld）", () => ai.createInitialWorld(setup));
-const { state, choices } = buildInitialWorld(initial, setup);
-const invalid = choices.filter((c) => validateIntent(c.intent, state).length > 0);
-console.log(`  追加の人物 ${initial.characters.length}人 / 事実 ${initial.facts.length}件 / 選択肢 ${choices.length}件（検証を通らない行動の形 ${invalid.length}件）`);
-console.log(`  導入文（先頭100文字）：${initial.openingNarrative.slice(0, 100).replace(/\n/g, " ")}`);
-
-if (invalid.length > 0) {
-  console.error("→ 失敗: 検証を通らない選択肢があります");
-  process.exit(1);
-}
-console.log("\n成功：3つとも契約と検証を通りました");
-process.exit(0);
+process.exit(exitCode);
