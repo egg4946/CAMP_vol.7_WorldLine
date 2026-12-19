@@ -9,7 +9,7 @@ import {
   type ZodOpenApiPathsObject,
   type ZodOpenApiResponsesObject,
 } from "zod-openapi";
-import { errorCodesOf, type EndpointDefinition } from "./endpoint";
+import { CONSENT_HEADER, errorCodesOf, type EndpointDefinition } from "./endpoint";
 import { endpoints } from "./endpoints";
 import { ApiErrorBody, ERROR_STATUS, ErrorCode } from "./errors";
 
@@ -89,6 +89,11 @@ function toOperation(e: EndpointDefinition): ZodOpenApiOperationObject {
   const requestParams: ZodOpenApiOperationObject["requestParams"] = {};
   if (e.params) requestParams.path = e.params;
   if (e.query) requestParams.query = e.query;
+  if (e.consent === "required") {
+    requestParams.header = z.object({
+      [CONSENT_HEADER]: z.string().meta({ description: "本人が同意したAIの送り先の版（例：consent-v2:openai）。今の送り先と違えば CONSENT_REQUIRED" }),
+    });
+  }
 
   const planned = e.availability === "planned";
   const description = [
@@ -112,7 +117,7 @@ function toOperation(e: EndpointDefinition): ZodOpenApiOperationObject {
     ...(description ? { description } : {}),
     security: security(e),
     "x-availability": e.availability,
-    ...(e.params || e.query ? { requestParams } : {}),
+    ...(Object.keys(requestParams).length > 0 ? { requestParams } : {}),
     ...(e.body ? { requestBody: { required: true, content: { "application/json": { schema: e.body } } } } : {}),
     responses: { ...successResponse(e), ...errors },
   };

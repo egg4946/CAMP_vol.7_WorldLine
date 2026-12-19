@@ -31,6 +31,7 @@ const MSG = {
   invalidInput: "入力内容を確かめてください",
   broken: "うまく表示できませんでした",
   offline: "サーバーにつながりませんでした",
+  consentAgain: "AIの送り先への同意を確かめられませんでした。もう一度押して、同意し直してください",
   unknownCreation: "作成できたか分かりませんでした",
 } as const;
 
@@ -63,6 +64,9 @@ export function describeError(error: unknown, place: ErrorPlace): ErrorDescripti
       return server(message, retry);
     case "REQUEST_IN_PROGRESS":
       return server(message, retry);
+    case "CONSENT_REQUIRED":
+      // サーバーは何も処理していない（作成も保存もしていない）。送り直す前に、今の送り先で同意を確かめ直す
+      return own(MSG.consentAgain, retry);
     case "CONFLICT":
       if (place === "turn") return own(MSG.chooseAgain, "choose_again");
       if (place === "update_persona") return own(MSG.personaChanged, "reload_persona");

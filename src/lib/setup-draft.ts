@@ -62,6 +62,15 @@ export function keepsUnknownDraft(stored: SetupDraft | null, chosen: string, own
   return stored !== null && stored.createSentAt !== undefined && matchesDraft(stored, { premise: chosen, ...owner });
 }
 
+/**
+ * 「もしもを選び直す」を押したときに、保存中の下書きを残すか。作成の結果が分からないままなら残す
+ * （消すと、同じもしもを選び直したときに結果の確かめに戻れず、作られたかもしれない世界線をもう一度作れてしまう。
+ * 別のもしもを選んだときに消すのは keepsUnknownDraft の側）
+ */
+export function keepsDraftOnPickAgain(stored: SetupDraft | null): boolean {
+  return stored !== null && stored.createSentAt !== undefined;
+}
+
 /** 作成の結果が分からなかったことを残す。作り直しても、最初に送った時刻を保つ */
 export function markCreateSent(d: SetupDraft, sentAt: Date): SetupDraft {
   return { ...d, createSentAt: d.createSentAt ?? sentAt.toISOString() };

@@ -68,6 +68,24 @@ describe("buildPath", () => {
   });
 });
 
+describe("同意の版のヘッダー", () => {
+  it("同意が要るAPIでは、同意の版を x-worldline-consent で送る。要らないAPIでは送らない", async () => {
+    const fetchMock = stubFetch(Response.json(persona, { status: 201 }));
+    await callApi(endpoints.createPersona, { body: { occupation: "大学生", interests: ["ゲーム"], values: ["自由"] }, consent: "consent-v2:openai" });
+    expect((fetchMock.mock.calls[0][1].headers as Record<string, string>)["x-worldline-consent"]).toBe("consent-v2:openai");
+
+    const healthMock = stubFetch(Response.json(health, { status: 200 }));
+    await callApi(endpoints.getHealth, {});
+    expect((healthMock.mock.calls[0][1].headers as Record<string, string>)["x-worldline-consent"]).toBeUndefined();
+  });
+
+  it("同意の記録が無ければヘッダーを付けない（サーバーが CONSENT_REQUIRED を返す）", async () => {
+    const fetchMock = stubFetch(Response.json(persona, { status: 201 }));
+    await callApi(endpoints.createPersona, { body: { occupation: "大学生", interests: ["ゲーム"], values: ["自由"] } });
+    expect((fetchMock.mock.calls[0][1].headers as Record<string, string>)["x-worldline-consent"]).toBeUndefined();
+  });
+});
+
 describe("callApi：成功", () => {
   it("契約どおりのURL・メソッドで、入力そのものを送る（正規化はサーバーが1回だけ行う）", async () => {
     const fetchMock = stubFetch(Response.json(persona, { status: 201 }));

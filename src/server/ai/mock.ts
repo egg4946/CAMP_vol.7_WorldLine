@@ -5,6 +5,7 @@
  */
 import type { CastChangeOutput, ChoicesOutput, InitialWorldOutput, PersonaInferenceOutput, WorldSetupOutput } from "@/contracts/ai";
 import type { ActionApproach, ActionInterpretation, ActionKind, EventCandidate, OutcomeLevel, SimulationOutput } from "@/lib/engine/schema";
+import { cutText } from "@/lib/text";
 import type { WorldLineAi } from "./port";
 
 /** 遅延なし（テスト）のときはタイマーを使わない（Windows ではタイマーの最小単位が長く、何十ターンも回すテストが遅くなるため） */
@@ -32,7 +33,7 @@ export class MockWorldLineAi implements WorldLineAi {
   async proposeWorldSetup({ premise }: Parameters<WorldLineAi["proposeWorldSetup"]>[0]): Promise<WorldSetupOutput> {
     await sleep(this.delayMs);
     return {
-      title: premise.length > 20 ? `${premise.slice(0, 20)}…` : premise,
+      title: premise.length > 20 ? `${cutText(premise, 20)}…` : premise,
       // ルールに premise を埋め込まない（premise は最大200文字、ルールも最大200文字のため）
       rules: [
         { description: "この出来事は主人公にだけ起きている" },
@@ -130,7 +131,7 @@ export class MockWorldLineAi implements WorldLineAi {
     const seconds = /(\d+)\s*秒/.exec(text);
     const feasible = !(seconds && Number(seconds[1]) > 10);
     return {
-      intent: { kind, targetCharacterId: target?.id ?? null, factId, approach, summary: text.slice(0, 100) },
+      intent: { kind, targetCharacterId: target?.id ?? null, factId, approach, summary: cutText(text, 100) },
       feasible,
     };
   }

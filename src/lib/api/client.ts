@@ -11,8 +11,10 @@
  * - ストリーム：各イベントが契約に合い、終端イベント（done / error など）で終わること
  */
 import type { z } from "zod";
-import { errorCodesOf, missingBeforeSuccess, streamErrorCodesOf, type EndpointDefinition, type EndpointResponse } from "@/contracts/endpoint";
+import { CONSENT_HEADER, errorCodesOf, missingBeforeSuccess, streamErrorCodesOf, type EndpointDefinition, type EndpointResponse } from "@/contracts/endpoint";
 import { ERROR_STATUS, ErrorResponse, type ErrorCode } from "@/contracts/errors";
+import { localStore } from "@/lib/browser-storage";
+import { recordedConsent } from "@/lib/consent";
 
 type JsonEndpoint = EndpointDefinition & { response: { kind: "json" } };
 type SseEndpoint = EndpointDefinition & { response: { kind: "sse" } };
@@ -27,6 +29,8 @@ export type CallOptions<E extends EndpointDefinition> = InputPart<E["params"], "
     signal?: AbortSignal;
     /** サーバー側やテストから呼ぶときだけ指定する（ブラウザでは不要） */
     baseUrl?: string;
+    /** 同意が要るAPIで送る同意の版。省略するとブラウザに記録した同意を送る（テストから指定する） */
+    consent?: string;
   };
 
 /**
@@ -95,6 +99,11 @@ function buildRequest(endpoint: EndpointDefinition, options: CallOptions<Endpoin
   if (endpoint.body) {
     init.body = JSON.stringify(options.body);
     init.headers = { ...init.headers, "Content-Type": "application/json" };
+  }
+  if (endpoint.consent === "required") {
+    // 本人が同意した送り先の版。サーバーが今の送り先と照らし合わせ、違えば何もせずに CONSENT_REQUIRED を返す
+    const consent = options.consent ?? recordedConsent(localStore());
+    if (consent !== null) init.headers = { ...init.headers, [CONSENT_HEADER]: consent };
   }
   return [url, init];
 }

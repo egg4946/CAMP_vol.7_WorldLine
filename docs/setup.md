@@ -15,7 +15,7 @@ git clone https://github.com/egg4946/CAMP_vol.7_WorldLine.git
 cd CAMP_vol.7_WorldLine
 npm install
 copy .env.example .env        # Mac/Linuxは cp .env.example .env
-npm run db:up                  # PostgreSQLを起動（Docker Desktopを先に起動しておく）
+npm run db:up                  # PostgreSQLを起動し、使えるようになるまで待つ（Docker Desktopを先に起動しておく）
 npm run db:migrate:deploy      # テーブルを作る
 npm run dev                    # http://127.0.0.1:3000
 ```

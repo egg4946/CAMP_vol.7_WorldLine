@@ -45,7 +45,7 @@ describe("buildActionIntentSchema", () => {
 });
 
 describe("buildChoicesOutputSchema", () => {
-  const choice = (id: string, i: ActionIntent = intent()) => ({ id, label: "話す", kind: "persona_aligned", intent: i });
+  const choice = (id: string, i: ActionIntent = intent(), label = `話す（${id}）`) => ({ id, label, kind: "persona_aligned", intent: i });
 
   it("検証を通った出力は ChoiceList を満たす", () => {
     const out = buildChoicesOutputSchema(state()).parse({ choices: [choice("c-1"), choice("c-2")] });
@@ -57,6 +57,14 @@ describe("buildChoicesOutputSchema", () => {
     expect(schema.safeParse({ choices: [choice("c-1"), { id: "c-2", label: "話す", kind: "persona_aligned" }] }).success).toBe(false);
     expect(schema.safeParse({ choices: [choice("c-1"), choice("c-2", intent({ targetCharacterId: "ghost" }))] }).success).toBe(false);
     expect(schema.safeParse({ choices: [choice("c-1"), choice("c-1")] }).success).toBe(false);
+  });
+
+  it("空白だけの文言、同じ文言で別の行動をする選択肢は受け付けない（プレイヤーが見分けられない）", () => {
+    const schema = buildChoicesOutputSchema(state());
+    expect(schema.safeParse({ choices: [choice("c-1"), choice("c-2", intent(), "　 ")] }).success).toBe(false);
+    expect(schema.safeParse({ choices: [choice("c-1", intent(), "話す"), choice("c-2", intent({ approach: "bold" }), "話す ")] }).success).toBe(false);
+    // 前後の空白は取り除いて使う
+    expect(schema.parse({ choices: [choice("c-1", intent(), " 話す "), choice("c-2")] }).choices[0].label).toBe("話す");
   });
 
   it("対象の事実の無い「打ち明ける」の選択肢は受け付けない", () => {

@@ -3,7 +3,7 @@
  * 世界線は B-5 の createWorld で作る。AIは mock に差し替え、必要なところだけ止めたり失敗させたりする。
  */
 // テストの道具を最初に読み込む（テスト用のDBが無いとき、@/server/db より先にここで止めるため）
-import { actAs, jsonRequest, newPlayerWithPersona, routeContext, waitUntilBlockedBy } from "@/server/testing/api";
+import { actAs, consentHeaders, jsonRequest, newPlayerWithPersona, routeContext, waitUntilBlockedBy } from "@/server/testing/api";
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TurnStreamEvent, WorldDetail, WorldListResponse, WorldNode } from "@/contracts/schemas";
@@ -58,7 +58,7 @@ async function newWorld() {
 function advanceRequest(worldId: string, nodeId: string, body: unknown, init: { contentType?: string; signal?: AbortSignal } = {}) {
   return new Request(`http://localhost/api/worlds/${worldId}/nodes/${nodeId}/advance`, {
     method: "POST",
-    headers: { "Content-Type": init.contentType ?? "application/json" },
+    headers: { ...consentHeaders(), "Content-Type": init.contentType ?? "application/json" },
     body: JSON.stringify(body),
     signal: init.signal,
   });
@@ -493,9 +493,105 @@ describe("advanceWorldNode：生成を待つ間に人物像の項目が否定さ
     expect(await nodesOf(world.id)).toHaveLength(1);
     expect(await locksOf(world.id)).toEqual([]);
   });
+
+
+  it("保存が人物像のロックを待つ間に修正されても（同じIDで内容が変わる）、ロックのあとで読み直して気づく（何も保存しない）", async () => {
+    const { world, root, persona } = await newWorld();
+    const fact = await prisma.personaFact.create({ data: { personaId: persona.id, category: "daily", content: "夜型の生活", source: "AI_INFERENCE", status: "UNCONFIRMED" } });
+    const entered = gate();
+    const release = gate();
+    const original = ai.proposeChoices.bind(ai);
+    vi.spyOn(ai, "proposeChoices").mockImplementationOnce(async (input) => {
+      entered.open();
+      await release.opened;
+      return original(input);
+    });
+    const running = advance(world.id, root.id, { requestId: randomUUID(), action: { type: "choice", choiceId: root.choices[0].id } });
+    await entered.opened;
+    await prisma.$transaction(async (tx) => {
+      // 項目の修正（updatePersonaFact の edit）と同じく、人物像の行を先に更新してから項目を変える
+      await tx.persona.update({ where: { id: persona.id }, data: { updatedAt: new Date() } });
+      const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      release.open();
+      await waitUntilBlockedBy(pid);
+      await tx.personaFact.update({ where: { id: fact.id }, data: { content: "朝型の生活", source: "USER", status: "CONFIRMED" } });
+    });
+    const { events } = await running;
+    const last = events!.at(-1);
+    expect(last?.type === "error" && last.error.code).toBe("AI_INVALID_OUTPUT");
+    expect(await nodesOf(world.id)).toHaveLength(1);
+    expect(await locksOf(world.id)).toEqual([]);
+  });
+
+  it("保存が人物像のロックを待つ間に切断されたら、ロックのあとで気づいて何も保存しない（目印も消す）", async () => {
+    const { world, root, persona } = await newWorld();
+    const controller = new AbortController();
+    const entered = gate();
+    const release = gate();
+    const original = ai.proposeChoices.bind(ai);
+    vi.spyOn(ai, "proposeChoices").mockImplementationOnce(async (input) => {
+      entered.open();
+      await release.opened;
+      return original(input);
+    });
+    const running = advance(world.id, root.id, { requestId: randomUUID(), action: { type: "choice", choiceId: root.choices[0].id } }, { signal: controller.signal });
+    await entered.opened;
+    await prisma.$transaction(async (tx) => {
+      await tx.persona.update({ where: { id: persona.id }, data: { updatedAt: new Date() } });
+      const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      release.open();
+      await waitUntilBlockedBy(pid);
+      // 保存がロックを待っている間に、画面を離れた
+      controller.abort();
+    });
+    const { events } = await running;
+    expect(events!.at(-1)?.type).toBe("error");
+    expect(await nodesOf(world.id)).toHaveLength(1);
+    expect(await locksOf(world.id)).toEqual([]);
+  });
+
+  it("世界線の更新日時の書き込みが別の保存を待つ間に切断されても、コミットせずに何も保存しない（目印も消す）", async () => {
+    const { world, root } = await newWorld();
+    const controller = new AbortController();
+    const entered = gate();
+    const release = gate();
+    const original = ai.proposeChoices.bind(ai);
+    vi.spyOn(ai, "proposeChoices").mockImplementationOnce(async (input) => {
+      entered.open();
+      await release.opened;
+      return original(input);
+    });
+    const running = advance(world.id, root.id, { requestId: randomUUID(), action: { type: "choice", choiceId: root.choices[0].id } }, { signal: controller.signal });
+    await entered.opened;
+    await prisma.$transaction(async (tx) => {
+      // 同じ世界線の別のターンの保存（世界線の行を更新している）
+      await tx.world.update({ where: { id: world.id }, data: { updatedAt: new Date() } });
+      const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      release.open();
+      await waitUntilBlockedBy(pid);
+      controller.abort();
+    });
+    const { events } = await running;
+    expect(events!.at(-1)?.type).toBe("error");
+    expect(await nodesOf(world.id)).toHaveLength(1);
+    expect(await locksOf(world.id)).toEqual([]);
+  });
 });
 
 describe("advanceWorldNode：ストリームを始める前に確かめること", () => {
+  it("同意した送り先が今の送り先と違えば、ストリームを始めずに 428 CONSENT_REQUIRED（AIを呼ばず、処理中の目印も作らない）", async () => {
+    const { world, root } = await newWorld();
+    const narrate = vi.spyOn(ai, "narrateTurn");
+    const req = advanceRequest(world.id, root.id, { requestId: randomUUID(), action: { type: "choice", choiceId: root.choices[0].id } });
+    req.headers.delete("x-worldline-consent");
+    const res = await advancePOST(req, routeContext({ worldId: world.id, nodeId: root.id }));
+    expect(res.status).toBe(428);
+    expect((await res.json()).error.code).toBe("CONSENT_REQUIRED");
+    expect(narrate).not.toHaveBeenCalled();
+    expect(await locksOf(world.id)).toEqual([]);
+    expect(await nodesOf(world.id)).toHaveLength(1);
+  });
+
   it("進める元のターンに無い選択肢は、ストリームを始めずに 409 CONFLICT（AIを呼ばない）", async () => {
     const { world, root } = await newWorld();
     const narrate = vi.spyOn(ai, "narrateTurn");

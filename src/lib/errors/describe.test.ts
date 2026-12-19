@@ -36,6 +36,14 @@ describe("describeError（設計書 8 の表）", () => {
     });
   });
 
+  it("CONSENT_REQUIRED → 同意し直しの案内。サーバーは何も処理していないので、作成でも結果の確かめではなく送り直し", () => {
+    expect(describeError(err("CONSENT_REQUIRED"), "turn")?.action).toBe("retry_same_request");
+    for (const place of ["create", "persona", "update_persona", "other"] as const) {
+      expect(describeError(err("CONSENT_REQUIRED"), place)?.action, place).toBe("retry");
+    }
+    expect(describeError(err("CONSENT_REQUIRED"), "create")?.message).toContain("同意");
+  });
+
   it("turn：STREAM_INTERRUPTED・NETWORK_ERROR → 通信が途切れました / retry_same_request", () => {
     for (const code of ["STREAM_INTERRUPTED", "NETWORK_ERROR"] as const) {
       expect(describeError(err(code), "turn")).toEqual({ message: "通信が途切れました", action: "retry_same_request", showServerMessage: false });

@@ -82,7 +82,8 @@ src/contracts（zod） ──生成──▶ docs/openapi.json ──表示─�
 - **人物像の項目の操作**（`updatePersonaFact`）：`{ "action": "confirm" }` / `{ "action": "reject" }` / `{ "action": "edit", "content": "…" }` のどれか1つ
 - **プロフィールの変更**（`updatePersona`）：変更する項目だけを送る（1つ以上）
 - **世界線を作るときの回答**（`createWorld` の `answers`）：人物像の項目（区分 `value`・内容「質問：回答」・本人の入力・確認済み）として保存する。質問は80文字・回答は100文字までに切り詰める（項目の修正の上限200文字に収めるため。絵文字などの途中で切れたら、その1文字は落とす）。同じ内容の確認済みの項目があれば足さない。同じ内容の未確認の項目（AIの推測）があれば、それを本人の入力・確認済みにする。送る前から否定していた項目と同じなら、あらためて確認済みで足す。AIには切り詰める前の回答の全文を渡す
-- **世界線を作っている間に項目が否定されたとき**（`createWorld`）：AIに渡した項目（回答と同じ内容の項目を含む）を、生成を待つ間に本人が否定していたら、生成結果を捨てて何も保存せず `502 AI_INVALID_OUTPUT` を返す（否定した人物像を物語に使わないため）。作り直せば、その項目を使わずに作る
+- **世界線を作っている間に項目が否定・修正されたとき**（`createWorld`・`advanceWorldNode`）：AIに渡した項目（回答と同じ内容の項目を含む）を、生成を待つ間に本人が否定するか修正して内容が変わっていたら、生成結果を捨てて何も保存せず `AI_INVALID_OUTPUT` を返す（否定・修正した人物像を物語に使わないため。ターンではストリームの `error` イベント）。「合っている」にしただけなら作り直させない。作り直せば、今の内容で作る
+- **AIに送ることへの同意**：本人の入力か人物像をAIに送るAPI（契約の `consent: "required"`。Swagger ではヘッダー `x-worldline-consent` が必須の操作）は、本人が同意した送り先の版（例：`consent-v2:openai`）をヘッダー `x-worldline-consent` で送る。サーバーは処理の前に今の送り先（`AI_PROVIDER`）の版と照らし合わせ、無い・違うなら何もせずに `428 CONSENT_REQUIRED` を返す（同意のダイアログを開いている間に送り先が変わった場合などに、同意していない送り先へ送らないため）。画面は `callApi` / `streamApi` が、記録した同意の版を自動で付ける
 - **ゲームの開始日時**：世界線を作った日（日本時間）の朝9時
 - **世界線とターンの並び**：一覧（`listWorlds`）は更新が新しい順（同じなら作った日時・IDの新しい順）。`latestNodeId` は最後に作られたターン（ターン番号ではなく作った日時で決める。古いターンから分岐したら、その分岐）。分岐の木（`getWorld` の `nodes`）はターンの昇順で、同じターン番号なら作った順
 - **未知の項目**：リクエストの最上位と、身近な人（`people`）・行動（`action`）の要素は、未知の項目があれば `VALIDATION_ERROR`。それ以外の入れ子（`storyPreference`・`rules`・`answers` の要素）は、未知の項目を取り除いて受け付ける
@@ -101,6 +102,7 @@ src/contracts（zod） ──生成──▶ docs/openapi.json ──表示─�
 | NOT_FOUND | 404 | 存在しない／他人のもの |
 | CONFLICT | 409 | 今の状態では実行できない（存在しない選択肢、同じ `requestId` で内容が違う など）。再試行しても直らない |
 | REQUEST_IN_PROGRESS | 409 | 同じ `requestId` の処理が進行中（`advanceWorldNode` だけ）。数秒待って同じ `requestId` で再試行してよい |
+| CONSENT_REQUIRED | 428 | 同意した送り先の版（`x-worldline-consent`）が無い、または今のAIの送り先と違う。何も処理していない。今の送り先の説明で同意し直してから送り直す |
 | AI_BUSY | 429 | AIが混雑している、またはGroqの利用上限（少し待って再試行） |
 | INTERNAL_ERROR | 500 | サーバー内部のエラー |
 | AI_INVALID_OUTPUT | 502 | AIの出力を検証できなかった（再試行） |
@@ -119,7 +121,7 @@ queued（待ちがあるときだけ）→ simulating → action_resolved → ev
 ```
 
 - ストリームは **必ず `done` か `error` で終わる**。どちらも来ずに切れたら、通信が途切れたものとして扱う（`streamApi()` は `STREAM_INTERRUPTED` を投げる）
-- リクエストの検証や存在確認の失敗（`VALIDATION_ERROR`・`NOT_FOUND`・`CONFLICT`・`REQUEST_IN_PROGRESS`）は、ストリームを始めずに通常のJSONエラーで返る。**ストリームの途中の `error` イベントは、AIのエラー（`AI_BUSY` など）と `INTERNAL_ERROR` だけ**（それ以外のコードが届いたら、画面は `INVALID_RESPONSE`）
+- リクエストの検証や存在確認の失敗（`VALIDATION_ERROR`・`NOT_FOUND`・`CONFLICT`・`REQUEST_IN_PROGRESS`・`CONSENT_REQUIRED`）は、ストリームを始めずに通常のJSONエラーで返る。**ストリームの途中の `error` イベントは、AIのエラー（`AI_BUSY` など）と `INTERNAL_ERROR` だけ**（それ以外のコードが届いたら、画面は `INVALID_RESPONSE`）
 - サーバーは、クライアントが切断したらAIの処理も止める（ハンドラーは `request.signal` を `WorldLineAi` に渡す）
 - 今のサーバーは `queued` を送らない（AIの待ち行列は、AIを呼ぶたびにサーバーの中で待つだけで、その待ちはAIの制限時間に含まれる）。画面は `queued` が来なくても動くようにしておく
 - `action_resolved` の成否（`success` / `partial` / `failure`）は、プログラムが数値から抽選で決めたもの（例外：世界のルールに反する自由入力は、抽選せずに `failure`）。保存されたターンでも、出来事の履歴（`eventHistory[].outcome`）から読み取れる

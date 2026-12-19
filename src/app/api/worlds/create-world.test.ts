@@ -3,7 +3,7 @@
  * AIは差し替える（.env が groq でも本物のLLMを呼ばない）。DBは本物を使う。
  */
 // テストの道具を最初に読み込む（テスト用のDBが無いとき、@/server/db より先にここで止めるため）
-import { actAs, newPlayerWithPersona, TEST_PROFILE, waitUntilBlockedBy } from "@/server/testing/api";
+import { actAs, consentHeaders, newPlayerWithPersona, TEST_PROFILE, waitUntilBlockedBy } from "@/server/testing/api";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CreateWorldRequest, WorldDetail, WorldSetupProposal } from "@/contracts/schemas";
 import { sampleState } from "@/lib/engine/fixtures";
@@ -38,7 +38,7 @@ const premise = "明日から10秒間だけ時間を止められるようにな�
 
 /** 画面と同じく JSON（Content-Type: application/json）で送る */
 function post(path: string, body: unknown, contentType = "application/json"): Request {
-  return new Request(`http://localhost${path}`, { method: "POST", headers: { "Content-Type": contentType }, body: JSON.stringify(body) });
+  return new Request(`http://localhost${path}`, { method: "POST", headers: { ...consentHeaders(), "Content-Type": contentType }, body: JSON.stringify(body) });
 }
 
 async function proposeSetup(body: unknown, contentType?: string) {
@@ -517,6 +517,42 @@ describe("悪用への備え", () => {
     const spy = vi.spyOn(ai, "createInitialWorld");
     expect((await createWorld(worldRequest(persona.id))).res.status).toBe(201);
     expect(spy.mock.calls[0][0].persona.facts.find((f) => f.id === fact.id)?.status).toBe("rejected");
+  });
+
+  it("同意した送り先が今の送り先と違えば、AIを呼ばずに 428 CONSENT_REQUIRED（世界線も回答も保存しない）", async () => {
+    const { persona, playerId } = await newPlayerWithPersona();
+    const generate = vi.spyOn(ai, "createInitialWorld");
+    const req = post("/api/worlds", worldRequest(persona.id, { answers: [{ questionText: "Q", answer: "A" }] }));
+    req.headers.set("x-worldline-consent", "consent-v2:another-provider");
+    const res = await worldPOST(req);
+    expect(res.status).toBe(428);
+    expect((await res.json()).error.code).toBe("CONSENT_REQUIRED");
+    expect(generate).not.toHaveBeenCalled();
+    expect(await prisma.world.count({ where: { playerId } })).toBe(0);
+    expect(await factsOf(persona.id)).toEqual([]);
+  });
+
+  it("AIに渡した項目が生成を待つ間に修正されたら（同じIDで内容が変わる）、古い内容の生成結果を保存しない", async () => {
+    const { persona, playerId } = await newPlayerWithPersona();
+    const fact = await prisma.personaFact.create({
+      data: { personaId: persona.id, category: "daily", content: "夜型の生活", source: "AI_INFERENCE", status: "UNCONFIRMED" },
+    });
+    // 項目の「修正する」（updatePersonaFact の edit）と同じ書き換え
+    duringGeneration(() => prisma.personaFact.update({ where: { id: fact.id }, data: { content: "朝型の生活", source: "USER", status: "CONFIRMED" } }));
+
+    const { res, json } = await createWorld(worldRequest(persona.id));
+    expect(res.status).toBe(502);
+    expect(json.error.code).toBe("AI_INVALID_OUTPUT");
+    expect(await prisma.world.count({ where: { playerId } })).toBe(0);
+  });
+
+  it("AIに渡した項目が生成を待つ間に「合っている」になっただけなら（内容は同じ）、作り直させない", async () => {
+    const { persona } = await newPlayerWithPersona();
+    const fact = await prisma.personaFact.create({
+      data: { personaId: persona.id, category: "daily", content: "夜型の生活", source: "AI_INFERENCE", status: "UNCONFIRMED" },
+    });
+    duringGeneration(() => prisma.personaFact.update({ where: { id: fact.id }, data: { status: "CONFIRMED" } }));
+    expect((await createWorld(worldRequest(persona.id))).res.status).toBe(201);
   });
 
   it("回答と同じ内容の項目（未確認・確認済み）が生成を待つ間に否定されても、世界線も回答も保存しない", async () => {

@@ -362,8 +362,8 @@ export const TurnStreamEvent = z
     z.object({
       type: z.literal("error"),
       // 入力不正・対象なし・選択肢不在・再送の内容不一致・処理中は、ストリームを始める前のJSONでだけ返す
-      // （endpoints.advanceWorldNode の preStreamOnlyErrors と同じ一覧。テストで一致を確かめる）
-      error: ApiErrorBody.extend({ code: ErrorCode.exclude(["VALIDATION_ERROR", "NOT_FOUND", "CONFLICT", "REQUEST_IN_PROGRESS"]) }).meta({
+      // （endpoints.advanceWorldNode の preStreamOnlyErrors と同じ一覧。テストで一致を確かめる）。同意の照合（CONSENT_REQUIRED）も始める前だけ
+      error: ApiErrorBody.extend({ code: ErrorCode.exclude(["VALIDATION_ERROR", "NOT_FOUND", "CONFLICT", "REQUEST_IN_PROGRESS", "CONSENT_REQUIRED"]) }).meta({
         id: "StreamErrorBody",
         description: "ストリームの途中のエラー。AIのエラー（AI_BUSY など）と INTERNAL_ERROR だけ",
       }),

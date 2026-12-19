@@ -21,11 +21,12 @@ import { PersonaFactSource, PersonaFactStatus } from "@/generated/prisma/enums";
 import { buildInitialWorld } from "@/lib/engine/relations";
 import { collapseRepeatedParagraphs, tidyChoiceLabels } from "@/lib/engine/tidy";
 import { Choice as StoredChoice, WorldState, type PersonaFact, type UserPersona, type WorldRule } from "@/lib/engine/schema";
+import { cutText } from "@/lib/text";
 import { AiError } from "@/server/ai/errors";
 import type { WorldLineAi } from "@/server/ai/port";
 import { prisma } from "@/server/db";
 import { ApiError } from "@/server/http/api-error";
-import { findOwnedPersona, nextFactTimes, STATUS_TO_DB, toUserPersona } from "@/server/persona";
+import { changedSinceSent, findOwnedPersona, nextFactTimes, STATUS_TO_DB, toUserPersona } from "@/server/persona";
 
 export type WorldSetupProposalResponse = z.infer<typeof WorldSetupProposal>;
 export type WorldDetailResponse = z.infer<typeof WorldDetail>;
@@ -38,13 +39,8 @@ type AiOptions = { ai: WorldLineAi; signal?: AbortSignal };
 /** 回答を人物像の項目にするときの区分（画面の固定データ src/lib/screen-api/index.ts の createWorld と同じ） */
 const ANSWER_FACT_CATEGORY = "value" as const;
 
-/**
- * 文字列を先頭から length 文字（JavaScript の文字数＝契約の上限と同じ数え方）までにする。
- * 絵文字などの途中で切れたら、その半端な1文字は落とす（そのまま保存すると「�」に化け、同じ内容か比べられなくなる）
- */
-export function cutText(text: string, length: number): string {
-  return text.slice(0, length).replace(/[\uD800-\uDBFF]$/, "");
-}
+// 回答の切り詰めは、mock の AI でも同じものを使う（src/lib/text.ts）
+export { cutText };
 
 /**
  * 回答を人物像の項目の内容にする（画面の固定データと同じ書き方）。
@@ -169,9 +165,9 @@ export async function createWorld(
   const persona = await findOwnedPersona(playerId, input.personaId);
   const answers = uniqueAnswers(input.answers);
   const answerContents = answers.map(answerToFactContent);
-  // 回答を送った時点で否定済みだった項目（AIには渡らない）と、AIに渡した項目。待つ間に否定された項目を見分けるために覚えておく
+  // 回答を送った時点で否定済みだった項目（AIには渡らない）と、AIに渡した項目と内容。待つ間に否定・修正された項目を見分けるために覚えておく
   const rejectedAtSend = new Set(persona.facts.filter((f) => f.status === "rejected").map((f) => f.id));
-  const passedToAi = new Set(persona.facts.filter((f) => f.status !== "rejected").map((f) => f.id));
+  const passedToAi = new Map(persona.facts.filter((f) => f.status !== "rejected").map((f) => [f.id, f.content]));
   // AIに渡す人物像は、回答を保存したあとの形にしておく（下の保存と同じ突き合わせ。
   // 足す項目のIDは保存前の仮のもの。AIの出力は人物像の項目のIDを使わない）。
   // 回答は切り詰めずに全文を渡す（保存する項目だけを、項目の修正の上限に収めるために切り詰める）
@@ -214,17 +210,15 @@ export async function createWorld(
       where: { personaId: persona.id },
       select: { id: true, content: true, status: true, createdAt: true },
     });
-    // AIに渡した項目（回答と同じ内容の項目を含む）を、待つ間に本人が否定していたら（別のタブでの「違う」など）、
-    // 生成結果は否定された人物像を使っているかもしれない。否定した人物像を物語に使わないため、結果を捨てて何も保存しない。
+    // AIに渡した項目（回答と同じ内容の項目を含む）を、待つ間に本人が否定・修正していたら（別のタブでの「違う」「修正する」など）、
+    // 生成結果は否定された・古い内容の人物像を使っているかもしれない。否定・修正した人物像を物語に使わないため、結果を捨てて何も保存しない。
     // 書き直しはせず、本人に作り直してもらう（画面は AI_INVALID_OUTPUT を「もう一度試す」で扱う）
     const answerSet = new Set(answerContents);
-    const rejectedWhileGenerating = existing.some(
-      (f) =>
-        f.status === PersonaFactStatus.REJECTED &&
-        (passedToAi.has(f.id) || (!rejectedAtSend.has(f.id) && answerSet.has(f.content))),
-    );
-    if (rejectedWhileGenerating) {
-      throw new ApiError("AI_INVALID_OUTPUT", "世界線を作っている間に、人物像の項目が「違う」に変わりました。その項目を使わずに作り直すので、もう一度作成してください。");
+    const changedWhileGenerating =
+      changedSinceSent(passedToAi, existing) ||
+      existing.some((f) => f.status === PersonaFactStatus.REJECTED && !rejectedAtSend.has(f.id) && answerSet.has(f.content));
+    if (changedWhileGenerating) {
+      throw new ApiError("AI_INVALID_OUTPUT", "世界線を作っている間に、人物像の項目が「違う」か修正に変わりました。今の内容で作り直すので、もう一度作成してください。");
     }
     // AIを待つ間に項目が変わっていることがあるので、ロックしてから読み直した項目でもう一度突き合わせる
     const { confirm, create } = planAnswerFacts(existing, answerContents);
