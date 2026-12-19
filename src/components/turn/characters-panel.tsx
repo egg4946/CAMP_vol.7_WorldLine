@@ -4,7 +4,7 @@ import type { z } from "zod";
 import { PixelPerson } from "@/components/pixel/pixel-person";
 import type { PublicWorldState } from "@/contracts/schemas";
 import { TRUST_HELP } from "@/lib/copy";
-import { relationshipNoteOf } from "@/lib/turn/character-note";
+import { latestRelationshipChangeOf, relationshipNoteOf } from "@/lib/turn/character-note";
 import { trustCommentOf } from "@/lib/turn/trust-comment";
 import { cn } from "@/lib/utils";
 
@@ -25,6 +25,7 @@ export function CharactersPanel({ characters, trustDeltas = null }: { characters
       <ul className="flex flex-col gap-1">
         {characters.map((c) => {
           const note = relationshipNoteOf(c);
+          const recent = latestRelationshipChangeOf(c);
           const delta = trustDeltas?.[c.id] ?? 0;
           const open = openId === c.id;
           const comment = open ? trustCommentOf(c) : null;
@@ -83,11 +84,12 @@ export function CharactersPanel({ characters, trustDeltas = null }: { characters
                     )}
                   </div>
                   {note !== null && <p className="text-xs leading-relaxed">{note}</p>}
+                  {/* 関係の説明が古くなっても今の様子が分かるように、最近の変化はいつも添える */}
+                  {recent !== null && <p className="wrap-anywhere text-xs leading-relaxed text-muted-foreground">最近：{recent}</p>}
                   {comment !== null && (
-                    // その人から見たあなた（信頼の段階の決まり文句と、関係の最近の変化）
+                    // その人から見たあなた（信頼の段階の決まり文句。最近の変化は上にいつも出している）
                     <span className="mt-1 flex flex-col gap-0.5 rounded-sm border border-accent/40 bg-background/80 px-2 py-1.5 text-xs leading-relaxed">
                       <span className="wrap-anywhere">「{comment.line}」</span>
-                      {comment.recent !== null && <span className="wrap-anywhere text-muted-foreground">最近：{comment.recent}</span>}
                     </span>
                   )}
                 </div>

@@ -204,3 +204,6 @@ export const TOUR_LABELS = { next: "次へ", skip: "とばす", done: "わかっ
 /** 世界のルール（5.5） */
 export const RULES_EDIT_LABEL = "ルールを手直しする";
 export const RULES_LOCK_HINT = "ルールは作成後に変更できません";
+
+/** 人物像の推測が終わって、項目が1件も無いとき（設計書 2026-12-19 試遊2回目 3） */
+export const INFER_EMPTY_NOTICE = "AIが新しく読み取れたことはありませんでした。「もう一度推測する」か、このまま進めます。";
